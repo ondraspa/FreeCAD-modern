@@ -24,12 +24,16 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
+#include <ctime>
 #include <iomanip>
+#include <map>
 #include <numbers>
 #include <set>
 #include <sstream>
 
 #include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
@@ -51,6 +55,7 @@
 #include <Mod/Spreadsheet/App/Cell.h>
 #include <Mod/Spreadsheet/App/Sheet.h>
 #include <Mod/TechDraw/App/DrawBrokenView.h>
+#include <Mod/TechDraw/App/DrawComplexSection.h>
 #include <Mod/TechDraw/App/DrawPage.h>
 #include <Mod/TechDraw/App/DrawTemplate.h>
 #include <Mod/TechDraw/App/DrawViewBalloon.h>
@@ -1481,7 +1486,7 @@ TechDraw::DrawViewSpreadsheet* DraftingTools::createOrUpdateBomTableOnPage(
         }
         const double tableWidthMm = (static_cast<double>(totalPxW) * kBomScale) / kPxPerMm;
         const double tableHeightMm = (static_cast<double>(totalPxH) * kBomScale) / kPxPerMm;
-        constexpr double kBorderMarginMm = 14.0;
+        constexpr double kBorderMarginMm = 16.0;
         tableView->X.setValue(std::max(tableWidthMm * 0.5 + kBorderMarginMm,
                                        pageW - kBorderMarginMm - tableWidthMm * 0.5));
         tableView->Y.setValue(std::max(tableHeightMm * 0.5 + kBorderMarginMm,
@@ -1702,6 +1707,576 @@ void DraftingTools::alignBalloonsOnMagneticLine(
         }
         b->recomputeFeature();
     }
+}
+
+//===========================================================================
+// Hole Table & Revision Table (SolidWorks / ISO Engineering Table Style)
+//===========================================================================
+
+namespace
+{
+
+std::string todayIsoDateString()
+{
+    const std::time_t now = std::time(nullptr);
+    std::tm tmBuf {};
+#ifdef _WIN32
+    localtime_s(&tmBuf, &now);
+#else
+    localtime_r(&now, &tmBuf);
+#endif
+    char buf[32] {};
+    if (std::strftime(buf, sizeof(buf), "%Y-%m-%d", &tmBuf) > 0) {
+        return std::string(buf);
+    }
+    return "2026-01-01";
+}
+
+void applyEngineeringTableStyling(
+    Spreadsheet::Sheet* sheet,
+    int colCount,
+    int rowCount,
+    const std::vector<int>& colWidthsPx,
+    const std::vector<int>& bodyColAlignments,
+    int& outTotalPxW,
+    int& outTotalPxH
+)
+{
+    constexpr int kHeaderRowH = 27;
+    constexpr int kDataRowH = 22;
+
+    const Base::Color headerBg(0.90f, 0.92f, 0.95f, 1.0f);  // #e5eaf1
+    const Base::Color headerFg(0.06f, 0.09f, 0.16f, 1.0f);  // #0f172a
+    const Base::Color bodyFg(0.11f, 0.16f, 0.23f, 1.0f);    // #1c293b
+    const Base::Color rowEvenBg(1.00f, 1.00f, 1.00f, 1.0f); // #ffffff
+    const Base::Color rowOddBg(0.97f, 0.98f, 0.99f, 1.0f);  // #f8fafc
+    const std::set<std::string> boldStyle {"bold"};
+
+    outTotalPxW = 0;
+    for (int c = 0; c < colCount; ++c) {
+        const int w = (c < static_cast<int>(colWidthsPx.size())) ? colWidthsPx[static_cast<std::size_t>(c)] : 90;
+        sheet->setColumnWidth(c, w);
+        outTotalPxW += w;
+    }
+
+    sheet->setRowHeight(0, kHeaderRowH);
+    for (int c = 0; c < colCount; ++c) {
+        const App::CellAddress addr(0, c);
+        sheet->setStyle(addr, boldStyle);
+        sheet->setBackground(addr, headerBg);
+        sheet->setForeground(addr, headerFg);
+        sheet->setAlignment(
+            addr,
+            Spreadsheet::Cell::ALIGNMENT_HCENTER | Spreadsheet::Cell::ALIGNMENT_VCENTER
+        );
+    }
+
+    outTotalPxH = kHeaderRowH;
+    for (int r = 1; r < rowCount; ++r) {
+        sheet->setRowHeight(r, kDataRowH);
+        outTotalPxH += kDataRowH;
+        const Base::Color& rowBg = (r % 2 == 0) ? rowOddBg : rowEvenBg;
+        for (int c = 0; c < colCount; ++c) {
+            const App::CellAddress addr(r, c);
+            sheet->setBackground(addr, rowBg);
+            sheet->setForeground(addr, bodyFg);
+            const int hAlign = (c < static_cast<int>(bodyColAlignments.size()))
+                ? bodyColAlignments[static_cast<std::size_t>(c)]
+                : Spreadsheet::Cell::ALIGNMENT_LEFT;
+            sheet->setAlignment(addr, hAlign | Spreadsheet::Cell::ALIGNMENT_VCENTER);
+        }
+    }
+}
+
+}  // namespace
+
+std::vector<HoleTableRowEntry> DraftingTools::collectHoleTableEntries(
+    const TechDraw::DrawViewPart* viewPart
+)
+{
+    std::vector<HoleTableRowEntry> rows;
+    if (!viewPart) {
+        return rows;
+    }
+
+    const double scale = std::max(1e-6, viewPart->getScale());
+    const double halfBoxXMm = (viewPart->getBoxX() / scale) * 0.5;
+    const double halfBoxYMm = (viewPart->getBoxY() / scale) * 0.5;
+
+    // Collect PartDesign::Hole features from view sources to enrich matching diameters with thread/cbore callouts.
+    std::vector<HoleCalloutInfo> featureHoles;
+    const Base::Type holeType = Base::Type::fromName("PartDesign::Hole");
+    auto scanForHoles = [&](App::DocumentObject* root) {
+        if (!root) {
+            return;
+        }
+        std::vector<App::DocumentObject*> candidates = root->getOutListRecursive();
+        candidates.push_back(root);
+        for (App::DocumentObject* obj : candidates) {
+            if (obj && !holeType.isBad() && obj->isDerivedFrom(holeType)) {
+                HoleCalloutInfo info = extractHoleCalloutFromFeature(obj);
+                if (info.diameterMm > 0.0) {
+                    info.count = 1;
+                    info.formattedCallout = formatHoleCalloutText(info);
+                    featureHoles.push_back(std::move(info));
+                }
+            }
+        }
+    };
+    for (App::DocumentObject* src : viewPart->getAllSources()) {
+        scanForHoles(src);
+    }
+
+    // Scan projected visible circular edges (deduplicating concentric circles like counterbores/threads
+    // by keeping the smallest inner bore diameter at each unique hole center).
+    struct RawHole
+    {
+        double xMm {0.0};
+        double yMm {0.0};
+        double diamMm {0.0};
+    };
+    std::vector<RawHole> rawHoles;
+
+    for (const auto& edge : viewPart->getEdgeGeometry()) {
+        if (!edge || !edge->getHlrVisible() || edge->getGeomType() != TechDraw::GeomType::CIRCLE) {
+            continue;
+        }
+        const auto circle = std::static_pointer_cast<TechDraw::Circle>(edge);
+        const double diamMm = (circle->radius * 2.0) / scale;
+        if (diamMm < 0.2) {
+            continue;
+        }
+        // Projected geometry coordinates have +Y downward; invert Y so datum origin is bottom-left.
+        const double xFromDatum = (circle->center.x / scale) + halfBoxXMm;
+        const double yFromDatum = (-circle->center.y / scale) + halfBoxYMm;
+
+        bool merged = false;
+        for (auto& existing : rawHoles) {
+            if (std::hypot(existing.xMm - xFromDatum, existing.yMm - yFromDatum) <= 0.25) {
+                existing.diamMm = std::min(existing.diamMm, diamMm);
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            rawHoles.push_back(RawHole {xFromDatum, yFromDatum, diamMm});
+        }
+    }
+
+    if (rawHoles.empty()) {
+        return rows;
+    }
+
+    // Sort cleanly left-to-right, then bottom-to-top
+    std::sort(rawHoles.begin(), rawHoles.end(), [](const RawHole& a, const RawHole& b) {
+        if (std::abs(a.xMm - b.xMm) > 0.5) {
+            return a.xMm < b.xMm;
+        }
+        return a.yMm < b.yMm;
+    });
+
+    // Group by diameter (rounded to 0.05 mm) -> series A, B, C...
+    std::map<long, char> seriesByDiam;
+    std::map<char, int> countBySeries;
+    char nextSeries = 'A';
+
+    for (const auto& rh : rawHoles) {
+        const long key = static_cast<long>(std::llround(rh.diamMm * 20.0));
+        auto it = seriesByDiam.find(key);
+        if (it == seriesByDiam.end()) {
+            it = seriesByDiam.emplace(key, nextSeries).first;
+            if (nextSeries < 'Z') {
+                ++nextSeries;
+            }
+        }
+        const char series = it->second;
+        const int idx = ++countBySeries[series];
+
+        HoleTableRowEntry entry;
+        entry.tag = std::string(1, series) + std::to_string(idx);
+        entry.xMm = rh.xMm;
+        entry.yMm = rh.yMm;
+        entry.diameterMm = rh.diamMm;
+
+        // Enrich with PartDesign::Hole metadata if diameter matches within 0.2 mm
+        std::string sizeSpec = "\xC3\x98" + formatCleanNumber(rh.diamMm, 2) + " THRU";
+        for (const auto& fh : featureHoles) {
+            if (std::abs(fh.diameterMm - rh.diamMm) <= 0.25 && !fh.formattedCallout.empty()) {
+                sizeSpec = fh.formattedCallout;
+                break;
+            }
+        }
+        entry.sizeSpec = std::move(sizeSpec);
+        rows.push_back(std::move(entry));
+    }
+
+    // Order final table by series letter then index (A1, A2, B1, ...)
+    std::sort(rows.begin(), rows.end(), [](const HoleTableRowEntry& a, const HoleTableRowEntry& b) {
+        if (a.tag.empty() || b.tag.empty()) {
+            return a.tag < b.tag;
+        }
+        if (a.tag[0] != b.tag[0]) {
+            return a.tag[0] < b.tag[0];
+        }
+        return std::atoi(a.tag.c_str() + 1) < std::atoi(b.tag.c_str() + 1);
+    });
+
+    return rows;
+}
+
+TechDraw::DrawViewSpreadsheet* DraftingTools::createOrUpdateHoleTableOnPage(
+    TechDraw::DrawPage* page,
+    TechDraw::DrawViewPart* viewPart
+)
+{
+    if (!page || !page->getDocument()) {
+        return nullptr;
+    }
+
+    if (!viewPart) {
+        for (App::DocumentObject* v : page->Views.getValues()) {
+            if (auto* dvp = dynamic_cast<TechDraw::DrawViewPart*>(v)) {
+                viewPart = dvp;
+                break;
+            }
+        }
+    }
+    if (!viewPart) {
+        return nullptr;
+    }
+
+    App::Document* doc = page->getDocument();
+    std::vector<HoleTableRowEntry> holes = collectHoleTableEntries(viewPart);
+
+    // Reuse or create HoleTable_Spreadsheet
+    Spreadsheet::Sheet* sheet = nullptr;
+    for (App::DocumentObject* obj : doc->getObjectsOfType(Spreadsheet::Sheet::getClassTypeId())) {
+        if (obj && std::string(obj->getNameInDocument()) == "HoleTable_Spreadsheet") {
+            sheet = dynamic_cast<Spreadsheet::Sheet*>(obj);
+            break;
+        }
+    }
+    if (!sheet) {
+        sheet = doc->addObject<Spreadsheet::Sheet>("HoleTable_Spreadsheet");
+        if (!sheet) {
+            return nullptr;
+        }
+        sheet->Label.setValue("Hole Table");
+    }
+
+    sheet->clearAll();
+    sheet->setCell("A1", "TAG");
+    sheet->setCell("B1", "X LOC");
+    sheet->setCell("C1", "Y LOC");
+    sheet->setCell("D1", "SIZE");
+
+    int lastRow = 1;
+    if (holes.empty()) {
+        sheet->setCell("A2", "-");
+        sheet->setCell("B2", "0.00");
+        sheet->setCell("C2", "0.00");
+        sheet->setCell("D2", "No circular holes detected");
+        lastRow = 2;
+    }
+    else {
+        for (std::size_t i = 0; i < holes.size(); ++i) {
+            const int r = static_cast<int>(i) + 2;
+            const auto& h = holes[i];
+            sheet->setCell(("A" + std::to_string(r)).c_str(), h.tag.c_str());
+            sheet->setCell(("B" + std::to_string(r)).c_str(), formatCleanNumber(h.xMm, 2).c_str());
+            sheet->setCell(("C" + std::to_string(r)).c_str(), formatCleanNumber(h.yMm, 2).c_str());
+            sheet->setCell(("D" + std::to_string(r)).c_str(), h.sizeSpec.c_str());
+            lastRow = r;
+        }
+    }
+
+    int totalPxW = 0;
+    int totalPxH = 0;
+    applyEngineeringTableStyling(
+        sheet,
+        4,
+        lastRow,
+        {56, 84, 84, 176},
+        {
+            Spreadsheet::Cell::ALIGNMENT_HCENTER,
+            Spreadsheet::Cell::ALIGNMENT_RIGHT,
+            Spreadsheet::Cell::ALIGNMENT_RIGHT,
+            Spreadsheet::Cell::ALIGNMENT_LEFT,
+        },
+        totalPxW,
+        totalPxH
+    );
+    sheet->recomputeFeature();
+
+    TechDraw::DrawViewSpreadsheet* tableView = nullptr;
+    for (App::DocumentObject* v : page->Views.getValues()) {
+        if (auto* sv = dynamic_cast<TechDraw::DrawViewSpreadsheet*>(v)) {
+            if (sv->Source.getValue() == sheet) {
+                tableView = sv;
+                break;
+            }
+        }
+    }
+
+    constexpr double kTableScale = 0.80;
+    constexpr double kPxPerMm = 3.78;
+    if (!tableView) {
+        tableView = doc->addObject<TechDraw::DrawViewSpreadsheet>("HoleTable");
+        if (!tableView) {
+            return nullptr;
+        }
+        tableView->Label.setValue("Hole Table");
+        tableView->Source.setValue(sheet);
+        tableView->ScaleType.setValue("Custom");
+        tableView->Scale.setValue(kTableScale);
+        tableView->TextSize.setValue(13.0);
+        tableView->LineWidth.setValue(0.55);
+        tableView->TextColor.setValue(Base::Color(0.11f, 0.16f, 0.23f, 1.0f));
+
+        double pageH = 297.0;
+        if (page->Template.getValue()) {
+            pageH = page->getPageHeight();
+        }
+        const double tableWidthMm = (static_cast<double>(totalPxW) * kTableScale) / kPxPerMm;
+        const double tableHeightMm = (static_cast<double>(totalPxH) * kTableScale) / kPxPerMm;
+        constexpr double kLeftBindingMarginMm = 26.0;
+        constexpr double kTopBorderMarginMm = 16.0;
+        // Anchor Hole Table cleanly to Top-Left corner inside ISO5457 binding & zone grid borders
+        tableView->X.setValue(kLeftBindingMarginMm + tableWidthMm * 0.5);
+        tableView->Y.setValue(std::max(tableHeightMm * 0.5 + kTopBorderMarginMm,
+                                       pageH - kTopBorderMarginMm - tableHeightMm * 0.5));
+        page->addView(tableView, false);
+    }
+
+    tableView->CellStart.setValue("A1");
+    tableView->CellEnd.setValue("D" + std::to_string(std::max(2, lastRow)));
+    tableView->recomputeFeature();
+    return tableView;
+}
+
+TechDraw::DrawViewSpreadsheet* DraftingTools::createOrUpdateRevisionTableOnPage(
+    TechDraw::DrawPage* page,
+    const std::string& description,
+    const std::string& approvedBy
+)
+{
+    if (!page || !page->getDocument()) {
+        return nullptr;
+    }
+
+    App::Document* doc = page->getDocument();
+    Spreadsheet::Sheet* sheet = nullptr;
+    for (App::DocumentObject* obj : doc->getObjectsOfType(Spreadsheet::Sheet::getClassTypeId())) {
+        if (obj && std::string(obj->getNameInDocument()) == "RevisionTable_Spreadsheet") {
+            sheet = dynamic_cast<Spreadsheet::Sheet*>(obj);
+            break;
+        }
+    }
+
+    int existingRows = 0;
+    if (!sheet) {
+        sheet = doc->addObject<Spreadsheet::Sheet>("RevisionTable_Spreadsheet");
+        if (!sheet) {
+            return nullptr;
+        }
+        sheet->Label.setValue("Revision Table");
+        sheet->setCell("A1", "REV");
+        sheet->setCell("B1", "DESCRIPTION");
+        sheet->setCell("C1", "DATE");
+        sheet->setCell("D1", "APPROVED");
+        existingRows = 1;
+    }
+    else {
+        // Count populated rows starting from row 1
+        existingRows = 1;
+        for (int r = 2; r <= 50; ++r) {
+            std::string val;
+            const std::string addr = "A" + std::to_string(r);
+            if (auto* cell = sheet->getCell(App::CellAddress(addr))) {
+                cell->getStringContent(val);
+            }
+            if (val.empty()) {
+                break;
+            }
+            existingRows = r;
+        }
+    }
+
+    const int nextRow = existingRows + 1;
+    const int revIndex = nextRow - 2;  // 0 -> A, 1 -> B, ...
+    const std::string revLetter = (revIndex < 26)
+        ? std::string(1, static_cast<char>('A' + revIndex))
+        : ("R" + std::to_string(revIndex + 1));
+    const std::string desc = !description.empty()
+        ? description
+        : (revIndex == 0 ? "Initial Release" : "Drawing Updated");
+    const std::string approver = !approvedBy.empty() ? approvedBy : "-";
+    const std::string dateStr = todayIsoDateString();
+
+    sheet->setCell(("A" + std::to_string(nextRow)).c_str(), revLetter.c_str());
+    sheet->setCell(("B" + std::to_string(nextRow)).c_str(), desc.c_str());
+    sheet->setCell(("C" + std::to_string(nextRow)).c_str(), dateStr.c_str());
+    sheet->setCell(("D" + std::to_string(nextRow)).c_str(), approver.c_str());
+
+    int totalPxW = 0;
+    int totalPxH = 0;
+    applyEngineeringTableStyling(
+        sheet,
+        4,
+        nextRow,
+        {50, 214, 92, 84},
+        {
+            Spreadsheet::Cell::ALIGNMENT_HCENTER,
+            Spreadsheet::Cell::ALIGNMENT_LEFT,
+            Spreadsheet::Cell::ALIGNMENT_HCENTER,
+            Spreadsheet::Cell::ALIGNMENT_HCENTER,
+        },
+        totalPxW,
+        totalPxH
+    );
+    sheet->recomputeFeature();
+
+    TechDraw::DrawViewSpreadsheet* tableView = nullptr;
+    TechDraw::DrawViewSpreadsheet* existingBomView = nullptr;
+    for (App::DocumentObject* v : page->Views.getValues()) {
+        if (auto* sv = dynamic_cast<TechDraw::DrawViewSpreadsheet*>(v)) {
+            if (sv->Source.getValue() == sheet) {
+                tableView = sv;
+            }
+            else if (sv->Source.getValue()
+                     && std::string(sv->Source.getValue()->getNameInDocument()) == "BOM_Spreadsheet") {
+                existingBomView = sv;
+            }
+        }
+    }
+
+    constexpr double kTableScale = 0.80;
+    constexpr double kPxPerMm = 3.78;
+    if (!tableView) {
+        tableView = doc->addObject<TechDraw::DrawViewSpreadsheet>("RevisionTable");
+        if (!tableView) {
+            return nullptr;
+        }
+        tableView->Label.setValue("Revision Table");
+        tableView->Source.setValue(sheet);
+        tableView->ScaleType.setValue("Custom");
+        tableView->Scale.setValue(kTableScale);
+        tableView->TextSize.setValue(13.0);
+        tableView->LineWidth.setValue(0.55);
+        tableView->TextColor.setValue(Base::Color(0.11f, 0.16f, 0.23f, 1.0f));
+
+        double pageW = 420.0;
+        double pageH = 297.0;
+        if (page->Template.getValue()) {
+            pageW = page->getPageWidth();
+            pageH = page->getPageHeight();
+        }
+        const double tableWidthMm = (static_cast<double>(totalPxW) * kTableScale) / kPxPerMm;
+        const double tableHeightMm = (static_cast<double>(totalPxH) * kTableScale) / kPxPerMm;
+        constexpr double kBorderMarginMm = 16.0;
+
+        double anchorY = pageH - kBorderMarginMm - tableHeightMm * 0.5;
+        // If a BOM table already occupies the top-right corner, stack Revision Table neatly below it.
+        if (existingBomView) {
+            anchorY = std::max(
+                kBorderMarginMm + tableHeightMm * 0.5 + 45.0,
+                existingBomView->Y.getValue() - 28.0 - tableHeightMm * 0.5
+            );
+        }
+        tableView->X.setValue(std::max(tableWidthMm * 0.5 + kBorderMarginMm,
+                                       pageW - kBorderMarginMm - tableWidthMm * 0.5));
+        tableView->Y.setValue(std::max(tableHeightMm * 0.5 + kBorderMarginMm, anchorY));
+        page->addView(tableView, false);
+    }
+
+    tableView->CellStart.setValue("A1");
+    tableView->CellEnd.setValue("D" + std::to_string(std::max(2, nextRow)));
+    tableView->recomputeFeature();
+    return tableView;
+}
+
+//===========================================================================
+// Stepped Offset Section View Helper
+//===========================================================================
+
+TechDraw::DrawComplexSection* DraftingTools::createSteppedSectionFrom2DPoints(
+    TechDraw::DrawPage* page,
+    TechDraw::DrawViewPart* baseView,
+    const std::vector<Base::Vector3d>& cutPointsViewMm,
+    const Base::Vector3d& cutNormal2DPage,
+    const std::string& sectionSymbol,
+    double placePageX,
+    double placePageY
+)
+{
+    if (!page || !baseView || !page->getDocument() || cutPointsViewMm.size() < 2) {
+        return nullptr;
+    }
+
+    App::Document* doc = page->getDocument();
+    const Base::Vector3d centroid = baseView->getOriginalCentroid();
+    const gp_Ax2 cs = baseView->getProjectionCS(centroid);
+    const gp_Dir xDir = cs.XDirection();
+    const gp_Dir yDir = cs.YDirection();
+    const Base::Vector3d bx(xDir.X(), xDir.Y(), xDir.Z());
+    const Base::Vector3d by(yDir.X(), yDir.Y(), yDir.Z());
+
+    BRepBuilderAPI_MakePolygon poly;
+    int addedPts = 0;
+    Base::Vector3d prev3d;
+    for (const Base::Vector3d& pt2d : cutPointsViewMm) {
+        const Base::Vector3d pt3d = centroid + bx * pt2d.x + by * pt2d.y;
+        if (addedPts > 0 && (pt3d - prev3d).Length() < 1e-3) {
+            continue;
+        }
+        poly.Add(gp_Pnt(pt3d.x, pt3d.y, pt3d.z));
+        prev3d = pt3d;
+        ++addedPts;
+    }
+    if (addedPts < 2 || !poly.IsDone()) {
+        return nullptr;
+    }
+
+    auto* wireObj = doc->addObject<Part::Feature>("SectionProfile");
+    if (!wireObj) {
+        return nullptr;
+    }
+    wireObj->Label.setValue("Section " + sectionSymbol + " Profile");
+    wireObj->Shape.setValue(poly.Wire());
+    wireObj->recomputeFeature();
+
+    auto* sec = doc->addObject<TechDraw::DrawComplexSection>("ComplexSection");
+    if (!sec) {
+        return nullptr;
+    }
+
+    sec->Label.setValue("Section " + sectionSymbol + "-" + sectionSymbol);
+    sec->SectionSymbol.setValue(sectionSymbol);
+    sec->Caption.setValue("SECTION " + sectionSymbol + "-" + sectionSymbol);
+    sec->BaseView.setValue(baseView);
+    sec->Source.setValues(baseView->Source.getValues());
+    sec->XSource.setValues(baseView->XSource.getValues());
+    sec->CuttingToolWireObject.setValue(wireObj);
+    sec->ProjectionStrategy.setValue("Offset");
+    sec->SectionOrigin.setValue(centroid);
+    sec->setCSFromBase(cutNormal2DPage);
+    sec->ScaleType.setValue(baseView->ScaleType.getValue());
+    sec->Scale.setValue(baseView->Scale.getValue());
+    sec->X.setValue(placePageX);
+    sec->Y.setValue(placePageY);
+
+    // Align perpendicular to the primary cut direction
+    const bool horizontalMove = std::abs(cutNormal2DPage.x) >= std::abs(cutNormal2DPage.y);
+    ProjectionMath::attachViewAlignment(
+        sec,
+        baseView,
+        horizontalMove ? AlignmentKind::Horizontal : AlignmentKind::Vertical,
+        cutNormal2DPage
+    );
+
+    page->addView(sec, false);
+    sec->recomputeFeature();
+    return sec;
 }
 
 }  // namespace Drawing

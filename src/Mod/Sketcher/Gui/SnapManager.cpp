@@ -19,6 +19,9 @@
  *                                                                            *
  ******************************************************************************/
 
+#include <algorithm>
+#include <cmath>
+
 #include <QApplication>
 
 #include <Base/Tools.h>
@@ -173,7 +176,7 @@ SnapManager::~SnapManager()
 
 Base::Vector2d SnapManager::snap(Base::Vector2d inputPos, SnapType mask)
 {
-    if (!snapRequested) {
+    if (!snapRequested || QApplication::keyboardModifiers() == Qt::AltModifier) {
         return inputPos;
     }
 
@@ -238,6 +241,9 @@ bool SnapManager::snapAtAngle(Base::Vector2d inputPos, Base::Vector2d& snapPos)
 bool SnapManager::snapToObject(Base::Vector2d inputPos, Base::Vector2d& snapPos, SnapType mask)
 {
     Sketcher::SketchObject* Obj = viewProvider.getSketchObject();
+    if (!Obj) {
+        return false;
+    }
     int geoId = GeoEnum::GeoUndef;
     Sketcher::PointPos posId = Sketcher::PointPos::none;
 
@@ -299,12 +305,23 @@ bool SnapManager::snapToObject(Base::Vector2d inputPos, Base::Vector2d& snapPos,
                     snapToArcMiddle(pointToOverride, arc);
                 }
 
+                // If it is a circle, snap cleanly to its 0/90/180/270 degree quadrant points.
+                if (geo->is<Part::GeomCircle>()) {
+                    const Part::GeomCircle* circle = static_cast<const Part::GeomCircle*>(geo);
+                    snapToCircleQuadrant(pointToOverride, circle);
+                }
+
                 snapPos.x = pointToOverride.x;
                 snapPos.y = pointToOverride.y;
 
                 return true;
             }
         }
+    }
+
+    // SolidWorks-style horizontal/vertical alignment inference against existing sketch vertices & midpoints.
+    if (static_cast<int>(mask) & static_cast<int>(SnapType::Point)) {
+        snapToVertexAlignment(inputPos, snapPos);
     }
     return false;
 }
@@ -343,8 +360,16 @@ bool SnapManager::snapToLineMiddle(Base::Vector3d& pointToOverride, const Part::
     Base::Vector3d endPoint = line->getEndPoint();
     Base::Vector3d midPoint = (startPoint + endPoint) / 2;
 
-    // Check if we are at middle of the line and if so snap to it.
-    if ((pointToOverride - midPoint).Length() < (endPoint - startPoint).Length() * 0.05) {
+    const double lineLen = (endPoint - startPoint).Length();
+    if (lineLen <= Precision::Confusion()) {
+        return false;
+    }
+
+    // Use a zoom-aware tolerance clamped to a sensible fraction of the segment length
+    // so both tiny edges and very long edges snap predictably to their midpoint.
+    const double scaleTol = std::max(0.0, static_cast<double>(viewProvider.getScaleFactor()) * 0.08);
+    const double snapRadius = std::clamp(scaleTol, lineLen * 0.03, lineLen * 0.16);
+    if ((pointToOverride - midPoint).Length() < snapRadius) {
         pointToOverride = midPoint;
         return true;
     }
@@ -389,6 +414,128 @@ bool SnapManager::snapToArcMiddle(Base::Vector3d& pointToOverride, const Part::G
     }
 
     return false;
+}
+
+bool SnapManager::snapToCircleQuadrant(Base::Vector3d& pointToOverride, const Part::GeomCircle* circle)
+{
+    if (!circle) {
+        return false;
+    }
+    const double radius = circle->getRadius();
+    if (radius <= Precision::Confusion()) {
+        return false;
+    }
+
+    const Base::Vector3d center = circle->getCenter();
+    const double angle = std::atan2(pointToOverride.y - center.y, pointToOverride.x - center.x);
+    constexpr double kQuadStep = std::numbers::pi * 0.5;
+    constexpr double kQuadTolRad = 6.0 * std::numbers::pi / 180.0;
+
+    const double nearestQuad = std::round(angle / kQuadStep) * kQuadStep;
+    if (std::abs(angle - nearestQuad) <= kQuadTolRad) {
+        pointToOverride = Base::Vector3d(
+            center.x + radius * std::cos(nearestQuad),
+            center.y + radius * std::sin(nearestQuad),
+            center.z
+        );
+        return true;
+    }
+    return false;
+}
+
+bool SnapManager::snapToVertexAlignment(Base::Vector2d inputPos, Base::Vector2d& snapPos) const
+{
+    Sketcher::SketchObject* obj = viewProvider.getSketchObject();
+    if (!obj) {
+        return false;
+    }
+
+    const double scale = static_cast<double>(viewProvider.getScaleFactor());
+    if (scale <= 0.0) {
+        return false;
+    }
+    const double alignTol = scale * 0.04;
+
+    double bestDx = alignTol;
+    double bestDy = alignTol;
+    bool snappedX = false;
+    bool snappedY = false;
+    double targetX = snapPos.x;
+    double targetY = snapPos.y;
+
+    auto considerPoint = [&](double px, double py) {
+        const double dx = std::abs(inputPos.x - px);
+        if (dx < bestDx) {
+            bestDx = dx;
+            targetX = px;
+            snappedX = true;
+        }
+        const double dy = std::abs(inputPos.y - py);
+        if (dy < bestDy) {
+            bestDy = dy;
+            targetY = py;
+            snappedY = true;
+        }
+    };
+
+    // Origin axes alignment
+    considerPoint(0.0, 0.0);
+
+    // Existing sketch geometry endpoints, centers, and midpoints (capped for very large sketches).
+    const int highestGeo = std::min(obj->getHighestCurveIndex(), 199);
+    for (int geoId = 0; geoId <= highestGeo; ++geoId) {
+        const Part::Geometry* geo = obj->getGeometry(geoId);
+        if (!geo) {
+            continue;
+        }
+        if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo)) {
+            const Base::Vector3d s = line->getStartPoint();
+            const Base::Vector3d e = line->getEndPoint();
+            considerPoint(s.x, s.y);
+            considerPoint(e.x, e.y);
+            considerPoint((s.x + e.x) * 0.5, (s.y + e.y) * 0.5);
+        }
+        else if (const auto* circle = dynamic_cast<const Part::GeomCircle*>(geo)) {
+            const Base::Vector3d c = circle->getCenter();
+            considerPoint(c.x, c.y);
+        }
+        else if (const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(geo)) {
+            const Base::Vector3d c = arc->getCenter();
+            const Base::Vector3d s = arc->getStartPoint();
+            const Base::Vector3d e = arc->getEndPoint();
+            considerPoint(c.x, c.y);
+            considerPoint(s.x, s.y);
+            considerPoint(e.x, e.y);
+        }
+    }
+
+    // External reference geometry endpoints & midpoints (e.g., 3D part borders)
+    const int extCount = std::min(obj->getExternalGeometryCount(), 100);
+    for (int extIdx = 0; extIdx < extCount; ++extIdx) {
+        const Part::Geometry* geo = obj->getGeometry(Sketcher::GeoEnum::RefExt - extIdx);
+        if (!geo) {
+            continue;
+        }
+        if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo)) {
+            const Base::Vector3d s = line->getStartPoint();
+            const Base::Vector3d e = line->getEndPoint();
+            considerPoint(s.x, s.y);
+            considerPoint(e.x, e.y);
+            considerPoint((s.x + e.x) * 0.5, (s.y + e.y) * 0.5);
+        }
+        else if (const auto* circle = dynamic_cast<const Part::GeomCircle*>(geo)) {
+            const Base::Vector3d c = circle->getCenter();
+            considerPoint(c.x, c.y);
+        }
+    }
+
+    if (snappedX) {
+        snapPos.x = targetX;
+    }
+    if (snappedY) {
+        snapPos.y = targetY;
+    }
+    return snappedX || snappedY;
 }
 
 void SnapManager::setAngleSnapping(bool enable, Base::Vector2d referencepoint)

@@ -23,14 +23,23 @@
 
 #pragma once
 
-#include <QGraphicsEllipseItem>
+#include <vector>
+
 #include <QGraphicsLineItem>
+#include <QGraphicsPathItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsSimpleTextItem>
 
 #include <Base/Vector3D.h>
 #include <Mod/Drawing/DrawingGlobal.h>
 #include <Mod/TechDraw/Gui/TechDrawHandler.h>
+
+#include "DrawingSnapHelper.h"
+
+namespace App
+{
+class Document;
+}
 
 namespace TechDraw
 {
@@ -40,12 +49,12 @@ class DrawViewPart;
 namespace DrawingGui
 {
 
+class TaskSectionViewOptions;
+
 /**
- * Interactive tool-first 2D Section View handler.
- * 1. Hover over any DrawViewPart — snaps to projected vertices and arc/circle centers.
- *    Press V (vertical cut, default), H (horizontal cut), or A (angular cut); F flips arrow direction.
- * 2. Click anchor point on the view (and second point if in Angular mode).
- * 3. Drag perpendicularly to place the aligned TechDraw::DrawViewSection and click to commit.
+ * Interactive tool-first 2D Section View handler with live PropertyManager options,
+ * full geometry snapping (endpoints, hole centers, midpoints, quadrants, edges),
+ * and Simple or Stepped Offset section modes.
  */
 class DrawingGuiExport HandlerSectionView: public TechDrawGui::TechDrawHandler
 {
@@ -57,8 +66,19 @@ public:
         Angular,
     };
 
+    enum class CutType
+    {
+        Simple,
+        SteppedOffset,
+    };
+
     explicit HandlerSectionView(TechDraw::DrawViewPart* baseView = nullptr);
     ~HandlerSectionView() override;
+
+    void setCutType(CutType type);
+    void setCutOrientation(CutOrientation orient);
+    void flipDirection();
+    void finishSteppedPath();
 
     void activated() override;
     void deactivated() override;
@@ -72,31 +92,38 @@ private:
     {
         PickOrigin,
         PickAnglePoint,
+        PickSteppedPoints,
         PlaceSectionView,
     };
 
     void createPreviewItems();
     void clearPreviewItems();
+    void openPropertyManager();
+    void closePropertyManager();
     TechDraw::DrawViewPart* findViewPartAtScenePos(const QPointF& scenePos) const;
-    QPointF snapToViewGeometry(TechDraw::DrawViewPart* dvp, const QPointF& scenePos, bool& outSnapped) const;
     Base::Vector3d computeCutNormal2D() const;
     void updatePreview(const QPointF& cursorScenePos);
     std::string nextSectionSymbol();
 
     TechDraw::DrawViewPart* m_baseView {nullptr};
+    App::Document* m_ownerDoc {nullptr};
     Stage m_stage {Stage::PickOrigin};
+    CutType m_cutType {CutType::Simple};
     CutOrientation m_cutOrientation {CutOrientation::Vertical};
     bool m_flipDirection {false};
 
     QPointF m_originScene;
     QPointF m_anglePtScene;
+    std::vector<QPointF> m_steppedPointsScene;
     QPointF m_lastCursorScene;
 
     QGraphicsLineItem* m_cutLine {nullptr};
+    QGraphicsPathItem* m_steppedPath {nullptr};
     QGraphicsLineItem* m_alignGuide {nullptr};
-    QGraphicsEllipseItem* m_snapRing {nullptr};
     QGraphicsRectItem* m_ghostRect {nullptr};
     QGraphicsSimpleTextItem* m_ghostLabel {nullptr};
+    SnapIndicatorOverlay m_snapOverlay;
+    TaskSectionViewOptions* m_taskDialog {nullptr};
 };
 
 }  // namespace DrawingGui

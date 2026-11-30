@@ -47,6 +47,7 @@
 #include <App/PropertyLinks.h>
 #include <Base/Type.h>
 #include <Gui/Application.h>
+#include <Gui/Command.h>
 #include <Gui/Control.h>
 #include <Gui/MDIView.h>
 #include <Gui/MainWindow.h>
@@ -60,6 +61,7 @@
 #include "ContextActionRegistry.h"
 #include "ContextMiniToolbar.h"
 #include "HeadsUpViewBar.h"
+#include "MouseGestureWheel.h"
 #include "SelectionBreadcrumbs.h"
 #include "ShortcutBarPopup.h"
 #include "ViewportOverlayController.h"
@@ -71,6 +73,7 @@ namespace
 {
 
 constexpr int kClickDragThresholdPx = 6;
+constexpr int kMouseGestureDragThresholdPx = 18;
 
 QString displayNameForShortcutContext(const std::string& contextId)
 {
@@ -107,6 +110,7 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
     m_selectionBreadcrumbs = new SelectionBreadcrumbs(overlayHost);
     m_miniToolbar = new ContextMiniToolbar(m_mainWindow);
     m_shortcutPopup = new ShortcutBarPopup(m_mainWindow);
+    m_mouseGestureWheel = new MouseGestureWheel(m_mainWindow);
 
     if (m_mdiArea) {
         m_mdiArea->installEventFilter(this);
@@ -229,6 +233,11 @@ ShortcutBarPopup* ViewportOverlayController::shortcutBarPopup() const
     return m_shortcutPopup;
 }
 
+MouseGestureWheel* ViewportOverlayController::mouseGestureWheel() const
+{
+    return m_mouseGestureWheel;
+}
+
 void ViewportOverlayController::loadPreferences()
 {
     m_showHeadsUpBar = m_hMainWin->GetBool("ShowHeadsUpViewBar", true);
@@ -236,6 +245,9 @@ void ViewportOverlayController::loadPreferences()
     m_showContextMiniToolbar = m_hMainWin->GetBool("ShowContextMiniToolbar", true);
     m_showSelectionBreadcrumbs = m_hMainWin->GetBool("ShowSelectionBreadcrumbs", true);
     m_enableShortcutBar = m_hMainWin->GetBool("EnableShortcutBar", true);
+    m_enableMouseGestures = m_hMainWin->GetBool("EnableMouseGestures", true);
+    const long count = m_hMainWin->GetInt("MouseGestureCount", 4);
+    m_mouseGestureCount = (count >= 8) ? 8 : 4;
 }
 
 bool ViewportOverlayController::isView3D(const MDIView* view)
@@ -281,6 +293,11 @@ bool ViewportOverlayController::isTopRightNaviCubeVisible()
 
 void ViewportOverlayController::detachFromView()
 {
+    m_rightDragPending = false;
+    m_suppressNextContextMenu = false;
+    if (m_mouseGestureWheel) {
+        m_mouseGestureWheel->cancelGesture();
+    }
     if (m_watchedViewport) {
         m_watchedViewport->removeEventFilter(this);
         m_watchedViewport = nullptr;
@@ -649,6 +666,54 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
             if (m_miniToolbar) {
                 m_miniToolbar->dismiss();
             }
+            if (m_enableMouseGestures && m_mouseGestureWheel
+                && (watched == m_watchedViewport || watched == m_activeView)
+                && me->button() == Qt::RightButton && me->buttons() == Qt::RightButton
+                && me->modifiers() == Qt::NoModifier
+                && (isView3D(m_activeView) || isDrawingView(m_activeView))) {
+                m_rightDragPending = true;
+                m_suppressNextContextMenu = false;
+                m_rightPressGlobalPos = me->globalPosition().toPoint();
+            }
+            else if (me->button() != Qt::RightButton) {
+                m_rightDragPending = false;
+                if (m_mouseGestureWheel && m_mouseGestureWheel->isGestureActive()) {
+                    m_mouseGestureWheel->cancelGesture();
+                }
+            }
+            break;
+        }
+
+        case QEvent::MouseMove: {
+            if (m_rightDragPending && m_mouseGestureWheel) {
+                auto* me = static_cast<QMouseEvent*>(event);
+                if (!(me->buttons() & Qt::RightButton)) {
+                    m_rightDragPending = false;
+                    m_mouseGestureWheel->cancelGesture();
+                    break;
+                }
+                const QPoint curGlobal = me->globalPosition().toPoint();
+                if (m_mouseGestureWheel->isGestureActive()) {
+                    m_mouseGestureWheel->updateCursor(curGlobal);
+                    return true;
+                }
+                const QPoint delta = curGlobal - m_rightPressGlobalPos;
+                if (delta.x() * delta.x() + delta.y() * delta.y()
+                    >= kMouseGestureDragThresholdPx * kMouseGestureDragThresholdPx) {
+                    const std::string contextId = ContextActionRegistry::shortcutContextForState(
+                        m_activeWorkbench,
+                        m_inSketchEdit,
+                        isDrawingView(m_activeView)
+                    );
+                    const auto cmds = MouseGestureWheel::defaultCommandsForContext(
+                        contextId,
+                        m_mouseGestureCount
+                    );
+                    m_mouseGestureWheel->beginGesture(m_rightPressGlobalPos, cmds);
+                    m_mouseGestureWheel->updateCursor(curGlobal);
+                    return true;
+                }
+            }
             break;
         }
 
@@ -658,8 +723,34 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
             }
             break;
 
+        case QEvent::ContextMenu: {
+            if (m_suppressNextContextMenu) {
+                m_suppressNextContextMenu = false;
+                return true;
+            }
+            break;
+        }
+
         case QEvent::MouseButtonRelease: {
             auto* me = static_cast<QMouseEvent*>(event);
+            if (me->button() == Qt::RightButton && m_rightDragPending) {
+                m_rightDragPending = false;
+                if (m_mouseGestureWheel && m_mouseGestureWheel->isGestureActive()) {
+                    const std::string cmdName
+                        = m_mouseGestureWheel->finishGesture(me->globalPosition().toPoint());
+                    m_suppressNextContextMenu = true;
+                    if (!cmdName.empty() && Application::Instance) {
+                        QTimer::singleShot(0, this, [cmdName]() {
+                            if (Application::Instance) {
+                                Application::Instance->commandManager().runCommandByName(
+                                    cmdName.c_str()
+                                );
+                            }
+                        });
+                    }
+                    return true;
+                }
+            }
             if (me->button() == Qt::LeftButton && m_showContextMiniToolbar) {
                 const QPoint releasePos = me->globalPosition().toPoint();
                 if ((releasePos - m_mousePressGlobalPos).manhattanLength() <= kClickDragThresholdPx) {
@@ -678,9 +769,16 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
 
         case QEvent::KeyPress: {
             auto* ke = static_cast<QKeyEvent*>(event);
-            if (ke->key() == Qt::Key_Escape && m_miniToolbar && m_miniToolbar->isVisible()) {
-                m_miniToolbar->dismiss();
-                break;
+            if (ke->key() == Qt::Key_Escape) {
+                if (m_mouseGestureWheel && m_mouseGestureWheel->isGestureActive()) {
+                    m_rightDragPending = false;
+                    m_mouseGestureWheel->cancelGesture();
+                    return true;
+                }
+                if (m_miniToolbar && m_miniToolbar->isVisible()) {
+                    m_miniToolbar->dismiss();
+                    break;
+                }
             }
             if (ke->key() == Qt::Key_S && ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat()
                 && m_enableShortcutBar && !isTextInputFocused()) {

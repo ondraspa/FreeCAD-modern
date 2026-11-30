@@ -514,6 +514,52 @@ void QGIView::snapPosition(QPointF& newPosition)
             return;
         }
     }
+
+    // SolidWorks-style snapping to sheet printable border margins and sheet centerlines
+    // (especially helpful when positioning BOM, Hole, and Revision tables or standalone views).
+    if (!parentItem()) {
+        if (TechDraw::DrawPage* page = vpPage->getDrawPage()) {
+            double pageW = 420.0;
+            double pageH = 297.0;
+            if (page->Template.getValue()) {
+                pageW = page->getPageWidth();
+                pageH = page->getPageHeight();
+            }
+            const double sheetRight = Rez::guiX(pageW);
+            const double sheetTop = -Rez::guiX(pageH);
+            const double margin = Rez::guiX(14.0);
+            const double tol = Rez::guiX(4.5);
+
+            const QRectF br = boundingRect();
+            const double halfW = br.width() * 0.5;
+            const double halfH = br.height() * 0.5;
+
+            const double candidatesX[] = {
+                margin + halfW,
+                sheetRight - margin - halfW,
+                sheetRight * 0.5,
+            };
+            for (double cx : candidatesX) {
+                if (std::abs(newScenePos.x() - cx) <= tol) {
+                    newScenePos.setX(cx);
+                    break;
+                }
+            }
+
+            const double candidatesY[] = {
+                sheetTop + margin + halfH,
+                -margin - halfH,
+                sheetTop * 0.5,
+            };
+            for (double cy : candidatesY) {
+                if (std::abs(newScenePos.y() - cy) <= tol) {
+                    newScenePos.setY(cy);
+                    break;
+                }
+            }
+            newPosition = newScenePos;
+        }
+    }
 }
 
 

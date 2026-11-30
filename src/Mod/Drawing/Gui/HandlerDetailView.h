@@ -23,11 +23,20 @@
 
 #pragma once
 
+#include <string>
+
 #include <QGraphicsEllipseItem>
 #include <QGraphicsSimpleTextItem>
 
 #include <Mod/Drawing/DrawingGlobal.h>
 #include <Mod/TechDraw/Gui/TechDrawHandler.h>
+
+#include "DrawingSnapHelper.h"
+
+namespace App
+{
+class Document;
+}
 
 namespace TechDraw
 {
@@ -37,15 +46,20 @@ class DrawViewPart;
 namespace DrawingGui
 {
 
+class TaskDetailViewOptions;
+
 /**
- * Interactive tool-first Detail View handler (3 clicks: center -> radius -> place magnified view).
- * Shows a live dashed detail circle on the parent view and magnified ghost preview at 2x scale.
+ * Interactive tool-first Detail View handler with geometry snapping (centers, vertices,
+ * midpoints, edges) and live left PropertyManager options for scale factor and reference letter.
  */
 class DrawingGuiExport HandlerDetailView: public TechDrawGui::TechDrawHandler
 {
 public:
     explicit HandlerDetailView(TechDraw::DrawViewPart* baseView = nullptr);
     ~HandlerDetailView() override;
+
+    void setScaleFactor(double factor);
+    void setCustomReference(const std::string& ref);
 
     void activated() override;
     void deactivated() override;
@@ -64,19 +78,26 @@ private:
 
     void createPreviewItems();
     void clearPreviewItems();
+    void openPropertyManager();
+    void closePropertyManager();
     TechDraw::DrawViewPart* findViewPartAtScenePos(const QPointF& scenePos) const;
     std::string nextDetailReference();
     void updatePreview(const QPointF& cursorScenePos);
 
     TechDraw::DrawViewPart* m_baseView {nullptr};
+    App::Document* m_ownerDoc {nullptr};
     Stage m_stage {Stage::PickCenter};
     QPointF m_centerScene;
+    QPointF m_lastCursorScene;
     double m_radiusScene {100.0};
     double m_scaleFactor {2.0};
+    std::string m_customReference;
 
     QGraphicsEllipseItem* m_detailCircle {nullptr};
     QGraphicsEllipseItem* m_ghostCircle {nullptr};
     QGraphicsSimpleTextItem* m_ghostLabel {nullptr};
+    SnapIndicatorOverlay m_snapOverlay;
+    TaskDetailViewOptions* m_taskDialog {nullptr};
 };
 
 }  // namespace DrawingGui

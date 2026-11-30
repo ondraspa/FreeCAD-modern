@@ -632,6 +632,63 @@
         </property>
        </widget>
       </item>
+      <item row="5" column="0">
+       <widget class="Gui::PrefCheckBox" name="showSelectionBreadcrumbsCheckBox">
+        <property name="toolTip">
+         <string>Displays the active selection hierarchy chain in the top-left of the 3D viewport (press D to summon near cursor)</string>
+        </property>
+        <property name="text">
+         <string>Show Selection Breadcrumbs on 3D selection</string>
+        </property>
+        <property name="checked">
+         <bool>true</bool>
+        </property>
+        <property name="prefEntry" stdset="0">
+         <cstring>ShowSelectionBreadcrumbs</cstring>
+        </property>
+        <property name="prefPath" stdset="0">
+         <cstring>MainWindow</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="6" column="0">
+       <widget class="Gui::PrefCheckBox" name="autoHideEmptyPropertyViewCheckBox">
+        <property name="toolTip">
+         <string>Collapses the lower Property table when nothing is selected so the Model tree uses the full left pane height</string>
+        </property>
+        <property name="text">
+         <string>Auto-collapse empty Property table until selection</string>
+        </property>
+        <property name="checked">
+         <bool>true</bool>
+        </property>
+        <property name="prefEntry" stdset="0">
+         <cstring>AutoHideEmptyPropertyView</cstring>
+        </property>
+        <property name="prefPath" stdset="0">
+         <cstring>MainWindow</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="7" column="0">
+       <widget class="Gui::PrefCheckBox" name="enableMouseGesturesCheckBox">
+        <property name="toolTip">
+         <string>Shows a SolidWorks-style radial Mouse Gesture wheel when holding and dragging the right mouse button</string>
+        </property>
+        <property name="text">
+         <string>Enable Right-Drag Mouse Gestures wheel</string>
+        </property>
+        <property name="checked">
+         <bool>true</bool>
+        </property>
+        <property name="prefEntry" stdset="0">
+         <cstring>EnableMouseGestures</cstring>
+        </property>
+        <property name="prefPath" stdset="0">
+         <cstring>MainWindow</cstring>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>

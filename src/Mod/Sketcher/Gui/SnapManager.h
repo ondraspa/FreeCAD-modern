@@ -34,6 +34,7 @@ namespace Part
 {
 class GeomLineSegment;
 class GeomArcOfCircle;
+class GeomCircle;
 }  // namespace Part
 
 namespace SketcherGui
@@ -118,6 +119,8 @@ public:
 
     bool snapToLineMiddle(Base::Vector3d& pointToOverride, const Part::GeomLineSegment* line);
     bool snapToArcMiddle(Base::Vector3d& pointToOverride, const Part::GeomArcOfCircle* arc);
+    bool snapToCircleQuadrant(Base::Vector3d& pointToOverride, const Part::GeomCircle* circle);
+    bool snapToVertexAlignment(Base::Vector2d inputPos, Base::Vector2d& snapPos) const;
 
     void setAngleSnapping(bool enable, Base::Vector2d referencepoint);
 

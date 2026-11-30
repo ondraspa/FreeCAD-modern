@@ -5,7 +5,12 @@
 
 #include <gtest/gtest.h>
 
+#include <BRepAlgoAPI_Cut.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
 
 #include <App/Application.h>
 #include <App/Document.h>
@@ -14,6 +19,7 @@
 #include <Mod/Drawing/App/ProjectionMath.h>
 #include <Mod/Part/App/PartFeature.h>
 #include <Mod/TechDraw/App/DrawBrokenView.h>
+#include <Mod/TechDraw/App/DrawComplexSection.h>
 #include <Mod/TechDraw/App/DrawPage.h>
 #include <Mod/TechDraw/App/DrawViewBalloon.h>
 #include <Mod/TechDraw/App/DrawViewClip.h>
@@ -323,6 +329,113 @@ TEST_F(DraftingToolsTest, buildsAssemblyBomTableAndAlignsLinkedBalloonsOnMagneti
     EXPECT_NEAR(balloons[0]->Y.getValue(), 40.0, 1e-6);
     EXPECT_NEAR(balloons[1]->Y.getValue(), 40.0, 1e-6);
     EXPECT_NEAR(std::abs(balloons[1]->X.getValue() - balloons[0]->X.getValue()), 60.0, 1e-6);
+}
+
+TEST_F(DraftingToolsTest, buildsHoleTableAndIncrementalRevisionTable)
+{
+    using Drawing::DraftingTools;
+
+    auto* page = createTestPageWithTemplate();
+    ASSERT_NE(page, nullptr);
+
+    // Build a 100x60x10 mounting plate with two 10 mm holes and one 16 mm hole
+    TopoDS_Shape plate = BRepPrimAPI_MakeBox(100.0, 60.0, 10.0).Shape();
+    TopoDS_Shape h1 = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20.0, 30.0, -2.0), gp_Dir(0, 0, 1)), 5.0, 14.0).Shape();
+    TopoDS_Shape h2 = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(80.0, 30.0, -2.0), gp_Dir(0, 0, 1)), 5.0, 14.0).Shape();
+    TopoDS_Shape h3 = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(50.0, 30.0, -2.0), gp_Dir(0, 0, 1)), 8.0, 14.0).Shape();
+    plate = BRepAlgoAPI_Cut(plate, h1).Shape();
+    plate = BRepAlgoAPI_Cut(plate, h2).Shape();
+    plate = BRepAlgoAPI_Cut(plate, h3).Shape();
+
+    auto* partObj = m_doc->addObject<Part::Feature>("DrilledPlate");
+    ASSERT_NE(partObj, nullptr);
+    partObj->Shape.setValue(plate);
+
+    auto* topView = m_doc->addObject<TechDraw::DrawViewPart>("TopView");
+    ASSERT_NE(topView, nullptr);
+    topView->Source.setValues({partObj});
+    topView->Direction.setValue(Base::Vector3d(0.0, 0.0, 1.0));
+    topView->XDirection.setValue(Base::Vector3d(1.0, 0.0, 0.0));
+    topView->ScaleType.setValue("Custom");
+    topView->Scale.setValue(1.0);
+    page->addView(topView, false);
+    m_doc->recompute();
+
+    const auto holeRows = DraftingTools::collectHoleTableEntries(topView);
+    ASSERT_EQ(holeRows.size(), 3U);
+    EXPECT_EQ(holeRows[0].tag, "A1");
+    EXPECT_EQ(holeRows[1].tag, "A2");
+    EXPECT_EQ(holeRows[2].tag, "B1");
+    EXPECT_NEAR(holeRows[0].diameterMm, 10.0, 0.1);
+    EXPECT_NEAR(holeRows[2].diameterMm, 16.0, 0.1);
+
+    TechDraw::DrawViewSpreadsheet* holeTable
+        = DraftingTools::createOrUpdateHoleTableOnPage(page, topView);
+    ASSERT_NE(holeTable, nullptr);
+    EXPECT_EQ(holeTable->CellStart.getStrValue(), "A1");
+    EXPECT_EQ(holeTable->CellEnd.getStrValue(), "D4");
+    EXPECT_NEAR(holeTable->Scale.getValue(), 0.80, 1e-6);
+    const std::string holeSvg = holeTable->Symbol.getStrValue();
+    EXPECT_NE(holeSvg.find("TAG"), std::string::npos);
+    EXPECT_NE(holeSvg.find("A1"), std::string::npos);
+    EXPECT_NE(holeSvg.find("B1"), std::string::npos);
+
+    // Revision Table: first call creates Rev A, second call appends Rev B
+    TechDraw::DrawViewSpreadsheet* revTable1
+        = DraftingTools::createOrUpdateRevisionTableOnPage(page, "Initial Release", "OE");
+    ASSERT_NE(revTable1, nullptr);
+    EXPECT_EQ(revTable1->CellEnd.getStrValue(), "D2");
+    EXPECT_NE(revTable1->Symbol.getStrValue().find("Initial Release"), std::string::npos);
+
+    TechDraw::DrawViewSpreadsheet* revTable2
+        = DraftingTools::createOrUpdateRevisionTableOnPage(page, "Added mounting holes", "OE");
+    ASSERT_EQ(revTable2, revTable1);
+    EXPECT_EQ(revTable2->CellEnd.getStrValue(), "D3");
+    EXPECT_NEAR(revTable2->Scale.getValue(), 0.80, 1e-6);
+    const std::string revSvg = revTable2->Symbol.getStrValue();
+    EXPECT_NE(revSvg.find("REV"), std::string::npos);
+    EXPECT_NE(revSvg.find("Added mounting holes"), std::string::npos);
+}
+
+TEST_F(DraftingToolsTest, buildsSteppedOffsetSectionFrom2DPoints)
+{
+    using Drawing::DraftingTools;
+
+    auto* page = createTestPageWithTemplate();
+    auto* partObj = m_doc->addObject<Part::Feature>("SteppedBlock");
+    ASSERT_NE(page, nullptr);
+    ASSERT_NE(partObj, nullptr);
+    partObj->Shape.setValue(BRepPrimAPI_MakeBox(80.0, 40.0, 30.0).Shape());
+
+    auto* baseView = m_doc->addObject<TechDraw::DrawViewPart>("FrontView");
+    ASSERT_NE(baseView, nullptr);
+    baseView->Source.setValues({partObj});
+    baseView->Direction.setValue(Base::Vector3d(0.0, -1.0, 0.0));
+    baseView->XDirection.setValue(Base::Vector3d(1.0, 0.0, 0.0));
+    baseView->X.setValue(140.0);
+    baseView->Y.setValue(150.0);
+    page->addView(baseView, false);
+    m_doc->recompute();
+
+    const std::vector<Base::Vector3d> steppedPts {
+        Base::Vector3d(-20.0, -25.0, 0.0),
+        Base::Vector3d(-20.0, 0.0, 0.0),
+        Base::Vector3d(15.0, 0.0, 0.0),
+        Base::Vector3d(15.0, 25.0, 0.0),
+    };
+    TechDraw::DrawComplexSection* sec = DraftingTools::createSteppedSectionFrom2DPoints(
+        page,
+        baseView,
+        steppedPts,
+        Base::Vector3d(1.0, 0.0, 0.0),
+        "A",
+        260.0,
+        150.0
+    );
+    ASSERT_NE(sec, nullptr);
+    EXPECT_EQ(std::string(sec->ProjectionStrategy.getValueAsString()), "Offset");
+    EXPECT_NE(sec->CuttingToolWireObject.getValue(), nullptr);
+    EXPECT_EQ(Drawing::ProjectionMath::getParentAlignedView(sec), baseView);
 }
 
 }  // namespace

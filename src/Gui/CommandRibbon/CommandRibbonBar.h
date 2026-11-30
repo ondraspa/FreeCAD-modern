@@ -107,6 +107,7 @@ private:
     void connectApplicationSignals();
     void buildActiveTabContent();
     void clearStripLayout();
+    void scheduleStyleRelayout();
     QWidget* createGroupWidget(const RibbonGroupDef& group);
     std::vector<RibbonGroupDef> buildFallbackGroupsFromToolBars() const;
     static bool isSketchObjectType(const ViewProviderDocumentObject& vp);
@@ -130,6 +131,7 @@ private:
     bool m_isStartView {false};
     bool m_collapsed {false};
     bool m_updatingTabs {false};
+    bool m_relayoutScheduled {false};
 
     std::vector<RibbonTabDef> m_visibleTabs;
     std::vector<RibbonGroupDef> m_fallbackGroups;

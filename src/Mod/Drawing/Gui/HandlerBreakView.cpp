@@ -154,10 +154,13 @@ void HandlerBreakView::createPreviewItems()
     m_removedSpanRect->setZValue(ZVALUE::TRACKER + 1);
     m_removedSpanRect->hide();
     scene->addItem(m_removedSpanRect);
+
+    m_snapOverlay.attachToScene(scene);
 }
 
 void HandlerBreakView::clearPreviewItems()
 {
+    m_snapOverlay.clear();
     auto removeSafe = [](QGraphicsItem* item) {
         if (item) {
             if (item->scene()) {
@@ -201,6 +204,7 @@ void HandlerBreakView::updatePreview(const QPointF& cursorScenePos)
 
     TechDraw::DrawViewPart* target = m_baseView ? m_baseView : findViewPartAtScenePos(cursorScenePos);
     if (!target) {
+        m_snapOverlay.hide();
         if (m_zigZagLine1) {
             m_zigZagLine1->hide();
         }
@@ -213,6 +217,10 @@ void HandlerBreakView::updatePreview(const QPointF& cursorScenePos)
         return;
     }
 
+    const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(target, cursorScenePos);
+    m_snapOverlay.update(snap);
+    const QPointF snappedPos = snap.scenePos;
+
     const QPointF viewCenterScene(
         TechDrawGui::Rez::guiX(target->X.getValue()),
         TechDrawGui::Rez::guiX(-target->Y.getValue())
@@ -221,8 +229,8 @@ void HandlerBreakView::updatePreview(const QPointF& cursorScenePos)
     const double halfH = TechDrawGui::Rez::guiX(std::max(15.0, target->getBoxY() * 0.55));
 
     if (m_stage == Stage::PickFirstCut) {
-        const QPointF c1 = m_verticalBreakLine ? QPointF(cursorScenePos.x(), viewCenterScene.y())
-                                               : QPointF(viewCenterScene.x(), cursorScenePos.y());
+        const QPointF c1 = m_verticalBreakLine ? QPointF(snappedPos.x(), viewCenterScene.y())
+                                               : QPointF(viewCenterScene.x(), snappedPos.y());
         if (m_zigZagLine1) {
             m_zigZagLine1->setPath(
                 buildZigZagPath(c1, m_verticalBreakLine ? halfH : halfW, m_verticalBreakLine)
@@ -241,8 +249,8 @@ void HandlerBreakView::updatePreview(const QPointF& cursorScenePos)
     // Stage::PickSecondCut
     const QPointF c1 = m_verticalBreakLine ? QPointF(m_cut1Scene.x(), viewCenterScene.y())
                                            : QPointF(viewCenterScene.x(), m_cut1Scene.y());
-    const QPointF c2 = m_verticalBreakLine ? QPointF(cursorScenePos.x(), viewCenterScene.y())
-                                           : QPointF(viewCenterScene.x(), cursorScenePos.y());
+    const QPointF c2 = m_verticalBreakLine ? QPointF(snappedPos.x(), viewCenterScene.y())
+                                           : QPointF(viewCenterScene.x(), snappedPos.y());
     if (m_zigZagLine1) {
         m_zigZagLine1->setPath(
             buildZigZagPath(c1, m_verticalBreakLine ? halfH : halfW, m_verticalBreakLine)
@@ -304,7 +312,8 @@ void HandlerBreakView::mouseReleaseEvent(QMouseEvent* event)
             event->accept();
             return;
         }
-        m_cut1Scene = scenePos;
+        const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(m_baseView, scenePos);
+        m_cut1Scene = snap.scenePos;
         m_stage = Stage::PickSecondCut;
         if (auto* mw = Gui::getMainWindow()) {
             mw->showMessage(
@@ -323,6 +332,9 @@ void HandlerBreakView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    const SnapResult snap2 = DrawingSnapHelper::snapToViewGeometry(m_baseView, scenePos);
+    const QPointF cut2Scene = snap2.scenePos;
+
     const double scale = std::max(1e-6, m_baseView->getScale());
     const double viewX = m_baseView->X.getValue();
     const double viewY = m_baseView->Y.getValue();
@@ -331,11 +343,11 @@ void HandlerBreakView::mouseReleaseEvent(QMouseEvent* event)
     double cut2Mm = 0.0;
     if (m_verticalBreakLine) {
         cut1Mm = (TechDrawGui::Rez::appX(m_cut1Scene.x()) - viewX) / scale;
-        cut2Mm = (TechDrawGui::Rez::appX(scenePos.x()) - viewX) / scale;
+        cut2Mm = (TechDrawGui::Rez::appX(cut2Scene.x()) - viewX) / scale;
     }
     else {
         cut1Mm = (TechDrawGui::Rez::appX(-m_cut1Scene.y()) - viewY) / scale;
-        cut2Mm = (TechDrawGui::Rez::appX(-scenePos.y()) - viewY) / scale;
+        cut2Mm = (TechDrawGui::Rez::appX(-cut2Scene.y()) - viewY) / scale;
     }
 
     if (std::abs(cut2Mm - cut1Mm) < 1.0) {

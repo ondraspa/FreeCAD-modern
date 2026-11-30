@@ -19,6 +19,8 @@ set(DrawingGui_SRCS
     CommandDrawing.cpp
     DimensionPalettePopup.cpp
     DimensionPalettePopup.h
+    DrawingSnapHelper.cpp
+    DrawingSnapHelper.h
     DrawingUpdateController.cpp
     DrawingUpdateController.h
     HandlerAuxiliaryView.cpp
@@ -36,6 +38,8 @@ set(DrawingGui_SRCS
     HandlerSectionView.cpp
     HandlerSectionView.h
     PreCompiled.h
+    QGMagneticLine.cpp
+    QGMagneticLine.h
     SheetTabBar.cpp
     SheetTabBar.h
     SheetsViewsPanel.cpp
@@ -72,6 +76,8 @@ set(DrawingGuiIcon_SVG
     Resources/icons/Drawing_GdtFrame.svg
     Resources/icons/Drawing_HoleCallout.svg
     Resources/icons/Drawing_BomTable.svg
+    Resources/icons/Drawing_HoleTable.svg
+    Resources/icons/Drawing_RevisionTable.svg
     Resources/icons/Drawing_AutoBalloon.svg
     Resources/icons/Drawing_MagneticLine.svg
     Resources/icons/Drawing_ToggleShadedView.svg

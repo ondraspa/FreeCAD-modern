@@ -19,6 +19,8 @@
         <file>icons/Drawing_GdtFrame.svg</file>
         <file>icons/Drawing_HoleCallout.svg</file>
         <file>icons/Drawing_BomTable.svg</file>
+        <file>icons/Drawing_HoleTable.svg</file>
+        <file>icons/Drawing_RevisionTable.svg</file>
         <file>icons/Drawing_AutoBalloon.svg</file>
         <file>icons/Drawing_MagneticLine.svg</file>
         <file>icons/Drawing_ToggleShadedView.svg</file>

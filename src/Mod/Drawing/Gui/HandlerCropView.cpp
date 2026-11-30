@@ -97,10 +97,13 @@ void HandlerCropView::createPreviewItems()
     m_cropRect->setZValue(ZVALUE::TRACKER + 2);
     m_cropRect->hide();
     scene->addItem(m_cropRect);
+
+    m_snapOverlay.attachToScene(scene);
 }
 
 void HandlerCropView::clearPreviewItems()
 {
+    m_snapOverlay.clear();
     if (m_cropRect) {
         if (m_cropRect->scene()) {
             m_cropRect->scene()->removeItem(m_cropRect);
@@ -133,13 +136,24 @@ TechDraw::DrawViewPart* HandlerCropView::findViewPartAtScenePos(const QPointF& s
 
 void HandlerCropView::updatePreview(const QPointF& cursorScenePos)
 {
+    TechDraw::DrawViewPart* hovered = m_targetView ? m_targetView : findViewPartAtScenePos(cursorScenePos);
+    QPointF snapped = cursorScenePos;
+    if (hovered) {
+        const SnapResult res = DrawingSnapHelper::snapToViewGeometry(hovered, cursorScenePos, 4.5, true);
+        m_snapOverlay.update(res);
+        snapped = res.scenePos;
+    }
+    else {
+        m_snapOverlay.hide();
+    }
+
     if (m_stage != Stage::PickSecondCorner || !m_cropRect) {
         return;
     }
-    const double left = std::min(m_corner1Scene.x(), cursorScenePos.x());
-    const double top = std::min(m_corner1Scene.y(), cursorScenePos.y());
-    const double w = std::abs(cursorScenePos.x() - m_corner1Scene.x());
-    const double h = std::abs(cursorScenePos.y() - m_corner1Scene.y());
+    const double left = std::min(m_corner1Scene.x(), snapped.x());
+    const double top = std::min(m_corner1Scene.y(), snapped.y());
+    const double w = std::abs(snapped.x() - m_corner1Scene.x());
+    const double h = std::abs(snapped.y() - m_corner1Scene.y());
     m_cropRect->setRect(left, top, w, h);
     m_cropRect->show();
 }
@@ -178,7 +192,8 @@ void HandlerCropView::mouseReleaseEvent(QMouseEvent* event)
             event->accept();
             return;
         }
-        m_corner1Scene = scenePos;
+        const SnapResult snap1 = DrawingSnapHelper::snapToViewGeometry(m_targetView, scenePos, 4.5, true);
+        m_corner1Scene = snap1.scenePos;
         m_stage = Stage::PickSecondCorner;
         if (auto* mw = Gui::getMainWindow()) {
             mw->showMessage(
@@ -197,10 +212,13 @@ void HandlerCropView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    const SnapResult snap2 = DrawingSnapHelper::snapToViewGeometry(m_targetView, scenePos, 4.5, true);
+    const QPointF corner2Scene = snap2.scenePos;
+
     const double x1 = TechDrawGui::Rez::appX(m_corner1Scene.x());
     const double y1 = TechDrawGui::Rez::appX(-m_corner1Scene.y());
-    const double x2 = TechDrawGui::Rez::appX(scenePos.x());
-    const double y2 = TechDrawGui::Rez::appX(-scenePos.y());
+    const double x2 = TechDrawGui::Rez::appX(corner2Scene.x());
+    const double y2 = TechDrawGui::Rez::appX(-corner2Scene.y());
 
     const double wMm = std::abs(x2 - x1);
     const double hMm = std::abs(y2 - y1);

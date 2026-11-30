@@ -45,6 +45,7 @@ class ContextMiniToolbar;
 class HeadsUpViewBar;
 class MDIView;
 class MainWindow;
+class MouseGestureWheel;
 class SelectionBreadcrumbs;
 class ShortcutBarPopup;
 
@@ -60,6 +61,7 @@ class TaskDialog;
  * - ConfirmationCorner (top-right OK / Cancel overlay during active TaskDialogs)
  * - ContextMiniToolbar (near-cursor selection quick-action bar)
  * - ShortcutBarPopup (S-Key context palette)
+ * - MouseGestureWheel (Right-drag radial gesture wheel)
  */
 class GuiExport ViewportOverlayController: public QObject, public SelectionObserver
 {
@@ -74,6 +76,7 @@ public:
     ContextMiniToolbar* contextMiniToolbar() const;
     SelectionBreadcrumbs* selectionBreadcrumbs() const;
     ShortcutBarPopup* shortcutBarPopup() const;
+    MouseGestureWheel* mouseGestureWheel() const;
 
     void triggerShortcutBarAtCursor();
 
@@ -112,17 +115,23 @@ private:
     QPointer<ContextMiniToolbar> m_miniToolbar;
     QPointer<SelectionBreadcrumbs> m_selectionBreadcrumbs;
     QPointer<ShortcutBarPopup> m_shortcutPopup;
+    QPointer<MouseGestureWheel> m_mouseGestureWheel;
 
     std::string m_activeWorkbench;
     bool m_inSketchEdit {false};
     bool m_selectionPendingMiniBar {false};
     QPoint m_mousePressGlobalPos;
+    bool m_rightDragPending {false};
+    bool m_suppressNextContextMenu {false};
+    QPoint m_rightPressGlobalPos;
 
     bool m_showHeadsUpBar {true};
     bool m_showConfirmationCorner {true};
     bool m_showContextMiniToolbar {true};
     bool m_showSelectionBreadcrumbs {true};
     bool m_enableShortcutBar {true};
+    bool m_enableMouseGestures {true};
+    int m_mouseGestureCount {4};
 
     ParameterGrp::handle m_hMainWin;
     ParameterGrp::handle m_hNaviCube;

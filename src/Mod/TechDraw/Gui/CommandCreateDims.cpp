@@ -29,9 +29,11 @@
 #include <vector>
 
 #include <QApplication>
+#include <QGraphicsLineItem>
 #include <QMessageBox>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPen>
 #include <QPoint>
 #include <QPixmap>
 
@@ -65,6 +67,7 @@
 #include "DrawGuiUtil.h"
 #include "QGIDatumLabel.h"
 #include "QGIViewDimension.h"
+#include "QGSPage.h"
 #include "QGVPage.h"
 #include "MDIViewPage.h"
 #include "TaskDimRepair.h"
@@ -73,6 +76,7 @@
 #include "TechDrawHandler.h"
 #include "ViewProviderDimension.h"
 #include "ViewProviderDrawingView.h"
+#include "ZVALUE.h"
 
 
 using namespace TechDrawGui;
@@ -217,6 +221,7 @@ public:
     }
     ~TDHandlerDimension()
     {
+        clearSnapGuide();
     }
 
     enum class AvailableDimension {
@@ -253,6 +258,7 @@ public:
 
     void deactivated() override
     {
+        clearSnapGuide();
         auto* mdi = qobject_cast<MDIViewPage*>(Gui::getMainWindow()->activeWindow());
         if (mdi) {
             mdi->setDimensionsSelectability(true);
@@ -370,7 +376,9 @@ public:
         if (!vpp) { return QPointF(); }
 
 
-        QPointF scenePos = viewPage->mapToScene(pos) - vpp->getQView()->scenePos();
+        const QPointF viewOriginScene = vpp->getQView()->scenePos();
+        QPointF scenePos = viewPage->mapToScene(pos) - viewOriginScene;
+        bool showedGuide = false;
 
         if (textToMiddle) {
             // delta is for coord distances. i = 0 when it's a chain so delta is ignored.
@@ -406,6 +414,7 @@ public:
             const double spacing = std::max(1.0, Rez::guiX(activeDimAttributes.getCascadeSpacing()));
             const double snapTol = spacing * 0.22;
             const auto existingDims = partFeat->getDimensions();
+            bool snapped = false;
             for (const auto* other : existingDims) {
                 if (!other || std::find(dims.begin(), dims.end(), other) != dims.end()) {
                     continue;
@@ -416,20 +425,74 @@ public:
                 }
                 if (type == DimensionType::DistanceX) {
                     const double otherY = -Rez::guiX(other->Y.getValue());
+                    const double otherX = Rez::guiX(other->X.getValue());
                     for (int k : {-1, 0, 1}) {
                         const double targetY = otherY + static_cast<double>(k) * spacing;
                         if (std::abs(scenePos.y() - targetY) <= snapTol) {
                             scenePos.setY(targetY);
+                            const double x0 = std::min(otherX, scenePos.x()) - Rez::guiX(8.0);
+                            const double x1 = std::max(otherX, scenePos.x()) + Rez::guiX(8.0);
+                            showSnapGuide(
+                                viewOriginScene + QPointF(x0, targetY),
+                                viewOriginScene + QPointF(x1, targetY)
+                            );
+                            showedGuide = true;
+                            snapped = true;
                             break;
                         }
                     }
                 }
                 else if (type == DimensionType::DistanceY) {
                     const double otherX = Rez::guiX(other->X.getValue());
+                    const double otherY = -Rez::guiX(other->Y.getValue());
                     for (int k : {-1, 0, 1}) {
                         const double targetX = otherX + static_cast<double>(k) * spacing;
                         if (std::abs(scenePos.x() - targetX) <= snapTol) {
                             scenePos.setX(targetX);
+                            const double y0 = std::min(otherY, scenePos.y()) - Rez::guiX(8.0);
+                            const double y1 = std::max(otherY, scenePos.y()) + Rez::guiX(8.0);
+                            showSnapGuide(
+                                viewOriginScene + QPointF(targetX, y0),
+                                viewOriginScene + QPointF(targetX, y1)
+                            );
+                            showedGuide = true;
+                            snapped = true;
+                            break;
+                        }
+                    }
+                }
+                if (snapped) {
+                    break;
+                }
+            }
+
+            // SolidWorks-style 10 mm offset snap outside the parent view bounding box when placing first dim.
+            if (!snapped) {
+                const double halfW = Rez::guiX(partFeat->getBoxX() * 0.5);
+                const double halfH = Rez::guiX(partFeat->getBoxY() * 0.5);
+                const double firstOffset = Rez::guiX(10.0);
+                if (type == DimensionType::DistanceX && halfH > 1.0) {
+                    for (double targetY : {-(halfH + firstOffset), (halfH + firstOffset)}) {
+                        if (std::abs(scenePos.y() - targetY) <= snapTol) {
+                            scenePos.setY(targetY);
+                            showSnapGuide(
+                                viewOriginScene + QPointF(-halfW - Rez::guiX(6.0), targetY),
+                                viewOriginScene + QPointF(halfW + Rez::guiX(6.0), targetY)
+                            );
+                            showedGuide = true;
+                            break;
+                        }
+                    }
+                }
+                else if (type == DimensionType::DistanceY && halfW > 1.0) {
+                    for (double targetX : {-(halfW + firstOffset), (halfW + firstOffset)}) {
+                        if (std::abs(scenePos.x() - targetX) <= snapTol) {
+                            scenePos.setX(targetX);
+                            showSnapGuide(
+                                viewOriginScene + QPointF(targetX, -halfH - Rez::guiX(6.0)),
+                                viewOriginScene + QPointF(targetX, halfH + Rez::guiX(6.0))
+                            );
+                            showedGuide = true;
                             break;
                         }
                     }
@@ -437,10 +500,15 @@ public:
             }
         }
 
+        if (!showedGuide) {
+            hideSnapGuide();
+        }
+
         return scenePos;
     }
     void finishDimensionMove()
     {
+        hideSnapGuide();
         for (auto* dim : dims) {
             auto label = getDimLabel(dim);
             double x = Rez::appX(label->X()), y = Rez::appX(label->Y());
@@ -643,6 +711,43 @@ protected:
     Base::Vector3d AreaLeaderPoint;
     bool hasAreaLeaderPoint;
     int tid;
+    QGraphicsLineItem* snapGuideLine {nullptr};
+
+    void showSnapGuide(const QPointF& p1, const QPointF& p2)
+    {
+        auto* scene = viewPage ? viewPage->getScene() : nullptr;
+        if (!scene) {
+            return;
+        }
+        if (!snapGuideLine) {
+            snapGuideLine = new QGraphicsLineItem();
+            QPen pen(QColor(6, 182, 212), 1.4, Qt::DashLine);
+            pen.setCosmetic(true);
+            snapGuideLine->setPen(pen);
+            snapGuideLine->setZValue(ZVALUE::TRACKER + 2);
+            scene->addItem(snapGuideLine);
+        }
+        snapGuideLine->setLine(QLineF(p1, p2));
+        snapGuideLine->show();
+    }
+
+    void hideSnapGuide()
+    {
+        if (snapGuideLine) {
+            snapGuideLine->hide();
+        }
+    }
+
+    void clearSnapGuide()
+    {
+        if (snapGuideLine) {
+            if (snapGuideLine->scene()) {
+                snapGuideLine->scene()->removeItem(snapGuideLine);
+            }
+            delete snapGuideLine;
+            snapGuideLine = nullptr;
+        }
+    }
 
     void handleInitialSelection()
     {

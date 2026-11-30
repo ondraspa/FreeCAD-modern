@@ -30,17 +30,28 @@
 
 #include <QBrush>
 #include <QColor>
+#include <QComboBox>
+#include <QFormLayout>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
+#include <QPainterPath>
 #include <QPen>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <QWidget>
 
 #include <App/Document.h>
+#include <Gui/Control.h>
 #include <Gui/MainWindow.h>
+#include <Gui/TaskView/TaskDialog.h>
+#include <Gui/TaskView/TaskView.h>
+#include <Mod/Drawing/App/DraftingTools.h>
 #include <Mod/Drawing/App/ProjectionMath.h>
+#include <Mod/TechDraw/App/DrawComplexSection.h>
 #include <Mod/TechDraw/App/DrawPage.h>
 #include <Mod/TechDraw/App/DrawViewPart.h>
 #include <Mod/TechDraw/App/DrawViewSection.h>
-#include <Mod/TechDraw/App/Geometry.h>
 #include <Mod/TechDraw/Gui/QGIView.h>
 #include <Mod/TechDraw/Gui/QGSPage.h>
 #include <Mod/TechDraw/Gui/QGVPage.h>
@@ -52,13 +63,183 @@
 namespace DrawingGui
 {
 
+class TaskSectionViewOptions: public Gui::TaskView::TaskDialog
+{
+public:
+    explicit TaskSectionViewOptions(HandlerSectionView* handler)
+        : m_handler(handler)
+    {
+        auto* box = new Gui::TaskView::TaskBox(
+            QPixmap(),
+            QObject::tr("Section View Properties"),
+            true,
+            nullptr
+        );
+        auto* body = new QWidget(box);
+        auto* form = new QFormLayout(body);
+        form->setContentsMargins(6, 6, 6, 6);
+        form->setSpacing(6);
+
+        auto* typeCombo = new QComboBox(body);
+        typeCombo->addItem(QObject::tr("Simple (Single Plane)"), static_cast<int>(HandlerSectionView::CutType::Simple));
+        typeCombo->addItem(QObject::tr("Stepped Offset"), static_cast<int>(HandlerSectionView::CutType::SteppedOffset));
+        form->addRow(QObject::tr("Cut type"), typeCombo);
+
+        auto* orientCombo = new QComboBox(body);
+        orientCombo->addItem(QObject::tr("Vertical (V)"), static_cast<int>(HandlerSectionView::CutOrientation::Vertical));
+        orientCombo->addItem(QObject::tr("Horizontal (H)"), static_cast<int>(HandlerSectionView::CutOrientation::Horizontal));
+        orientCombo->addItem(QObject::tr("Aligned 2-Point (A)"), static_cast<int>(HandlerSectionView::CutOrientation::Angular));
+        form->addRow(QObject::tr("Orientation"), orientCombo);
+
+        auto* flipBtn = new QPushButton(QObject::tr("Flip Cut Direction (F)"), body);
+        form->addRow(flipBtn);
+
+        m_finishStepBtn = new QPushButton(QObject::tr("Finish Stepped Path (Enter)"), body);
+        m_finishStepBtn->setVisible(false);
+        form->addRow(m_finishStepBtn);
+
+        auto* hint = new QLabel(
+            QObject::tr("Snaps to endpoints, centers, midpoints, quadrants & edges • Hold Alt to bypass"),
+            body
+        );
+        hint->setWordWrap(true);
+        form->addRow(hint);
+
+        box->groupLayout()->addWidget(body);
+        Content.push_back(box);
+
+        QObject::connect(typeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), body,
+                         [this, typeCombo, orientCombo](int idx) {
+                             const auto cutType = static_cast<HandlerSectionView::CutType>(
+                                 typeCombo->itemData(idx).toInt()
+                             );
+                             const bool isStepped = (cutType == HandlerSectionView::CutType::SteppedOffset);
+                             orientCombo->setEnabled(!isStepped);
+                             if (m_finishStepBtn) {
+                                 m_finishStepBtn->setVisible(isStepped);
+                             }
+                             if (m_handler) {
+                                 m_handler->setCutType(cutType);
+                             }
+                         });
+
+        QObject::connect(orientCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), body,
+                         [this, orientCombo](int idx) {
+                             if (m_handler) {
+                                 m_handler->setCutOrientation(
+                                     static_cast<HandlerSectionView::CutOrientation>(
+                                         orientCombo->itemData(idx).toInt()
+                                     )
+                                 );
+                             }
+                         });
+
+        QObject::connect(flipBtn, &QPushButton::clicked, body, [this]() {
+            if (m_handler) {
+                m_handler->flipDirection();
+            }
+        });
+
+        QObject::connect(m_finishStepBtn, &QPushButton::clicked, body, [this]() {
+            if (m_handler) {
+                m_handler->finishSteppedPath();
+            }
+        });
+    }
+
+    void detachHandler() { m_handler = nullptr; }
+
+    QDialogButtonBox::StandardButtons getStandardButtons() const override
+    {
+        return QDialogButtonBox::Cancel;
+    }
+
+    bool reject() override
+    {
+        if (m_handler) {
+            HandlerSectionView* h = m_handler;
+            m_handler = nullptr;
+            h->quit();
+        }
+        return true;
+    }
+
+private:
+    HandlerSectionView* m_handler {nullptr};
+    QPushButton* m_finishStepBtn {nullptr};
+};
+
 HandlerSectionView::HandlerSectionView(TechDraw::DrawViewPart* baseView)
     : m_baseView(baseView)
 {}
 
 HandlerSectionView::~HandlerSectionView()
 {
+    closePropertyManager();
     clearPreviewItems();
+}
+
+void HandlerSectionView::setCutType(CutType type)
+{
+    m_cutType = type;
+    m_steppedPointsScene.clear();
+    m_stage = Stage::PickOrigin;
+    if (m_steppedPath) {
+        m_steppedPath->hide();
+    }
+    updatePreview(m_lastCursorScene);
+}
+
+void HandlerSectionView::setCutOrientation(CutOrientation orient)
+{
+    m_cutOrientation = orient;
+    updatePreview(m_lastCursorScene);
+}
+
+void HandlerSectionView::flipDirection()
+{
+    m_flipDirection = !m_flipDirection;
+    updatePreview(m_lastCursorScene);
+}
+
+void HandlerSectionView::finishSteppedPath()
+{
+    if (m_cutType == CutType::SteppedOffset && m_stage == Stage::PickSteppedPoints
+        && m_steppedPointsScene.size() >= 2) {
+        m_stage = Stage::PlaceSectionView;
+        m_snapOverlay.hide();
+        if (auto* mw = Gui::getMainWindow()) {
+            mw->showMessage(
+                QObject::tr("Move cursor to place Stepped Section View • F flips direction • Click to place"),
+                4000
+            );
+        }
+        updatePreview(m_lastCursorScene);
+    }
+}
+
+void HandlerSectionView::openPropertyManager()
+{
+    if (m_taskDialog || Gui::Control().activeDialog() != nullptr) {
+        return;
+    }
+    TechDraw::DrawPage* page = getPage();
+    m_ownerDoc = page ? page->getDocument() : nullptr;
+    m_taskDialog = new TaskSectionViewOptions(this);
+    Gui::Control().showDialog(m_taskDialog, m_ownerDoc);
+}
+
+void HandlerSectionView::closePropertyManager()
+{
+    if (!m_taskDialog) {
+        return;
+    }
+    m_taskDialog->detachHandler();
+    TaskSectionViewOptions* dlg = m_taskDialog;
+    m_taskDialog = nullptr;
+    if (Gui::Control().activeDialog() == dlg) {
+        Gui::Control().closeDialog(m_ownerDoc);
+    }
 }
 
 void HandlerSectionView::activated()
@@ -69,11 +250,12 @@ void HandlerSectionView::activated()
     }
 
     createPreviewItems();
+    openPropertyManager();
     setWidgetCursor(Qt::CrossCursor);
 
     if (auto* mw = Gui::getMainWindow()) {
         mw->showMessage(
-            QObject::tr("Section View: Click cutting line point on a view • V=Vertical, H=Horizontal, A=Angular, F=Flip • Esc to cancel"),
+            QObject::tr("Section View: Click cut anchor on a view (auto-snaps to midpoints/centers/edges) • V/H/A orient • F flip • Esc cancel"),
             6000
         );
     }
@@ -84,6 +266,7 @@ void HandlerSectionView::activated()
 
 void HandlerSectionView::deactivated()
 {
+    closePropertyManager();
     clearPreviewItems();
     if (viewPage) {
         viewPage->resetCursor();
@@ -98,48 +281,48 @@ void HandlerSectionView::createPreviewItems()
     }
 
     m_cutLine = new QGraphicsLineItem();
-    QPen cutPen(QColor(220, 38, 38), 2.5, Qt::DashDotLine);
+    QPen cutPen(QColor(220, 38, 38), 2.2, Qt::DashDotLine);
     cutPen.setCosmetic(true);
     m_cutLine->setPen(cutPen);
     m_cutLine->setZValue(ZVALUE::TRACKER + 2);
     m_cutLine->hide();
     scene->addItem(m_cutLine);
 
+    m_steppedPath = new QGraphicsPathItem();
+    m_steppedPath->setPen(cutPen);
+    m_steppedPath->setZValue(ZVALUE::TRACKER + 2);
+    m_steppedPath->hide();
+    scene->addItem(m_steppedPath);
+
     m_alignGuide = new QGraphicsLineItem();
-    QPen guidePen(QColor(14, 165, 233), 1.5, Qt::DotLine);
+    QPen guidePen(QColor(37, 99, 235), 1.4, Qt::DashLine);
     guidePen.setCosmetic(true);
     m_alignGuide->setPen(guidePen);
     m_alignGuide->setZValue(ZVALUE::TRACKER);
     m_alignGuide->hide();
     scene->addItem(m_alignGuide);
 
-    m_snapRing = new QGraphicsEllipseItem(-18.0, -18.0, 36.0, 36.0);
-    QPen snapPen(QColor(16, 185, 129), 2.0);
-    snapPen.setCosmetic(true);
-    m_snapRing->setPen(snapPen);
-    m_snapRing->setBrush(Qt::NoBrush);
-    m_snapRing->setZValue(ZVALUE::TRACKER + 3);
-    m_snapRing->hide();
-    scene->addItem(m_snapRing);
-
     m_ghostRect = new QGraphicsRectItem();
-    QPen rectPen(QColor(37, 99, 235), 2.0, Qt::DashLine);
-    rectPen.setCosmetic(true);
-    m_ghostRect->setPen(rectPen);
+    QPen ghostPen(QColor(37, 99, 235), 2.0, Qt::DashLine);
+    ghostPen.setCosmetic(true);
+    m_ghostRect->setPen(ghostPen);
     m_ghostRect->setBrush(QBrush(QColor(59, 130, 246, 36)));
-    m_ghostRect->setZValue(ZVALUE::TRACKER);
+    m_ghostRect->setZValue(ZVALUE::TRACKER + 1);
     m_ghostRect->hide();
     scene->addItem(m_ghostRect);
 
     m_ghostLabel = new QGraphicsSimpleTextItem();
-    m_ghostLabel->setBrush(QBrush(QColor(220, 38, 38)));
+    m_ghostLabel->setBrush(QBrush(QColor(37, 99, 235)));
     m_ghostLabel->setZValue(ZVALUE::TRACKER + 3);
     m_ghostLabel->hide();
     scene->addItem(m_ghostLabel);
+
+    m_snapOverlay.attachToScene(scene);
 }
 
 void HandlerSectionView::clearPreviewItems()
 {
+    m_snapOverlay.clear();
     auto removeSafe = [](QGraphicsItem* item) {
         if (item) {
             if (item->scene()) {
@@ -149,13 +332,13 @@ void HandlerSectionView::clearPreviewItems()
         }
     };
     removeSafe(m_cutLine);
+    removeSafe(m_steppedPath);
     removeSafe(m_alignGuide);
-    removeSafe(m_snapRing);
     removeSafe(m_ghostRect);
     removeSafe(m_ghostLabel);
     m_cutLine = nullptr;
+    m_steppedPath = nullptr;
     m_alignGuide = nullptr;
-    m_snapRing = nullptr;
     m_ghostRect = nullptr;
     m_ghostLabel = nullptr;
 }
@@ -181,79 +364,34 @@ TechDraw::DrawViewPart* HandlerSectionView::findViewPartAtScenePos(const QPointF
     return nullptr;
 }
 
-QPointF HandlerSectionView::snapToViewGeometry(
-    TechDraw::DrawViewPart* dvp,
-    const QPointF& scenePos,
-    bool& outSnapped
-) const
-{
-    outSnapped = false;
-    if (!dvp) {
-        return scenePos;
-    }
-
-    const QPointF viewCenterScene(
-        TechDrawGui::Rez::guiX(dvp->X.getValue()),
-        TechDrawGui::Rez::guiX(-dvp->Y.getValue())
-    );
-    const double snapRadiusScene = TechDrawGui::Rez::guiX(4.5);
-
-    double bestDist = snapRadiusScene;
-    QPointF bestPt = scenePos;
-
-    // Snap to view center first
-    const double centerDist = std::hypot(
-        scenePos.x() - viewCenterScene.x(),
-        scenePos.y() - viewCenterScene.y()
-    );
-    if (centerDist < bestDist) {
-        bestDist = centerDist;
-        bestPt = viewCenterScene;
-        outSnapped = true;
-    }
-
-    // Snap to projected vertices (including arc/circle center vertices!).
-    for (const auto& vert : dvp->getVertexGeometry()) {
-        if (!vert) {
-            continue;
-        }
-        const Base::Vector3d pt = vert->point();
-        // Vertex geometry in DrawViewPart is already scaled in view coordinates (Y inverted in scene).
-        const QPointF vScene(
-            viewCenterScene.x() + TechDrawGui::Rez::guiX(pt.x),
-            viewCenterScene.y() + TechDrawGui::Rez::guiX(pt.y)
-        );
-        const double dist = std::hypot(scenePos.x() - vScene.x(), scenePos.y() - vScene.y());
-        if (dist < bestDist) {
-            bestDist = dist;
-            bestPt = vScene;
-            outSnapped = true;
-        }
-    }
-
-    return bestPt;
-}
-
 Base::Vector3d HandlerSectionView::computeCutNormal2D() const
 {
     const double flip = m_flipDirection ? -1.0 : 1.0;
-    if (m_cutOrientation == CutOrientation::Vertical) {
-        // Vertical cutting line -> normal points Left (-1, 0) or Right (+1, 0) in page coords (+Y up)
-        return Base::Vector3d(1.0 * flip, 0.0, 0.0);
-    }
-    if (m_cutOrientation == CutOrientation::Horizontal) {
-        // Horizontal cutting line -> normal points Up (0, +1) or Down (0, -1)
+
+    if (m_cutType == CutType::SteppedOffset && m_steppedPointsScene.size() >= 2) {
+        const QPointF& p0 = m_steppedPointsScene.front();
+        const QPointF& p1 = m_steppedPointsScene.back();
+        const double dx = p1.x() - p0.x();
+        const double dy = -(p1.y() - p0.y());
+        if (std::abs(dy) >= std::abs(dx)) {
+            return Base::Vector3d(1.0 * flip, 0.0, 0.0);
+        }
         return Base::Vector3d(0.0, 1.0 * flip, 0.0);
     }
 
-    // Angular cutting line from m_originScene to m_anglePtScene (convert to page +Y up)
+    if (m_cutOrientation == CutOrientation::Vertical) {
+        return Base::Vector3d(1.0 * flip, 0.0, 0.0);
+    }
+    if (m_cutOrientation == CutOrientation::Horizontal) {
+        return Base::Vector3d(0.0, 1.0 * flip, 0.0);
+    }
+
     const double dx = m_anglePtScene.x() - m_originScene.x();
     const double dy = -(m_anglePtScene.y() - m_originScene.y());
     const double len = std::hypot(dx, dy);
     if (len < 1e-6) {
         return Base::Vector3d(1.0 * flip, 0.0, 0.0);
     }
-    // Perpendicular to cut line direction (dx, dy)
     return Base::Vector3d((-dy / len) * flip, (dx / len) * flip, 0.0);
 }
 
@@ -286,118 +424,137 @@ void HandlerSectionView::updatePreview(const QPointF& cursorScenePos)
             if (m_cutLine) {
                 m_cutLine->hide();
             }
-            if (m_snapRing) {
-                m_snapRing->hide();
-            }
-            if (m_ghostLabel) {
-                m_ghostLabel->hide();
-            }
+            m_snapOverlay.hide();
             return;
         }
 
-        bool snapped = false;
-        const QPointF pt = snapToViewGeometry(hovered, cursorScenePos, snapped);
-        if (m_snapRing) {
-            m_snapRing->setPos(pt);
-            m_snapRing->setVisible(snapped);
-        }
+        const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(hovered, cursorScenePos);
+        m_snapOverlay.update(snap);
 
-        const double span = TechDrawGui::Rez::guiX(
-            std::max(30.0, std::max(hovered->getBoxX(), hovered->getBoxY()) * 0.65)
+        const QPointF viewCenter(
+            TechDrawGui::Rez::guiX(hovered->X.getValue()),
+            TechDrawGui::Rez::guiX(-hovered->Y.getValue())
         );
-        if (m_cutLine) {
+        const double halfSpan = TechDrawGui::Rez::guiX(
+            std::max({25.0, hovered->getBoxX() * 0.65, hovered->getBoxY() * 0.65})
+        );
+
+        if (m_cutLine && m_cutType == CutType::Simple) {
             if (m_cutOrientation == CutOrientation::Vertical) {
-                m_cutLine->setLine(pt.x(), pt.y() - span, pt.x(), pt.y() + span);
+                m_cutLine->setLine(snap.scenePos.x(), viewCenter.y() - halfSpan,
+                                   snap.scenePos.x(), viewCenter.y() + halfSpan);
+                m_cutLine->show();
             }
             else if (m_cutOrientation == CutOrientation::Horizontal) {
-                m_cutLine->setLine(pt.x() - span, pt.y(), pt.x() + span, pt.y());
+                m_cutLine->setLine(viewCenter.x() - halfSpan, snap.scenePos.y(),
+                                   viewCenter.x() + halfSpan, snap.scenePos.y());
+                m_cutLine->show();
             }
             else {
-                m_cutLine->setLine(pt.x() - span * 0.7, pt.y() - span * 0.7, pt.x() + span * 0.7, pt.y() + span * 0.7);
+                m_cutLine->hide();
             }
-            m_cutLine->show();
         }
         return;
     }
 
-    if (m_stage == Stage::PickAnglePoint && m_baseView) {
-        bool snapped = false;
-        const QPointF pt = snapToViewGeometry(m_baseView, cursorScenePos, snapped);
-        m_anglePtScene = pt;
-        if (m_snapRing) {
-            m_snapRing->setPos(pt);
-            m_snapRing->setVisible(snapped);
-        }
+    if (m_stage == Stage::PickAnglePoint) {
+        const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(m_baseView, cursorScenePos);
+        m_snapOverlay.update(snap);
         if (m_cutLine) {
-            m_cutLine->setLine(QLineF(m_originScene, pt));
+            m_cutLine->setLine(m_originScene.x(), m_originScene.y(), snap.scenePos.x(), snap.scenePos.y());
             m_cutLine->show();
         }
         return;
     }
 
-    if (m_stage == Stage::PlaceSectionView && m_baseView) {
-        if (m_snapRing) {
-            m_snapRing->hide();
+    if (m_stage == Stage::PickSteppedPoints) {
+        const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(m_baseView, cursorScenePos);
+        m_snapOverlay.update(snap);
+        if (m_steppedPath && !m_steppedPointsScene.empty()) {
+            QPainterPath path;
+            path.moveTo(m_steppedPointsScene.front());
+            for (std::size_t i = 1; i < m_steppedPointsScene.size(); ++i) {
+                path.lineTo(m_steppedPointsScene[i]);
+            }
+            // Orthogonal stepped rubberband from last point to cursor
+            const QPointF& prev = m_steppedPointsScene.back();
+            if (std::abs(snap.scenePos.x() - prev.x()) >= std::abs(snap.scenePos.y() - prev.y())) {
+                path.lineTo(snap.scenePos.x(), prev.y());
+            }
+            else {
+                path.lineTo(prev.x(), snap.scenePos.y());
+            }
+            m_steppedPath->setPath(path);
+            m_steppedPath->show();
         }
-        const Base::Vector3d normal2D = computeCutNormal2D();
-        const Base::Vector3d parentPagePos(m_baseView->X.getValue(), m_baseView->Y.getValue(), 0.0);
-        const Base::Vector3d cursorPagePos(
-            TechDrawGui::Rez::appX(cursorScenePos.x()),
-            TechDrawGui::Rez::appX(-cursorScenePos.y()),
-            0.0
-        );
+        return;
+    }
 
-        Drawing::AlignmentKind alignKind = Drawing::AlignmentKind::Vector;
-        if (m_cutOrientation == CutOrientation::Vertical) {
-            alignKind = Drawing::AlignmentKind::Horizontal;
-        }
-        else if (m_cutOrientation == CutOrientation::Horizontal) {
-            alignKind = Drawing::AlignmentKind::Vertical;
-        }
+    // Stage::PlaceSectionView
+    m_snapOverlay.hide();
+    if (!m_baseView) {
+        return;
+    }
 
-        const Base::Vector3d clamped = Drawing::ProjectionMath::clampPointToAlignment(
-            parentPagePos,
-            cursorPagePos,
-            alignKind,
-            normal2D
-        );
+    const Base::Vector3d normal2D = computeCutNormal2D();
+    const Base::Vector3d parentPagePos(m_baseView->X.getValue(), m_baseView->Y.getValue(), 0.0);
+    const Base::Vector3d cursorPagePos(
+        TechDrawGui::Rez::appX(cursorScenePos.x()),
+        TechDrawGui::Rez::appX(-cursorScenePos.y()),
+        0.0
+    );
 
-        const QPointF parentScene(
-            TechDrawGui::Rez::guiX(parentPagePos.x),
-            TechDrawGui::Rez::guiX(-parentPagePos.y)
-        );
-        const QPointF clampedScene(
-            TechDrawGui::Rez::guiX(clamped.x),
-            TechDrawGui::Rez::guiX(-clamped.y)
-        );
+    Drawing::AlignmentKind alignKind = Drawing::AlignmentKind::Vector;
+    if (m_cutType == CutType::SteppedOffset) {
+        alignKind = (std::abs(normal2D.x) >= std::abs(normal2D.y))
+            ? Drawing::AlignmentKind::Horizontal
+            : Drawing::AlignmentKind::Vertical;
+    }
+    else if (m_cutOrientation == CutOrientation::Vertical) {
+        alignKind = Drawing::AlignmentKind::Horizontal;
+    }
+    else if (m_cutOrientation == CutOrientation::Horizontal) {
+        alignKind = Drawing::AlignmentKind::Vertical;
+    }
 
-        const double boxW = TechDrawGui::Rez::guiX(std::clamp(m_baseView->getBoxX(), 20.0, 220.0));
-        const double boxH = TechDrawGui::Rez::guiX(std::clamp(m_baseView->getBoxY(), 20.0, 180.0));
+    const Base::Vector3d clampedPagePos = Drawing::ProjectionMath::clampPointToAlignment(
+        parentPagePos,
+        cursorPagePos,
+        alignKind,
+        normal2D
+    );
 
-        if (m_alignGuide) {
-            m_alignGuide->setLine(QLineF(parentScene, clampedScene));
-            m_alignGuide->show();
-        }
-        if (m_ghostRect) {
-            m_ghostRect->setRect(
-                clampedScene.x() - boxW * 0.5,
-                clampedScene.y() - boxH * 0.5,
-                boxW,
-                boxH
-            );
-            m_ghostRect->show();
-        }
-        if (m_ghostLabel) {
-            const std::string sym = nextSectionSymbol();
-            m_ghostLabel->setText(
-                QStringLiteral("SECTION %1-%1").arg(QString::fromStdString(sym))
-            );
-            QFont f = m_ghostLabel->font();
-            f.setPointSizeF(30.0);
-            m_ghostLabel->setFont(f);
-            m_ghostLabel->setPos(clampedScene.x() - boxW * 0.5, clampedScene.y() - boxH * 0.5 - 50.0);
-            m_ghostLabel->show();
-        }
+    const QPointF parentScene(
+        TechDrawGui::Rez::guiX(parentPagePos.x),
+        TechDrawGui::Rez::guiX(-parentPagePos.y)
+    );
+    const QPointF ghostScene(
+        TechDrawGui::Rez::guiX(clampedPagePos.x),
+        TechDrawGui::Rez::guiX(-clampedPagePos.y)
+    );
+
+    const double gw = TechDrawGui::Rez::guiX(std::clamp(m_baseView->getBoxX(), 24.0, 240.0));
+    const double gh = TechDrawGui::Rez::guiX(std::clamp(m_baseView->getBoxY(), 24.0, 200.0));
+
+    if (m_alignGuide) {
+        m_alignGuide->setLine(parentScene.x(), parentScene.y(), ghostScene.x(), ghostScene.y());
+        m_alignGuide->show();
+    }
+    if (m_ghostRect) {
+        m_ghostRect->setRect(ghostScene.x() - gw * 0.5, ghostScene.y() - gh * 0.5, gw, gh);
+        m_ghostRect->show();
+    }
+    if (m_ghostLabel) {
+        const std::string sym = nextSectionSymbol();
+        const QString prefix = (m_cutType == CutType::SteppedOffset)
+            ? QStringLiteral("STEPPED SECTION ")
+            : QStringLiteral("SECTION ");
+        m_ghostLabel->setText(prefix + QStringLiteral("%1-%1").arg(QString::fromStdString(sym)));
+        QFont f = m_ghostLabel->font();
+        f.setPointSizeF(30.0);
+        m_ghostLabel->setFont(f);
+        m_ghostLabel->setPos(ghostScene.x() - gw * 0.5, ghostScene.y() - gh * 0.5 - 50.0);
+        m_ghostLabel->show();
     }
 }
 
@@ -416,6 +573,11 @@ void HandlerSectionView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
     if (event->button() == Qt::RightButton) {
+        if (m_stage == Stage::PickSteppedPoints && m_steppedPointsScene.size() >= 2) {
+            finishSteppedPath();
+            event->accept();
+            return;
+        }
         quit();
         event->accept();
         return;
@@ -435,8 +597,24 @@ void HandlerSectionView::mouseReleaseEvent(QMouseEvent* event)
             event->accept();
             return;
         }
-        bool snapped = false;
-        m_originScene = snapToViewGeometry(m_baseView, scenePos, snapped);
+        const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(m_baseView, scenePos);
+        m_originScene = snap.scenePos;
+
+        if (m_cutType == CutType::SteppedOffset) {
+            m_steppedPointsScene.clear();
+            m_steppedPointsScene.push_back(m_originScene);
+            m_stage = Stage::PickSteppedPoints;
+            if (auto* mw = Gui::getMainWindow()) {
+                mw->showMessage(
+                    QObject::tr("Stepped Section: Click vertices/midpoints for offset steps • Right-click or press Enter when done"),
+                    5000
+                );
+            }
+            updatePreview(scenePos);
+            event->accept();
+            return;
+        }
+
         m_stage = (m_cutOrientation == CutOrientation::Angular) ? Stage::PickAnglePoint
                                                                 : Stage::PlaceSectionView;
         if (auto* mw = Gui::getMainWindow()) {
@@ -452,9 +630,28 @@ void HandlerSectionView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    if (m_stage == Stage::PickSteppedPoints) {
+        const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(m_baseView, scenePos);
+        const QPointF& prev = m_steppedPointsScene.back();
+        // Snap next segment orthogonally to create clean stepped offset jogs
+        QPointF nextPt = snap.scenePos;
+        if (std::abs(nextPt.x() - prev.x()) >= std::abs(nextPt.y() - prev.y())) {
+            nextPt.setY(prev.y());
+        }
+        else {
+            nextPt.setX(prev.x());
+        }
+        if (std::hypot(nextPt.x() - prev.x(), nextPt.y() - prev.y()) >= 3.0) {
+            m_steppedPointsScene.push_back(nextPt);
+        }
+        updatePreview(scenePos);
+        event->accept();
+        return;
+    }
+
     if (m_stage == Stage::PickAnglePoint) {
-        bool snapped = false;
-        m_anglePtScene = snapToViewGeometry(m_baseView, scenePos, snapped);
+        const SnapResult snap = DrawingSnapHelper::snapToViewGeometry(m_baseView, scenePos);
+        m_anglePtScene = snap.scenePos;
         if (std::hypot(m_anglePtScene.x() - m_originScene.x(), m_anglePtScene.y() - m_originScene.y())
             < 5.0) {
             event->accept();
@@ -466,7 +663,7 @@ void HandlerSectionView::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
-    // Stage::PlaceSectionView — create DrawViewSection cleanly!
+    // Stage::PlaceSectionView — create DrawViewSection or DrawComplexSection cleanly!
     TechDraw::DrawPage* page = getPage();
     if (!page || !page->getDocument() || !m_baseView) {
         quit();
@@ -482,7 +679,12 @@ void HandlerSectionView::mouseReleaseEvent(QMouseEvent* event)
     );
 
     Drawing::AlignmentKind alignKind = Drawing::AlignmentKind::Vector;
-    if (m_cutOrientation == CutOrientation::Vertical) {
+    if (m_cutType == CutType::SteppedOffset) {
+        alignKind = (std::abs(normal2D.x) >= std::abs(normal2D.y))
+            ? Drawing::AlignmentKind::Horizontal
+            : Drawing::AlignmentKind::Vertical;
+    }
+    else if (m_cutOrientation == CutOrientation::Vertical) {
         alignKind = Drawing::AlignmentKind::Horizontal;
     }
     else if (m_cutOrientation == CutOrientation::Horizontal) {
@@ -496,8 +698,37 @@ void HandlerSectionView::mouseReleaseEvent(QMouseEvent* event)
         normal2D
     );
 
-    // Map 2D clicked cutting origin on base view into 3D model coordinates relative to base centroid.
+    const std::string sym = nextSectionSymbol();
     const double baseScale = std::max(1e-6, m_baseView->getScale());
+    App::Document* doc = page->getDocument();
+
+    if (m_cutType == CutType::SteppedOffset && m_steppedPointsScene.size() >= 2) {
+        std::vector<Base::Vector3d> ptsViewMm;
+        ptsViewMm.reserve(m_steppedPointsScene.size());
+        for (const QPointF& sp : m_steppedPointsScene) {
+            const double lx = (TechDrawGui::Rez::appX(sp.x()) - m_baseView->X.getValue()) / baseScale;
+            const double ly = (TechDrawGui::Rez::appX(-sp.y()) - m_baseView->Y.getValue()) / baseScale;
+            ptsViewMm.emplace_back(lx, ly, 0.0);
+        }
+        doc->openTransaction("Insert Stepped Offset Section");
+        Drawing::DraftingTools::createSteppedSectionFrom2DPoints(
+            page,
+            m_baseView,
+            ptsViewMm,
+            normal2D,
+            sym,
+            placedPagePos.x,
+            placedPagePos.y
+        );
+        doc->recompute();
+        doc->commitTransaction();
+
+        event->accept();
+        quit();
+        return;
+    }
+
+    // Simple single-plane section view
     const double localX = (TechDrawGui::Rez::appX(m_originScene.x()) - m_baseView->X.getValue()) / baseScale;
     const double localY = (TechDrawGui::Rez::appX(-m_originScene.y()) - m_baseView->Y.getValue()) / baseScale;
 
@@ -511,10 +742,7 @@ void HandlerSectionView::mouseReleaseEvent(QMouseEvent* event)
         centroid.z + bx.Z() * localX + by.Z() * localY
     );
 
-    const std::string sym = nextSectionSymbol();
-    App::Document* doc = page->getDocument();
     doc->openTransaction("Insert Section View");
-
     auto* sec = doc->addObject<TechDraw::DrawViewSection>("SectionView");
     if (sec) {
         sec->Label.setValue("Section " + sym + "-" + sym);
@@ -545,7 +773,14 @@ void HandlerSectionView::keyPressEvent(QKeyEvent* event)
     if (!event) {
         return;
     }
-    if (event->key() == Qt::Key_V) {
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        if (m_stage == Stage::PickSteppedPoints && m_steppedPointsScene.size() >= 2) {
+            finishSteppedPath();
+            event->accept();
+            return;
+        }
+    }
+    else if (event->key() == Qt::Key_V) {
         m_cutOrientation = CutOrientation::Vertical;
         updatePreview(m_lastCursorScene);
         event->accept();
@@ -561,8 +796,7 @@ void HandlerSectionView::keyPressEvent(QKeyEvent* event)
         event->accept();
     }
     else if (event->key() == Qt::Key_F) {
-        m_flipDirection = !m_flipDirection;
-        updatePreview(m_lastCursorScene);
+        flipDirection();
         event->accept();
     }
     else if (event->key() == Qt::Key_Escape) {

@@ -29,6 +29,8 @@
 #include <Mod/Drawing/DrawingGlobal.h>
 #include <Mod/TechDraw/Gui/TechDrawHandler.h>
 
+#include "DrawingSnapHelper.h"
+
 namespace TechDraw
 {
 class DrawViewPart;
@@ -67,6 +69,7 @@ private:
     QPointF m_corner1Scene;
 
     QGraphicsRectItem* m_cropRect {nullptr};
+    SnapIndicatorOverlay m_snapOverlay;
 };
 
 }  // namespace DrawingGui

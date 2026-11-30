@@ -13,6 +13,7 @@
 #include <Gui/ViewportOverlays/ConfirmationCorner.h>
 #include <Gui/ViewportOverlays/ContextMiniToolbar.h>
 #include <Gui/ViewportOverlays/HeadsUpViewBar.h>
+#include <Gui/ViewportOverlays/MouseGestureWheel.h>
 #include <Gui/ViewportOverlays/SelectionBreadcrumbs.h>
 #include <Gui/ViewportOverlays/ShortcutBarPopup.h>
 
@@ -234,6 +235,73 @@ private Q_SLOTS:
         QVERIFY(crumbs.isHidden());
         QCOMPARE(crumbs.nodeCount(), 0);
         QVERIFY(!crumbs.isPinnedNearCursor());
+    }
+
+    void testMouseGestureWheelSectorsAndLifecycle()
+    {
+        // Dead-zone cancels gesture
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(0, 0), 4), -1);
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(10, -10), 4), -1);
+
+        // 4-sector cardinal directions (clockwise from North)
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(0, -60), 4), 0);
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(60, 0), 4), 1);
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(0, 60), 4), 2);
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(-60, 0), 4), 3);
+
+        // 8-sector diagonals
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(50, -50), 8), 1);
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(50, 50), 8), 3);
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(-50, 50), 8), 5);
+        QCOMPARE(Gui::MouseGestureWheel::sectorIndexForDelta(QPoint(-50, -50), 8), 7);
+
+        // Context defaults
+        const auto partCmds = Gui::MouseGestureWheel::defaultCommandsForContext("Part", 4);
+        QCOMPARE(static_cast<int>(partCmds.size()), 4);
+        QCOMPARE(partCmds[0], std::string("Std_ViewTop"));
+
+        const auto sketchCmds = Gui::MouseGestureWheel::defaultCommandsForContext("Sketch", 4);
+        QCOMPARE(static_cast<int>(sketchCmds.size()), 4);
+        QCOMPARE(sketchCmds[0], std::string("Sketcher_CreateLine"));
+
+        const auto drwCmds = Gui::MouseGestureWheel::defaultCommandsForContext("Drawing", 4);
+        QCOMPARE(static_cast<int>(drwCmds.size()), 4);
+        QCOMPARE(drwCmds[0], std::string("Drawing_SmartDimension"));
+
+        // Interactive begin -> drag -> finish lifecycle
+        Gui::MouseGestureWheel wheel;
+        wheel.beginGesture(QPoint(400, 300), partCmds);
+        QVERIFY(wheel.isGestureActive());
+        QCOMPARE(wheel.sectorCount(), 4);
+
+        wheel.updateCursor(QPoint(460, 300));
+        QCOMPARE(wheel.activeSector(), 1);
+
+        const std::string chosen = wheel.finishGesture(QPoint(460, 300));
+        QCOMPARE(chosen, std::string("Std_ViewRight"));
+        QVERIFY(!wheel.isGestureActive());
+        QVERIFY(wheel.isHidden());
+
+        // Cancel returns empty and hides cleanly
+        wheel.beginGesture(QPoint(400, 300), sketchCmds);
+        QVERIFY(wheel.isGestureActive());
+        wheel.cancelGesture();
+        QVERIFY(!wheel.isGestureActive());
+        QVERIFY(wheel.isHidden());
+    }
+
+    void testCommandRibbonHotStyleChangeRelayout()
+    {
+        Gui::CommandRibbonBar ribbon;
+        ribbon.refreshContext("PartDesignWorkbench", false, false);
+        QCOMPARE(ribbon.activeTabId(), std::string("part_features"));
+
+        QEvent styleEv(QEvent::StyleChange);
+        QCoreApplication::sendEvent(&ribbon, &styleEv);
+        QCoreApplication::processEvents();
+
+        QCOMPARE(ribbon.activeTabId(), std::string("part_features"));
+        QCOMPARE(static_cast<int>(ribbon.visibleTabIds().size()), 4);
     }
 };
 

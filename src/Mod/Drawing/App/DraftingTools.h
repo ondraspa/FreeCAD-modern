@@ -53,6 +53,7 @@ class Sheet;
 namespace TechDraw
 {
 class DrawBrokenView;
+class DrawComplexSection;
 class DrawPage;
 class DrawView;
 class DrawViewClip;
@@ -135,6 +136,15 @@ struct BomRowEntry
     std::string material;
     int quantity {1};
     App::DocumentObject* sourceObject {nullptr};
+};
+
+struct HoleTableRowEntry
+{
+    std::string tag;
+    double xMm {0.0};
+    double yMm {0.0};
+    double diameterMm {0.0};
+    std::string sizeSpec;
 };
 
 /// Native C++ Datum Feature symbol view (subclassing DrawViewSymbol for 100% .FCStd compatibility).
@@ -300,6 +310,38 @@ public:
         const std::vector<TechDraw::DrawViewBalloon*>& balloons,
         const Base::Vector3d& startViewMm,
         const Base::Vector3d& endViewMm
+    );
+
+    // --- Hole Table & Revision Table ---
+    /// Extract projected circular holes from a DrawViewPart relative to its bottom-left datum corner.
+    static std::vector<HoleTableRowEntry> collectHoleTableEntries(
+        const TechDraw::DrawViewPart* viewPart
+    );
+
+    /// Create or update a SolidWorks/ISO-styled Hole Table on a DrawPage for the given view.
+    static TechDraw::DrawViewSpreadsheet* createOrUpdateHoleTableOnPage(
+        TechDraw::DrawPage* page,
+        TechDraw::DrawViewPart* viewPart
+    );
+
+    /// Create a SolidWorks/ISO-styled Revision Table on a DrawPage or append the next revision row.
+    static TechDraw::DrawViewSpreadsheet* createOrUpdateRevisionTableOnPage(
+        TechDraw::DrawPage* page,
+        const std::string& description = {},
+        const std::string& approvedBy = {}
+    );
+
+    // --- Stepped Offset Section View ---
+    /// Build a hidden 3D cutting polyline on baseView's projection plane from 2D unscaled view-local
+    /// points and create an aligned TechDraw::DrawComplexSection ("Offset" strategy) on page.
+    static TechDraw::DrawComplexSection* createSteppedSectionFrom2DPoints(
+        TechDraw::DrawPage* page,
+        TechDraw::DrawViewPart* baseView,
+        const std::vector<Base::Vector3d>& cutPointsViewMm,
+        const Base::Vector3d& cutNormal2DPage,
+        const std::string& sectionSymbol,
+        double placePageX,
+        double placePageY
     );
 };
 

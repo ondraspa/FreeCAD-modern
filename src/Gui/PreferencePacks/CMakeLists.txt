@@ -13,6 +13,7 @@ SET(PreferencePacks_Directories
 
 ADD_CUSTOM_TARGET(PreferencePacks_data ALL
         SOURCES ${PreferencePacks_Files}
+                "FreeCAD Classic/FreeCAD Classic.cfg"
                 "Modern CAD/Modern CAD.cfg"
                 "Modern CAD Light/Modern CAD Light.cfg"
                 ${PreferencePacks_Directories}
@@ -20,6 +21,7 @@ ADD_CUSTOM_TARGET(PreferencePacks_data ALL
 
 fc_copy_sources(PreferencePacks_data "${CMAKE_BINARY_DIR}/${CMAKE_INSTALL_DATADIR}/Gui/PreferencePacks"
         ${PreferencePacks_Files}
+        "FreeCAD Classic/FreeCAD Classic.cfg"
         "Modern CAD/Modern CAD.cfg"
         "Modern CAD Light/Modern CAD Light.cfg"
         ${PreferencePacks_Directories})

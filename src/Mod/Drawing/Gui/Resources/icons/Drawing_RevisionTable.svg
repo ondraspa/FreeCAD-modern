@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<rect x="6" y="10" width="46" height="42" rx="3" fill="#FFFFFF" stroke="#0F172A" stroke-width="2.4"/>
+<rect x="6" y="10" width="46" height="11" rx="2" fill="#2563EB" stroke="#0F172A" stroke-width="2.2"/>
+<line x1="6" y1="31" x2="52" y2="31" stroke="#64748B" stroke-width="1.8"/>
+<line x1="6" y1="41" x2="52" y2="41" stroke="#64748B" stroke-width="1.8"/>
+<line x1="20" y1="21" x2="20" y2="52" stroke="#64748B" stroke-width="1.8"/>
+<line x1="39" y1="21" x2="39" y2="52" stroke="#64748B" stroke-width="1.8"/>
+<polygon points="48,32 59,53 37,53" fill="#F59E0B" stroke="#0F172A" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="48" y="50" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="bold" fill="#0F172A">A</text>
+</svg>

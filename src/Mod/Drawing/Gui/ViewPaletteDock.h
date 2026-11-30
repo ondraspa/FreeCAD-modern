@@ -25,15 +25,17 @@
 
 #include <vector>
 
+#include <QByteArray>
+#include <QPointF>
 #include <QWidget>
 #include <fastsignals/signal.h>
 
+#include <Base/Vector3D.h>
 #include <Mod/Drawing/App/ProjectionMath.h>
 #include <Mod/Drawing/DrawingGlobal.h>
 
 class QCheckBox;
 class QComboBox;
-class QPushButton;
 
 namespace App
 {
@@ -41,13 +43,19 @@ class Document;
 class DocumentObject;
 }  // namespace App
 
+namespace TechDrawGui
+{
+class QGVPage;
+}
+
 namespace DrawingGui
 {
 
 /**
  * SolidWorks-inspired Right Dock ("View Palette") listing drawable Bodies, Parts,
- * and Assemblies in the active document alongside 7 standard orientation cards.
- * Clicking any orientation launches HandlerInsertView on the active drawing sheet.
+ * and Assemblies alongside 8 visual orientation cards (Front, Top, Right, Left, Back,
+ * Bottom, Isometric, and Current 3D). Supports both click-to-place and drag-and-drop
+ * directly onto any drawing sheet.
  */
 class DrawingGuiExport ViewPaletteDock: public QWidget
 {
@@ -59,12 +67,27 @@ public:
 
     App::DocumentObject* selectedSource() const;
     bool autoStartProjectedEnabled() const;
+    bool autoCentermarksEnabled() const;
+
+    /// Query the active (or most recent open) 3D viewport camera direction for "Current 3D" views.
+    static bool resolveCurrent3DCameraOrientation(
+        Base::Vector3d& outViewDir,
+        Base::Vector3d& outXDir
+    );
+
+    /// Handle a View Palette card dropped onto a QGVPage drawing canvas.
+    static void handleDroppedViewCard(
+        TechDrawGui::QGVPage* pageView,
+        const QByteArray& payload,
+        const QPointF& scenePos
+    );
 
 public Q_SLOTS:
     void refreshSources();
 
 private:
-    void startInsertOrientation(Drawing::StandardOrientation orientation);
+    void startInsertOrientation(Drawing::StandardOrientation orientation, bool current3D = false);
+    QByteArray buildCardMimePayload(int orientationCode) const;
 
     QComboBox* m_sourceCombo {nullptr};
     QCheckBox* m_autoProjectedCheck {nullptr};

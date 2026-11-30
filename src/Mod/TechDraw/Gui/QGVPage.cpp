@@ -27,7 +27,11 @@
 #include <QApplication>
 #include <QBitmap>
 #include <QContextMenuEvent>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QLabel>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QOpenGLWidget>
 #include <QPaintEvent>
@@ -165,6 +169,7 @@ QGVPage::QGVPage(ViewProviderPage* vpPage, QGSPage* scenePage, QWidget* parent)
     setScene(scenePage);
     setMouseTracking(true);
     viewport()->setMouseTracking(true);
+    setAcceptDrops(true);
 
     m_parentMDI = static_cast<MDIViewPage*>(parent);
     m_saveContextEvent = nullptr;
@@ -657,6 +662,40 @@ void QGVPage::createStandardCursors()
 
     this->panCursor = QCursor(panPixmap, 8, 8);
     this->zoomCursor = QCursor(zoomPixmap, 8, 8);
+}
+
+void QGVPage::dragEnterEvent(QDragEnterEvent* event)
+{
+    if (event && event->mimeData()
+        && event->mimeData()->hasFormat(QStringLiteral("application/x-freecad-drawing-view-card"))) {
+        event->acceptProposedAction();
+        return;
+    }
+    QGraphicsView::dragEnterEvent(event);
+}
+
+void QGVPage::dragMoveEvent(QDragMoveEvent* event)
+{
+    if (event && event->mimeData()
+        && event->mimeData()->hasFormat(QStringLiteral("application/x-freecad-drawing-view-card"))) {
+        event->acceptProposedAction();
+        return;
+    }
+    QGraphicsView::dragMoveEvent(event);
+}
+
+void QGVPage::dropEvent(QDropEvent* event)
+{
+    if (event && event->mimeData()
+        && event->mimeData()->hasFormat(QStringLiteral("application/x-freecad-drawing-view-card"))) {
+        const QByteArray payload
+            = event->mimeData()->data(QStringLiteral("application/x-freecad-drawing-view-card"));
+        const QPointF scenePos = mapToScene(event->position().toPoint());
+        event->acceptProposedAction();
+        Q_EMIT viewCardDropped(payload, scenePos);
+        return;
+    }
+    QGraphicsView::dropEvent(event);
 }
 
 #include <Mod/TechDraw/Gui/moc_QGVPage.cpp>

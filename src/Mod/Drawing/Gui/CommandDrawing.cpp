@@ -53,6 +53,7 @@
 #include "HandlerInsertView.h"
 #include "HandlerProjectedView.h"
 #include "HandlerSectionView.h"
+#include "QGMagneticLine.h"
 #include "TaskGdtDialog.h"
 #include "TaskSheetSetup.h"
 #include "ViewPaletteDock.h"
@@ -1035,6 +1036,10 @@ void CmdDrawingAutoBalloon::activated(int iMsg)
     Drawing::DraftingTools::createAutoBalloonsForView(page, targetView);
     doc->recompute();
     doc->commitTransaction();
+
+    if (auto* gv = activeGvPage()) {
+        DrawingGui::QGMagneticLine::syncForPage(gv->getScene(), page);
+    }
 }
 
 bool CmdDrawingAutoBalloon::isActive()
@@ -1050,7 +1055,7 @@ CmdDrawingMagneticLine::CmdDrawingMagneticLine()
     sAppModule = "Drawing";
     sGroup = QT_TR_NOOP("Drawing");
     sMenuText = QT_TR_NOOP("Align Balloons (Magnetic Line)");
-    sToolTipText = QT_TR_NOOP("Snap selected or sheet balloons evenly along a Magnetic Alignment Line");
+    sToolTipText = QT_TR_NOOP("Snap selected or sheet balloons evenly along an interactive draggable Magnetic Alignment Line");
     sWhatsThis = "Drawing_MagneticLine";
     sStatusTip = sToolTipText;
     sPixmap = "Drawing_MagneticLine";
@@ -1091,9 +1096,84 @@ void CmdDrawingMagneticLine::activated(int iMsg)
     Drawing::DraftingTools::alignBalloonsOnMagneticLine(balloons, startPt, endPt);
     doc->recompute();
     doc->commitTransaction();
+
+    if (auto* gv = activeGvPage()) {
+        DrawingGui::QGMagneticLine::syncForPage(gv->getScene(), page);
+    }
 }
 
 bool CmdDrawingMagneticLine::isActive()
+{
+    return activeMdiPage() != nullptr;
+}
+
+DEF_STD_CMD_A(CmdDrawingHoleTable)
+
+CmdDrawingHoleTable::CmdDrawingHoleTable()
+    : Command("Drawing_HoleTable")
+{
+    sAppModule = "Drawing";
+    sGroup = QT_TR_NOOP("Drawing");
+    sMenuText = QT_TR_NOOP("Hole Table");
+    sToolTipText = QT_TR_NOOP("Insert or update an ISO/SolidWorks-styled Hole Coordinate Table for the active view");
+    sWhatsThis = "Drawing_HoleTable";
+    sStatusTip = sToolTipText;
+    sPixmap = "Drawing_HoleTable";
+}
+
+void CmdDrawingHoleTable::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    auto* mdi = activeMdiPage();
+    TechDraw::DrawPage* page = mdi ? mdi->getPage() : nullptr;
+    if (!page || !page->getDocument()) {
+        return;
+    }
+
+    TechDraw::DrawViewPart* targetView = singleSelectedViewPart();
+    App::Document* doc = page->getDocument();
+    doc->openTransaction("Insert Hole Table");
+    Drawing::DraftingTools::createOrUpdateHoleTableOnPage(page, targetView);
+    doc->recompute();
+    doc->commitTransaction();
+}
+
+bool CmdDrawingHoleTable::isActive()
+{
+    return activeMdiPage() != nullptr;
+}
+
+DEF_STD_CMD_A(CmdDrawingRevisionTable)
+
+CmdDrawingRevisionTable::CmdDrawingRevisionTable()
+    : Command("Drawing_RevisionTable")
+{
+    sAppModule = "Drawing";
+    sGroup = QT_TR_NOOP("Drawing");
+    sMenuText = QT_TR_NOOP("Revision Table");
+    sToolTipText = QT_TR_NOOP("Insert an ISO/SolidWorks-styled Revision Table or append the next revision row");
+    sWhatsThis = "Drawing_RevisionTable";
+    sStatusTip = sToolTipText;
+    sPixmap = "Drawing_RevisionTable";
+}
+
+void CmdDrawingRevisionTable::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    auto* mdi = activeMdiPage();
+    TechDraw::DrawPage* page = mdi ? mdi->getPage() : nullptr;
+    if (!page || !page->getDocument()) {
+        return;
+    }
+
+    App::Document* doc = page->getDocument();
+    doc->openTransaction("Insert Revision Table");
+    Drawing::DraftingTools::createOrUpdateRevisionTableOnPage(page);
+    doc->recompute();
+    doc->commitTransaction();
+}
+
+bool CmdDrawingRevisionTable::isActive()
 {
     return activeMdiPage() != nullptr;
 }
@@ -1228,6 +1308,8 @@ void CreateDrawingCommands()
     rcCmdMgr.addCommand(new CmdDrawingGdtFrame());
     rcCmdMgr.addCommand(new CmdDrawingHoleCallout());
     rcCmdMgr.addCommand(new CmdDrawingBomTable());
+    rcCmdMgr.addCommand(new CmdDrawingHoleTable());
+    rcCmdMgr.addCommand(new CmdDrawingRevisionTable());
     rcCmdMgr.addCommand(new CmdDrawingAutoBalloon());
     rcCmdMgr.addCommand(new CmdDrawingMagneticLine());
     rcCmdMgr.addCommand(new CmdDrawingToggleShadedView());

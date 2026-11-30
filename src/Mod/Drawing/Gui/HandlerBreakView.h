@@ -30,6 +30,8 @@
 #include <Mod/Drawing/DrawingGlobal.h>
 #include <Mod/TechDraw/Gui/TechDrawHandler.h>
 
+#include "DrawingSnapHelper.h"
+
 namespace TechDraw
 {
 class DrawViewPart;
@@ -72,6 +74,7 @@ private:
     QGraphicsPathItem* m_zigZagLine1 {nullptr};
     QGraphicsPathItem* m_zigZagLine2 {nullptr};
     QGraphicsRectItem* m_removedSpanRect {nullptr};
+    SnapIndicatorOverlay m_snapOverlay;
 };
 
 }  // namespace DrawingGui

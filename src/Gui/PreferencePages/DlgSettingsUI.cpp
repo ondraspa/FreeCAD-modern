@@ -91,6 +91,9 @@ void DlgSettingsUI::saveSettings()
     ui->showConfirmationCornerCheckBox->onSave();
     ui->showContextMiniToolbarCheckBox->onSave();
     ui->enableShortcutBarCheckBox->onSave();
+    ui->showSelectionBreadcrumbsCheckBox->onSave();
+    ui->autoHideEmptyPropertyViewCheckBox->onSave();
+    ui->enableMouseGesturesCheckBox->onSave();
 }
 
 void DlgSettingsUI::loadSettings()
@@ -127,6 +130,9 @@ void DlgSettingsUI::loadSettings()
     ui->showConfirmationCornerCheckBox->onRestore();
     ui->showContextMiniToolbarCheckBox->onRestore();
     ui->enableShortcutBarCheckBox->onRestore();
+    ui->showSelectionBreadcrumbsCheckBox->onRestore();
+    ui->autoHideEmptyPropertyViewCheckBox->onRestore();
+    ui->enableMouseGesturesCheckBox->onRestore();
 
     loadStyleSheet();
 }

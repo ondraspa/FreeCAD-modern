@@ -33,6 +33,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTabBar>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -143,10 +144,9 @@ void CommandRibbonBar::setupUi()
     m_tabBar->setExpanding(false);
     m_tabBar->setDrawBase(false);
     m_tabBar->setUsesScrollButtons(true);
+    m_tabBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     connect(m_tabBar, &QTabBar::currentChanged, this, &CommandRibbonBar::onTabBarCurrentChanged);
-    headerLayout->addWidget(m_tabBar);
-
-    headerLayout->addStretch(1);
+    headerLayout->addWidget(m_tabBar, 1);
 
     m_moreMenu = new QMenu(this);
     m_moreButton = new QToolButton(m_headerWidget);
@@ -694,10 +694,33 @@ void CommandRibbonBar::retranslateUi()
     }
 }
 
+void CommandRibbonBar::scheduleStyleRelayout()
+{
+    if (m_relayoutScheduled) {
+        return;
+    }
+    m_relayoutScheduled = true;
+    QTimer::singleShot(0, this, [this]() {
+        m_relayoutScheduled = false;
+        if (m_quickAccessBar) {
+            m_quickAccessBar->setMinimumWidth(0);
+            lockToolBarToNaturalSize(m_quickAccessBar);
+        }
+        if (!m_visibleTabs.empty() && !m_isStartView) {
+            buildActiveTabContent();
+        }
+    });
+}
+
 void CommandRibbonBar::changeEvent(QEvent* event)
 {
-    if (event && event->type() == QEvent::LanguageChange) {
-        retranslateUi();
+    if (event) {
+        if (event->type() == QEvent::LanguageChange) {
+            retranslateUi();
+        }
+        else if (event->type() == QEvent::StyleChange || event->type() == QEvent::FontChange) {
+            scheduleStyleRelayout();
+        }
     }
     QWidget::changeEvent(event);
 }

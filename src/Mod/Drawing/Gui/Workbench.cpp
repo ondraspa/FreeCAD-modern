@@ -31,8 +31,12 @@
 #include <Gui/ViewportOverlays/ContextActionRegistry.h>
 #include <Gui/ViewportOverlays/HeadsUpViewBar.h>
 #include <Gui/ViewportOverlays/ViewportOverlayController.h>
+#include <Mod/TechDraw/Gui/MDIViewPage.h>
+#include <Mod/TechDraw/Gui/QGVPage.h>
+#include <Mod/TechDraw/Gui/ViewProviderPage.h>
 
 #include "DrawingUpdateController.h"
+#include "QGMagneticLine.h"
 #include "SheetTabBar.h"
 #include "SheetsViewsPanel.h"
 #include "ViewPaletteDock.h"
@@ -182,6 +186,8 @@ void Workbench::registerModernUiIntegrations()
                 .title = "Tables & BOM",
                 .commands = {
                     {"Drawing_BomTable", Gui::RibbonButtonSize::Large},
+                    {"Drawing_HoleTable", Gui::RibbonButtonSize::Large},
+                    {"Drawing_RevisionTable", Gui::RibbonButtonSize::Large},
                     {"Drawing_AutoBalloon", Gui::RibbonButtonSize::Large},
                     {"Drawing_MagneticLine", Gui::RibbonButtonSize::Compact},
                     {"TechDraw_SpreadsheetView", Gui::RibbonButtonSize::Compact},
@@ -350,15 +356,36 @@ void Workbench::registerModernUiIntegrations()
                 });
             }
         }
+        auto wireDrawingPageView = [](Gui::MDIView* view) {
+            SheetTabBar::ensureInstalled(view);
+            auto* mdiPage = qobject_cast<TechDrawGui::MDIViewPage*>(view);
+            if (!mdiPage || !mdiPage->getViewProviderPage()) {
+                return;
+            }
+            TechDrawGui::QGVPage* gvPage = mdiPage->getViewProviderPage()->getQGVPage();
+            if (!gvPage) {
+                return;
+            }
+            if (!gvPage->property("_fcDrawingDropConnected").toBool()) {
+                gvPage->setProperty("_fcDrawingDropConnected", true);
+                QObject::connect(
+                    gvPage,
+                    &TechDrawGui::QGVPage::viewCardDropped,
+                    gvPage,
+                    [gvPage](const QByteArray& payload, const QPointF& scenePos) {
+                        ViewPaletteDock::handleDroppedViewCard(gvPage, payload, scenePos);
+                    }
+                );
+            }
+            if (TechDraw::DrawPage* page = mdiPage->getPage()) {
+                QGMagneticLine::syncForPage(gvPage->getScene(), page);
+            }
+        };
+
         static bool sheetTabHookConnected = false;
         if (!sheetTabHookConnected) {
             sheetTabHookConnected = true;
-            QObject::connect(
-                mw,
-                &Gui::MainWindow::windowActivated,
-                mw,
-                [](Gui::MDIView* view) { SheetTabBar::ensureInstalled(view); }
-            );
+            QObject::connect(mw, &Gui::MainWindow::windowActivated, mw, wireDrawingPageView);
         }
     }
 }
@@ -394,7 +421,28 @@ void Workbench::activated()
     m_viewPalette->refreshSources();
 
     if (auto* mw = Gui::getMainWindow()) {
-        SheetTabBar::ensureInstalled(mw->activeWindow());
+        Gui::MDIView* activeWin = mw->activeWindow();
+        SheetTabBar::ensureInstalled(activeWin);
+        if (auto* mdiPage = qobject_cast<TechDrawGui::MDIViewPage*>(activeWin)) {
+            if (mdiPage->getViewProviderPage()) {
+                if (TechDrawGui::QGVPage* gvPage = mdiPage->getViewProviderPage()->getQGVPage()) {
+                    if (!gvPage->property("_fcDrawingDropConnected").toBool()) {
+                        gvPage->setProperty("_fcDrawingDropConnected", true);
+                        QObject::connect(
+                            gvPage,
+                            &TechDrawGui::QGVPage::viewCardDropped,
+                            gvPage,
+                            [gvPage](const QByteArray& payload, const QPointF& scenePos) {
+                                ViewPaletteDock::handleDroppedViewCard(gvPage, payload, scenePos);
+                            }
+                        );
+                    }
+                    if (TechDraw::DrawPage* page = mdiPage->getPage()) {
+                        QGMagneticLine::syncForPage(gvPage->getScene(), page);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -442,6 +490,8 @@ Gui::MenuItem* Workbench::setupMenuBar() const
               << "Drawing_MagneticLine"
               << "TechDraw_Balloon"
               << "Drawing_BomTable"
+              << "Drawing_HoleTable"
+              << "Drawing_RevisionTable"
               << "Separator"
               << "Drawing_BreakAlignment"
               << "Drawing_RestoreAlignment"
@@ -480,6 +530,8 @@ Gui::ToolBarItem* Workbench::setupToolBars() const
               << "Drawing_AutoCentermarks"
               << "Drawing_AutoBalloon"
               << "Drawing_BomTable"
+              << "Drawing_HoleTable"
+              << "Drawing_RevisionTable"
               << "Separator"
               << "Drawing_ExportPDF"
               << "Drawing_ExportAllPDF"
