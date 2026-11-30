@@ -1272,6 +1272,8 @@ SET(ViewportOverlays_SRCS
     ViewportOverlays/ConfirmationCorner.cpp
     ViewportOverlays/ContextMiniToolbar.h
     ViewportOverlays/ContextMiniToolbar.cpp
+    ViewportOverlays/SelectionBreadcrumbs.h
+    ViewportOverlays/SelectionBreadcrumbs.cpp
     ViewportOverlays/ShortcutBarPopup.h
     ViewportOverlays/ShortcutBarPopup.cpp
     ViewportOverlays/ViewportOverlayController.h

@@ -119,6 +119,7 @@ private:
     void onChangedObject(const Gui::ViewProvider& vp, const App::Property& prop);
     fastsignals::scoped_connection m_ChangedConn;
     void refreshOverlays();
+    bool m_originAutoHidden {false};
 };
 
 }  // namespace PartDesignGui

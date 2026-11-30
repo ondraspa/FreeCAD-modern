@@ -56,7 +56,9 @@ PropertyItemDelegate::~PropertyItemDelegate() = default;
 QSize PropertyItemDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const
 {
     QSize size = QItemDelegate::sizeHint(option, index);
-    size += QSize(0, 5);
+    auto property = static_cast<PropertyItem*>(index.internalPointer());
+    const int extraPad = (property && property->isSeparator()) ? 9 : 8;
+    size += QSize(0, extraPad);
     return size;
 }
 
@@ -105,7 +107,13 @@ void PropertyItemDelegate::paint(
                 brush = value.value<QBrush>();
             }
         }
-        painter->fillRect(option.rect, brush);
+        painter->fillRect(opt.rect, brush);
+        if (index.column() == 0) {
+            const QColor accent = option.palette.color(QPalette::Highlight);
+            const QRect stripe(opt.rect.left(), opt.rect.top() + 2, 3, opt.rect.height() - 4);
+            painter->fillRect(stripe, accent);
+            option.rect.adjust(6, 0, 0, 0);
+        }
     }
 
     QPen savedPen = painter->pen();
@@ -168,10 +176,10 @@ void PropertyItemDelegate::paint(
     ));
     painter->setPen(QPen(color));
     if (index.column() == 1 || !(property && property->isSeparator())) {
-        int right = (option.direction == Qt::LeftToRight) ? option.rect.right() : option.rect.left();
-        painter->drawLine(right, option.rect.y(), right, option.rect.bottom());
+        int right = (option.direction == Qt::LeftToRight) ? opt.rect.right() : opt.rect.left();
+        painter->drawLine(right, opt.rect.y(), right, opt.rect.bottom());
     }
-    painter->drawLine(option.rect.x(), option.rect.bottom(), option.rect.right(), option.rect.bottom());
+    painter->drawLine(opt.rect.x(), opt.rect.bottom(), opt.rect.right(), opt.rect.bottom());
     painter->setPen(savedPen);
 }
 

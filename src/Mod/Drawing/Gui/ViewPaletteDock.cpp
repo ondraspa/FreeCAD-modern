@@ -26,12 +26,14 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QPushButton>
+#include <QSizePolicy>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <App/Application.h>
 #include <App/Document.h>
 #include <App/DocumentObject.h>
+#include <Gui/BitmapFactory.h>
 #include <Gui/MainWindow.h>
 #include <Mod/TechDraw/Gui/MDIViewPage.h>
 #include <Mod/TechDraw/Gui/QGVPage.h>
@@ -55,11 +57,14 @@ ViewPaletteDock::ViewPaletteDock(QWidget* parent)
     root->setSpacing(8);
 
     auto* srcHeader = new QHBoxLayout();
-    srcHeader->addWidget(new QLabel(tr("Model:"), this));
-    auto* refreshBtn = new QPushButton(tr("↻"), this);
-    refreshBtn->setFixedWidth(28);
+    srcHeader->addWidget(new QLabel(tr("Model"), this));
+    auto* refreshBtn = new QToolButton(this);
+    refreshBtn->setIcon(Gui::BitmapFactory().iconFromTheme("view-refresh"));
+    refreshBtn->setIconSize(QSize(16, 16));
+    refreshBtn->setAutoRaise(true);
+    refreshBtn->setFixedSize(26, 26);
     refreshBtn->setToolTip(tr("Refresh model list"));
-    connect(refreshBtn, &QPushButton::clicked, this, &ViewPaletteDock::refreshSources);
+    connect(refreshBtn, &QToolButton::clicked, this, &ViewPaletteDock::refreshSources);
     srcHeader->addStretch(1);
     srcHeader->addWidget(refreshBtn);
     root->addLayout(srcHeader);
@@ -67,7 +72,7 @@ ViewPaletteDock::ViewPaletteDock(QWidget* parent)
     m_sourceCombo = new QComboBox(this);
     root->addWidget(m_sourceCombo);
 
-    auto* hintLbl = new QLabel(tr("Click an orientation to place on sheet:"), this);
+    auto* hintLbl = new QLabel(tr("Select an orientation to place on sheet"), this);
     hintLbl->setWordWrap(true);
     root->addWidget(hintLbl);
 
@@ -77,27 +82,34 @@ ViewPaletteDock::ViewPaletteDock(QWidget* parent)
     struct OrientationCard
     {
         const char* title;
+        const char* iconName;
         Drawing::StandardOrientation orient;
         int row;
         int col;
     };
     const OrientationCard cards[] = {
-        {"Front", Drawing::StandardOrientation::Front, 0, 0},
-        {"Top", Drawing::StandardOrientation::Top, 0, 1},
-        {"Right", Drawing::StandardOrientation::Right, 1, 0},
-        {"Left", Drawing::StandardOrientation::Left, 1, 1},
-        {"Back", Drawing::StandardOrientation::Back, 2, 0},
-        {"Bottom", Drawing::StandardOrientation::Bottom, 2, 1},
-        {"Isometric", Drawing::StandardOrientation::Isometric, 3, 0},
+        {"Front", "view-front", Drawing::StandardOrientation::Front, 0, 0},
+        {"Top", "view-top", Drawing::StandardOrientation::Top, 0, 1},
+        {"Right", "view-right", Drawing::StandardOrientation::Right, 1, 0},
+        {"Left", "view-left", Drawing::StandardOrientation::Left, 1, 1},
+        {"Back", "view-rear", Drawing::StandardOrientation::Back, 2, 0},
+        {"Bottom", "view-bottom", Drawing::StandardOrientation::Bottom, 2, 1},
+        {"Isometric", "view-isometric", Drawing::StandardOrientation::Isometric, 3, 0},
     };
 
     for (const auto& card : cards) {
-        auto* btn = new QPushButton(tr(card.title), this);
-        btn->setMinimumHeight(40);
+        auto* btn = new QToolButton(this);
+        btn->setObjectName(QStringLiteral("viewPaletteCard"));
+        btn->setText(tr(card.title));
+        btn->setIcon(Gui::BitmapFactory().iconFromTheme(card.iconName));
+        btn->setIconSize(QSize(30, 30));
+        btn->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        btn->setMinimumHeight(60);
         btn->setCursor(Qt::PointingHandCursor);
-        btn->setToolTip(tr("Place %1 view on the active drawing sheet").arg(tr(card.title)));
+        btn->setToolTip(tr("Places a %1 view on the active drawing sheet").arg(tr(card.title)));
         const auto orient = card.orient;
-        connect(btn, &QPushButton::clicked, this, [this, orient]() {
+        connect(btn, &QToolButton::clicked, this, [this, orient]() {
             startInsertOrientation(orient);
         });
         if (card.orient == Drawing::StandardOrientation::Isometric) {

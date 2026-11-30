@@ -846,8 +846,13 @@ void OverlayTabWidget::restore(ParameterGrp::handle handle)
         handle->SetASCII("Widgets", handle->GetASCII("Widgets", ""));
     }
 
-    std::string widgets
-        = handle->GetASCII("Widgets", getDockArea() == Qt::RightDockWidgetArea ? "Tasks," : "");
+    const bool modernUi = App::GetApplication()
+                              .GetParameterGroupByPath("User parameter:BaseApp/Preferences/MainWindow")
+                              ->GetBool("UseCommandRibbon", true);
+    std::string widgets = handle->GetASCII(
+        "Widgets",
+        (!modernUi && getDockArea() == Qt::RightDockWidgetArea) ? "Tasks," : ""
+    );
 
     for (auto& name : QString::fromUtf8(widgets.c_str()).split(QLatin1Char(','))) {
         if (name.isEmpty()) {

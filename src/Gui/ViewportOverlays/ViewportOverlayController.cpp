@@ -22,6 +22,8 @@
  ***************************************************************************/
 
 #include <algorithm>
+#include <set>
+#include <vector>
 
 #include <QAbstractScrollArea>
 #include <QAbstractSpinBox>
@@ -39,12 +41,16 @@
 #include <QTimer>
 
 #include <App/Application.h>
+#include <App/Document.h>
 #include <App/DocumentObject.h>
+#include <App/GeoFeatureGroupExtension.h>
+#include <App/PropertyLinks.h>
 #include <Base/Type.h>
 #include <Gui/Application.h>
 #include <Gui/Control.h>
 #include <Gui/MDIView.h>
 #include <Gui/MainWindow.h>
+#include <Gui/Selection/SelectionObject.h>
 #include <Gui/TaskView/TaskDialog.h>
 #include <Gui/View3DInventor.h>
 #include <Gui/View3DInventorViewer.h>
@@ -54,6 +60,7 @@
 #include "ContextActionRegistry.h"
 #include "ContextMiniToolbar.h"
 #include "HeadsUpViewBar.h"
+#include "SelectionBreadcrumbs.h"
 #include "ShortcutBarPopup.h"
 #include "ViewportOverlayController.h"
 
@@ -97,6 +104,7 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
 
     m_headsUpBar = new HeadsUpViewBar(overlayHost);
     m_confirmationCorner = new ConfirmationCorner(overlayHost);
+    m_selectionBreadcrumbs = new SelectionBreadcrumbs(overlayHost);
     m_miniToolbar = new ContextMiniToolbar(m_mainWindow);
     m_shortcutPopup = new ShortcutBarPopup(m_mainWindow);
 
@@ -110,6 +118,22 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
     connect(m_confirmationCorner, &ConfirmationCorner::rejected, this, []() {
         Control().reject();
     });
+    connect(
+        m_selectionBreadcrumbs,
+        &SelectionBreadcrumbs::nodeClicked,
+        this,
+        [](const std::string& docName, const std::string& objName, const std::string& subElement) {
+            if (docName.empty() || objName.empty()) {
+                return;
+            }
+            Selection().clearSelection();
+            Selection().addSelection(
+                docName.c_str(),
+                objName.c_str(),
+                subElement.empty() ? nullptr : subElement.c_str()
+            );
+        }
+    );
 
     connect(&Control(), &ControlSingleton::dialogShown, this, &ViewportOverlayController::onTaskDialogShown);
     connect(&Control(), &ControlSingleton::dialogClosed, this, &ViewportOverlayController::onTaskDialogClosed);
@@ -141,6 +165,7 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
                 loadPreferences();
                 refreshHeadsUpBar();
                 refreshConfirmationCorner();
+                refreshSelectionBreadcrumbs();
                 repositionOverlays();
                 if (!m_showContextMiniToolbar && m_miniToolbar) {
                     m_miniToolbar->dismiss();
@@ -194,6 +219,11 @@ ContextMiniToolbar* ViewportOverlayController::contextMiniToolbar() const
     return m_miniToolbar;
 }
 
+SelectionBreadcrumbs* ViewportOverlayController::selectionBreadcrumbs() const
+{
+    return m_selectionBreadcrumbs;
+}
+
 ShortcutBarPopup* ViewportOverlayController::shortcutBarPopup() const
 {
     return m_shortcutPopup;
@@ -204,6 +234,7 @@ void ViewportOverlayController::loadPreferences()
     m_showHeadsUpBar = m_hMainWin->GetBool("ShowHeadsUpViewBar", true);
     m_showConfirmationCorner = m_hMainWin->GetBool("ShowConfirmationCorner", true);
     m_showContextMiniToolbar = m_hMainWin->GetBool("ShowContextMiniToolbar", true);
+    m_showSelectionBreadcrumbs = m_hMainWin->GetBool("ShowSelectionBreadcrumbs", true);
     m_enableShortcutBar = m_hMainWin->GetBool("EnableShortcutBar", true);
 }
 
@@ -299,6 +330,7 @@ void ViewportOverlayController::onWindowActivated(MDIView* view)
     attachToView(view);
     refreshHeadsUpBar();
     refreshConfirmationCorner();
+    refreshSelectionBreadcrumbs();
     repositionOverlays();
 }
 
@@ -309,6 +341,7 @@ void ViewportOverlayController::onWorkbenchActivated(const QString& workbenchNam
         m_miniToolbar->dismiss();
     }
     refreshHeadsUpBar();
+    refreshSelectionBreadcrumbs();
     repositionOverlays();
 }
 
@@ -368,6 +401,112 @@ void ViewportOverlayController::refreshConfirmationCorner()
     m_confirmationCorner->setActiveDialog(Control().activeDialog());
 }
 
+void ViewportOverlayController::refreshSelectionBreadcrumbs()
+{
+    if (!m_selectionBreadcrumbs) {
+        return;
+    }
+    if (!m_showSelectionBreadcrumbs || !m_activeView || !isView3D(m_activeView)
+        || !Selection().hasSelection()) {
+        m_selectionBreadcrumbs->clear();
+        return;
+    }
+
+    const auto sels = Selection().getSelectionEx("*");
+    if (sels.empty()) {
+        m_selectionBreadcrumbs->clear();
+        return;
+    }
+
+    const SelectionObject& primary = sels.front();
+    const App::DocumentObject* obj = primary.getObject();
+    if (!obj || !obj->getDocument()) {
+        m_selectionBreadcrumbs->clear();
+        return;
+    }
+
+    // Walk up container hierarchy (Part / Assembly / Body -> Feature)
+    std::vector<const App::DocumentObject*> chain;
+    std::set<const App::DocumentObject*> visited;
+    const App::DocumentObject* cursor = obj;
+    for (int depth = 0; cursor && depth < 6; ++depth) {
+        if (!visited.insert(cursor).second) {
+            break;
+        }
+        chain.push_back(cursor);
+        cursor = App::GeoFeatureGroupExtension::getGroupOfObject(cursor);
+    }
+    std::reverse(chain.begin(), chain.end());
+
+    const std::string docName = obj->getDocument()->getName();
+    auto iconForObj = [](const App::DocumentObject* docObj) -> QIcon {
+        if (!docObj || !Application::Instance) {
+            return {};
+        }
+        if (ViewProvider* vp = Application::Instance->getViewProvider(docObj)) {
+            return vp->getIcon();
+        }
+        return {};
+    };
+
+    const auto& subNames = primary.getSubNames();
+    std::string subElement;
+    if (!subNames.empty() && !subNames.front().empty()) {
+        subElement = subNames.front();
+        // Keep only the terminal sub-element token (e.g. "Face6" from "Pad.Face6")
+        if (const auto dotPos = subElement.rfind('.'); dotPos != std::string::npos) {
+            subElement = subElement.substr(dotPos + 1);
+        }
+    }
+
+    std::vector<BreadcrumbNode> nodes;
+    nodes.reserve(chain.size() + 2);
+    for (std::size_t i = 0; i < chain.size(); ++i) {
+        const App::DocumentObject* item = chain[i];
+        BreadcrumbNode node;
+        node.label = QString::fromUtf8(item->Label.getValue());
+        node.icon = iconForObj(item);
+        node.documentName = docName;
+        node.objectName = item->getNameInDocument();
+        node.isSelected = (i + 1 == chain.size()) && subElement.empty();
+        nodes.push_back(std::move(node));
+    }
+
+    // SolidWorks touch: if the selected feature has a driving Sketch ("Profile" link),
+    // expose it right beside the feature so it is 1-click selectable without digging in the tree.
+    if (const App::Property* profileProp = obj->getPropertyByName("Profile")) {
+        const App::DocumentObject* sketchObj = nullptr;
+        if (const auto* linkSub = dynamic_cast<const App::PropertyLinkSub*>(profileProp)) {
+            sketchObj = linkSub->getValue();
+        }
+        else if (const auto* link = dynamic_cast<const App::PropertyLink*>(profileProp)) {
+            sketchObj = link->getValue();
+        }
+        if (sketchObj && sketchObj != obj && !visited.contains(sketchObj)) {
+            BreadcrumbNode sketchNode;
+            sketchNode.label = QString::fromUtf8(sketchObj->Label.getValue());
+            sketchNode.icon = iconForObj(sketchObj);
+            sketchNode.documentName = docName;
+            sketchNode.objectName = sketchObj->getNameInDocument();
+            sketchNode.isSelected = false;
+            nodes.push_back(std::move(sketchNode));
+        }
+    }
+
+    if (!subElement.empty()) {
+        BreadcrumbNode subNode;
+        subNode.label = QString::fromUtf8(subElement.c_str());
+        subNode.documentName = docName;
+        subNode.objectName = obj->getNameInDocument();
+        subNode.subElement = subNames.front();
+        subNode.isSelected = true;
+        nodes.push_back(std::move(subNode));
+    }
+
+    m_selectionBreadcrumbs->setBreadcrumbs(nodes);
+    repositionOverlays();
+}
+
 void ViewportOverlayController::repositionOverlays()
 {
     if (!m_activeView || !m_mdiArea) {
@@ -379,6 +518,15 @@ void ViewportOverlayController::repositionOverlays()
 
     if (m_headsUpBar && !m_headsUpBar->isHidden()) {
         m_headsUpBar->updateGeometryInRect(viewRect);
+    }
+    if (m_selectionBreadcrumbs && !m_selectionBreadcrumbs->isHidden()) {
+        QRect crumbsRect = viewRect;
+        m_selectionBreadcrumbs->updateGeometryInRect(crumbsRect);
+        if (!m_selectionBreadcrumbs->isPinnedNearCursor() && m_headsUpBar && !m_headsUpBar->isHidden()
+            && m_selectionBreadcrumbs->geometry().right() + 12 > m_headsUpBar->geometry().left()) {
+            crumbsRect.setTop(m_headsUpBar->geometry().bottom() + 6);
+            m_selectionBreadcrumbs->updateGeometryInRect(crumbsRect);
+        }
     }
     if (m_confirmationCorner && !m_confirmationCorner->isHidden()) {
         QRect cornerRect = viewRect;
@@ -406,6 +554,11 @@ void ViewportOverlayController::repositionOverlays()
 
 void ViewportOverlayController::onSelectionChanged(const SelectionChanges& msg)
 {
+    if (msg.Type == SelectionChanges::AddSelection || msg.Type == SelectionChanges::RmvSelection
+        || msg.Type == SelectionChanges::SetSelection || msg.Type == SelectionChanges::ClrSelection) {
+        refreshSelectionBreadcrumbs();
+    }
+
     if (!m_showContextMiniToolbar || !m_miniToolbar) {
         return;
     }
@@ -532,6 +685,15 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
             if (ke->key() == Qt::Key_S && ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat()
                 && m_enableShortcutBar && !isTextInputFocused()) {
                 triggerShortcutBarAtCursor();
+                return true;
+            }
+            if (ke->key() == Qt::Key_D && ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat()
+                && m_showSelectionBreadcrumbs && m_selectionBreadcrumbs && !m_selectionBreadcrumbs->isHidden()
+                && m_mdiArea && m_activeView && !isTextInputFocused()) {
+                const QPoint topLeft = m_activeView->mapTo(m_mdiArea, QPoint(0, 0));
+                const QRect viewRect(topLeft, m_activeView->size());
+                const QPoint cursorLocal = m_mdiArea->mapFromGlobal(QCursor::pos());
+                m_selectionBreadcrumbs->moveNearPointInRect(cursorLocal, viewRect);
                 return true;
             }
             break;

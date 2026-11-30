@@ -347,6 +347,28 @@ void ViewProviderBody::updateData(const App::Property* prop)
                 static_cast<PartDesignGui::ViewProvider*>(vp)->setTipIcon(feature == tip);
             }
         }
+
+        // SolidWorks-style primary plane lifecycle: once the first solid feature exists
+        // in the Body, hide the Origin planes automatically (one-time per Body so manual
+        // user toggles afterwards are always respected).
+        if (tip && !m_originAutoHidden && !isRestoring()) {
+            const bool modernUi = App::GetApplication()
+                                      .GetParameterGroupByPath(
+                                          "User parameter:BaseApp/Preferences/MainWindow"
+                                      )
+                                      ->GetBool("UseCommandRibbon", true);
+            if (modernUi) {
+                if (auto* originObj = body->Origin.getValue()) {
+                    if (Gui::ViewProvider* vpOrigin
+                        = Gui::Application::Instance->getViewProvider(originObj)) {
+                        if (vpOrigin->isShow()) {
+                            vpOrigin->hide();
+                        }
+                    }
+                }
+                m_originAutoHidden = true;
+            }
+        }
     }
 
     PartGui::ViewProviderPart::updateData(prop);

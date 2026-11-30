@@ -45,6 +45,7 @@ class ContextMiniToolbar;
 class HeadsUpViewBar;
 class MDIView;
 class MainWindow;
+class SelectionBreadcrumbs;
 class ShortcutBarPopup;
 
 namespace TaskView
@@ -55,6 +56,7 @@ class TaskDialog;
 /**
  * Coordinates the SolidWorks-inspired viewport overlays across active 3D and 2D MDIViews:
  * - HeadsUpViewBar (top-center viewport overlay)
+ * - SelectionBreadcrumbs (top-left hierarchy breadcrumbs shown only on active selection)
  * - ConfirmationCorner (top-right OK / Cancel overlay during active TaskDialogs)
  * - ContextMiniToolbar (near-cursor selection quick-action bar)
  * - ShortcutBarPopup (S-Key context palette)
@@ -70,6 +72,7 @@ public:
     HeadsUpViewBar* headsUpViewBar() const;
     ConfirmationCorner* confirmationCorner() const;
     ContextMiniToolbar* contextMiniToolbar() const;
+    SelectionBreadcrumbs* selectionBreadcrumbs() const;
     ShortcutBarPopup* shortcutBarPopup() const;
 
     void triggerShortcutBarAtCursor();
@@ -91,6 +94,7 @@ private:
     void detachFromView();
     void refreshHeadsUpBar();
     void refreshConfirmationCorner();
+    void refreshSelectionBreadcrumbs();
     void maybeShowMiniToolbar(const QPoint& globalPos);
 
     static bool isView3D(const MDIView* view);
@@ -106,6 +110,7 @@ private:
     QPointer<HeadsUpViewBar> m_headsUpBar;
     QPointer<ConfirmationCorner> m_confirmationCorner;
     QPointer<ContextMiniToolbar> m_miniToolbar;
+    QPointer<SelectionBreadcrumbs> m_selectionBreadcrumbs;
     QPointer<ShortcutBarPopup> m_shortcutPopup;
 
     std::string m_activeWorkbench;
@@ -116,6 +121,7 @@ private:
     bool m_showHeadsUpBar {true};
     bool m_showConfirmationCorner {true};
     bool m_showContextMiniToolbar {true};
+    bool m_showSelectionBreadcrumbs {true};
     bool m_enableShortcutBar {true};
 
     ParameterGrp::handle m_hMainWin;

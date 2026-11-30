@@ -22,9 +22,12 @@
 
 #pragma once
 
+#include <fastsignals/signal.h>
+
 #include "DockWindow.h"
 
 
+class QSplitter;
 class QTabWidget;
 class QTreeView;
 
@@ -84,9 +87,19 @@ public:
 
     friend class Gui::ControlSingleton;
 
+protected:
+    void showEvent(QShowEvent* event) override;
+
 private:
-    Gui::PropertyView* prop;
-    Gui::TreePanel* tree;
+    void loadAutoHidePreference();
+    void updatePropertyPanelVisibility(bool hasProperties);
+
+    QSplitter* m_splitter {nullptr};
+    Gui::PropertyView* prop {nullptr};
+    Gui::TreePanel* tree {nullptr};
+    int m_savedPropertyHeight {0};
+    bool m_autoHideEmptyProperties {false};
+    fastsignals::scoped_connection m_connParam;
 };
 
 }  // namespace DockWnd

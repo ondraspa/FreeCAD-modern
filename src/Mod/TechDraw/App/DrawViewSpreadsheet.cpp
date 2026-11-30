@@ -252,6 +252,10 @@ std::string DrawViewSpreadsheet::getSheetImage()
     float coloffset = 0.0;
     float cellheight = 100;
     float cellwidth = 100;
+    float totalWidth = 0.0;
+    float totalHeight = 0.0;
+    float headerRowHeight = 0.0;
+    bool hasBoldHeader = false;
     std::string celltext;
     Spreadsheet::Sheet* sheet = static_cast<Spreadsheet::Sheet*>(link);
     std::vector<std::string> skiplist;
@@ -272,6 +276,9 @@ std::string DrawViewSpreadsheet::getSheetImage()
             }
             cellwidth = sheet->getColumnWidth(address.col());
             cellheight = sheet->getRowHeight(address.row());
+            if (row == validRowNumbers.begin() && headerRowHeight == 0.0) {
+                headerRowHeight = cellheight;
+            }
             celltext = "";
             Spreadsheet::Cell* cell = sheet->getCell(address);
             // get the text
@@ -312,8 +319,12 @@ std::string DrawViewSpreadsheet::getSheetImage()
                 }
                 if (cell->getStyle(st)) {
                     for (std::set<std::string>::const_iterator i = st.begin(); i != st.end(); ++i) {
-                         if ((*i) == "bold")
+                         if ((*i) == "bold") {
                             textstyle += "font-weight: bold; ";
+                            if (row == validRowNumbers.begin()) {
+                                hasBoldHeader = true;
+                            }
+                        }
                         else if ((*i) == "italic")
                             textstyle += "font-style: italic; ";
                         else if ((*i) == "underline")
@@ -337,7 +348,7 @@ std::string DrawViewSpreadsheet::getSheetImage()
             }
             // skip cell if found in skiplist
             if (std::ranges::find(skiplist, address.toString()) == skiplist.end()) {
-                result << "    <rect x=\"" << coloffset << "\" y=\"" << rowoffset << "\" width=\""
+                result << "    <rect shape-rendering=\"crispEdges\" x=\"" << coloffset << "\" y=\"" << rowoffset << "\" width=\""
                        << cellwidth << "\" height=\"" << cellheight << "\" style=\"fill:" << bcolor
                        << ";stroke-width:" << LineWidth.getValue() / getScale()
                        << ";stroke:" << c.asHexString() << ";\" />" << std::endl;
@@ -375,9 +386,27 @@ std::string DrawViewSpreadsheet::getSheetImage()
             }
             rowoffset += sheet->getRowHeight(address.row());
         }
+        if (rowoffset > totalHeight) {
+            totalHeight = rowoffset;
+        }
         result << "  </g>" << std::endl;
         rowoffset = 0.0;
         coloffset += naturalColumnWidth;
+    }
+    totalWidth = coloffset;
+
+    // Draw crisp engineering outer frame and bold header divider rule (ISO / SolidWorks style)
+    if (totalWidth > 0.0 && totalHeight > 0.0) {
+        const double thinStroke = LineWidth.getValue() / getScale();
+        if (hasBoldHeader && headerRowHeight > 0.0 && validRowNumbers.size() > 1) {
+            result << "  <line shape-rendering=\"crispEdges\" x1=\"0\" y1=\"" << headerRowHeight
+                   << "\" x2=\"" << totalWidth << "\" y2=\"" << headerRowHeight
+                   << "\" style=\"stroke:" << c.asHexString()
+                   << ";stroke-width:" << (thinStroke * 1.75) << ";\" />" << std::endl;
+        }
+        result << "  <rect shape-rendering=\"crispEdges\" x=\"0\" y=\"0\" width=\"" << totalWidth
+               << "\" height=\"" << totalHeight << "\" style=\"fill:none;stroke:"
+               << c.asHexString() << ";stroke-width:" << (thinStroke * 2.0) << ";\" />" << std::endl;
     }
 
     // close the containing group

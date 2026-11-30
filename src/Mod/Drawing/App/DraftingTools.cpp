@@ -36,6 +36,7 @@
 
 #include <App/Document.h>
 #include <App/DocumentObject.h>
+#include <App/GeoFeatureGroupExtension.h>
 #include <App/Link.h>
 #include <App/Part.h>
 #include <App/PropertyGeo.h>
@@ -45,6 +46,7 @@
 #include <Base/BoundBox.h>
 #include <Base/Type.h>
 #include <Mod/Drawing/App/ProjectionMath.h>
+#include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/PartFeature.h>
 #include <Mod/Spreadsheet/App/Cell.h>
 #include <Mod/Spreadsheet/App/Sheet.h>
@@ -1196,7 +1198,7 @@ std::vector<BomRowEntry> DraftingTools::collectBomEntries(
             if (hdr.empty()) {
                 continue;
             }
-            if (hdr == "Index" || hdr == "Item" || hdr == "ITEM") {
+            if (hdr == "Index" || hdr == "Item" || hdr == "ITEM" || hdr == "ITEM NO.") {
                 idxCol = c;
             }
             else if (hdr == "Name" || hdr == "Part Number" || hdr == "PART NUMBER") {
@@ -1205,7 +1207,7 @@ std::vector<BomRowEntry> DraftingTools::collectBomEntries(
             else if (hdr == "Description" || hdr == "DESCRIPTION") {
                 descCol = c;
             }
-            else if (hdr == "Quantity" || hdr == "QTY" || hdr == "Qty") {
+            else if (hdr == "Quantity" || hdr == "QTY" || hdr == "QTY." || hdr == "Qty") {
                 qtyCol = c;
             }
         }
@@ -1242,38 +1244,65 @@ std::vector<BomRowEntry> DraftingTools::collectBomEntries(
         }
     }
 
-    // 2. Otherwise inspect 3D hierarchy (Assembly container, App::Part, or top-level Part::Features)
+    // 2. Otherwise inspect 3D hierarchy (Assembly container, App::Part, PartDesign::Body, or top-level Part::Features)
+    const Base::Type bodyType = Base::Type::fromName("PartDesign::Body");
+    auto isBodyObject = [&bodyType](const App::DocumentObject* o) {
+        return o && !bodyType.isBad() && o->isDerivedFrom(bodyType);
+    };
+    auto isInternalBodyFeature = [&isBodyObject](const App::DocumentObject* o) {
+        if (!o || isBodyObject(o)) {
+            return false;
+        }
+        App::DocumentObject* parent = App::GeoFeatureGroupExtension::getGroupOfObject(o);
+        return isBodyObject(parent);
+    };
+    auto isBomEligiblePart = [&isInternalBodyFeature](const App::DocumentObject* o) {
+        if (!o || o->isDerivedFrom<TechDraw::DrawPage>() || o->isDerivedFrom<TechDraw::DrawView>()
+            || o->isDerivedFrom<TechDraw::DrawTemplate>()
+            || o->isDerivedFrom<Spreadsheet::Sheet>()
+            || o->isDerivedFrom<Part::Part2DObject>()) {
+            return false;
+        }
+        if (isInternalBodyFeature(o)) {
+            return false;
+        }
+        if (std::string(o->getNameInDocument()).rfind("BreakSpan", 0) == 0) {
+            return false;
+        }
+        return o->isDerivedFrom<App::Part>() || o->isDerivedFrom<Part::Feature>()
+            || o->isDerivedFrom<App::Link>();
+    };
+
     std::vector<App::DocumentObject*> candidates;
     if (sourceOrBom && !sourceOrBom->isDerivedFrom<TechDraw::DrawPage>()
         && !sourceOrBom->isDerivedFrom<TechDraw::DrawView>()) {
-        if (auto* groupProp = dynamic_cast<App::PropertyLinkList*>(sourceOrBom->getPropertyByName("Group"))) {
-            for (App::DocumentObject* child : groupProp->getValues()) {
-                if (child && (child->isDerivedFrom<App::Part>() || child->isDerivedFrom<Part::Feature>()
-                              || child->isDerivedFrom<App::Link>())) {
-                    candidates.push_back(child);
+        // Expand Assembly / App::Part containers into their child parts,
+        // but treat a PartDesign::Body as a single indivisible manufactured part.
+        if (!isBodyObject(sourceOrBom)) {
+            if (auto* groupProp
+                = dynamic_cast<App::PropertyLinkList*>(sourceOrBom->getPropertyByName("Group"))) {
+                for (App::DocumentObject* child : groupProp->getValues()) {
+                    if (isBomEligiblePart(child)) {
+                        candidates.push_back(child);
+                    }
                 }
             }
         }
-        if (candidates.empty()) {
+        if (candidates.empty() && isBomEligiblePart(sourceOrBom)) {
             candidates.push_back(sourceOrBom);
         }
     }
     else {
         for (App::DocumentObject* obj : doc->getObjects()) {
-            if (!obj || obj->isDerivedFrom<TechDraw::DrawPage>()
-                || obj->isDerivedFrom<TechDraw::DrawView>()
-                || obj->isDerivedFrom<TechDraw::DrawTemplate>()
-                || obj->isDerivedFrom<Spreadsheet::Sheet>()) {
+            if (!isBomEligiblePart(obj)) {
                 continue;
             }
-            if (obj->isDerivedFrom<App::Part>() || obj->isDerivedFrom<Part::Feature>()
-                || obj->isDerivedFrom<App::Link>()) {
-                // Skip internal helper BreakSpan lines
-                if (std::string(obj->getNameInDocument()).rfind("BreakSpan", 0) == 0) {
-                    continue;
-                }
-                candidates.push_back(obj);
+            // Skip child parts that are already owned by an App::Part/Assembly container if we list top-level
+            App::DocumentObject* ownerGroup = App::GeoFeatureGroupExtension::getGroupOfObject(obj);
+            if (ownerGroup && ownerGroup->isDerivedFrom<App::Part>()) {
+                continue;
             }
+            candidates.push_back(obj);
         }
     }
 
@@ -1333,13 +1362,14 @@ TechDraw::DrawViewSpreadsheet* DraftingTools::createOrUpdateBomTableOnPage(
         bomSheet->Label.setValue("Bill of Materials");
     }
 
-    // Populate clean engineering BOM columns: ITEM | PART NUMBER | DESCRIPTION | MATERIAL | QTY
+    // Populate clean SolidWorks / ISO engineering BOM columns:
+    // ITEM NO. | PART NUMBER | DESCRIPTION | MATERIAL | QTY.
     bomSheet->clearAll();
-    bomSheet->setCell(App::CellAddress(0, 0), "'ITEM");
+    bomSheet->setCell(App::CellAddress(0, 0), "'ITEM NO.");
     bomSheet->setCell(App::CellAddress(0, 1), "'PART NUMBER");
     bomSheet->setCell(App::CellAddress(0, 2), "'DESCRIPTION");
     bomSheet->setCell(App::CellAddress(0, 3), "'MATERIAL");
-    bomSheet->setCell(App::CellAddress(0, 4), "'QTY");
+    bomSheet->setCell(App::CellAddress(0, 4), "'QTY.");
 
     int lastRow = 1;
     if (rows.empty()) {
@@ -1368,6 +1398,50 @@ TechDraw::DrawViewSpreadsheet* DraftingTools::createOrUpdateBomTableOnPage(
             lastRow = r + 1;
         }
     }
+
+    // Apply balanced engineering column widths and row heights
+    constexpr int kColWidths[5] = {78, 195, 235, 145, 68};
+    constexpr int kHeaderRowH = 34;
+    constexpr int kDataRowH = 28;
+    int totalPxW = 0;
+    for (int c = 0; c < 5; ++c) {
+        bomSheet->setColumnWidth(c, kColWidths[c]);
+        totalPxW += kColWidths[c];
+    }
+    bomSheet->setRowHeight(0, kHeaderRowH);
+
+    const Base::Color headerBg(0.89f, 0.92f, 0.96f, 1.0f);  // SolidWorks cool slate header #E3EBF5
+    const Base::Color headerFg(0.08f, 0.13f, 0.21f, 1.0f);  // Deep engineering slate #142136
+    const Base::Color rowEvenBg(1.0f, 1.0f, 1.0f, 1.0f);    // Pure white
+    const Base::Color rowOddBg(0.968f, 0.976f, 0.988f, 1.0f);  // Subtle alternating tint #F7F9FC
+    const Base::Color bodyFg(0.067f, 0.094f, 0.153f, 1.0f);    // Crisp charcoal #111827
+
+    const std::set<std::string> boldStyle {"bold"};
+    for (int c = 0; c < 5; ++c) {
+        const App::CellAddress addr(0, c);
+        bomSheet->setStyle(addr, boldStyle);
+        bomSheet->setBackground(addr, headerBg);
+        bomSheet->setForeground(addr, headerFg);
+        bomSheet->setAlignment(
+            addr,
+            Spreadsheet::Cell::ALIGNMENT_HCENTER | Spreadsheet::Cell::ALIGNMENT_VCENTER
+        );
+    }
+
+    int totalPxH = kHeaderRowH;
+    for (int r = 1; r < lastRow; ++r) {
+        bomSheet->setRowHeight(r, kDataRowH);
+        totalPxH += kDataRowH;
+        const Base::Color& rowBg = (r % 2 == 0) ? rowOddBg : rowEvenBg;
+        for (int c = 0; c < 5; ++c) {
+            const App::CellAddress addr(r, c);
+            bomSheet->setBackground(addr, rowBg);
+            bomSheet->setForeground(addr, bodyFg);
+            const int hAlign = (c == 0 || c == 4) ? Spreadsheet::Cell::ALIGNMENT_HCENTER
+                                                  : Spreadsheet::Cell::ALIGNMENT_LEFT;
+            bomSheet->setAlignment(addr, hAlign | Spreadsheet::Cell::ALIGNMENT_VCENTER);
+        }
+    }
     bomSheet->recomputeFeature();
 
     // Find or create the DrawViewSpreadsheet on this page
@@ -1381,6 +1455,10 @@ TechDraw::DrawViewSpreadsheet* DraftingTools::createOrUpdateBomTableOnPage(
         }
     }
 
+    // ViewProviderSpreadsheet uses 96 DPI px/mm (3.78 px/mm) scaling:
+    // 721 px * (0.80 / 3.78) = ~152.6 mm wide, 13 px text -> ~2.75 mm ISO lettering.
+    constexpr double kBomScale = 0.80;
+    constexpr double kPxPerMm = 3.78;
     if (!tableView) {
         tableView = doc->addObject<TechDraw::DrawViewSpreadsheet>("BOMTable");
         if (!tableView) {
@@ -1388,18 +1466,26 @@ TechDraw::DrawViewSpreadsheet* DraftingTools::createOrUpdateBomTableOnPage(
         }
         tableView->Label.setValue("Bill of Materials");
         tableView->Source.setValue(bomSheet);
-        tableView->TextSize.setValue(3.5);
-        tableView->LineWidth.setValue(0.35);
+        tableView->ScaleType.setValue("Custom");
+        tableView->Scale.setValue(kBomScale);
+        tableView->TextSize.setValue(13.0);
+        tableView->LineWidth.setValue(0.55);
+        tableView->TextColor.setValue(Base::Color(0.11f, 0.16f, 0.23f, 1.0f));
 
-        // Snap to top-left or above-title-block corner of the sheet
+        // SolidWorks Top-Right BOM Anchor inside ISO/ASME sheet border margin
         double pageW = 420.0;
         double pageH = 297.0;
         if (page->Template.getValue()) {
             pageW = page->getPageWidth();
             pageH = page->getPageHeight();
         }
-        tableView->X.setValue(std::max(70.0, pageW - 110.0));
-        tableView->Y.setValue(std::max(45.0, pageH - 35.0));
+        const double tableWidthMm = (static_cast<double>(totalPxW) * kBomScale) / kPxPerMm;
+        const double tableHeightMm = (static_cast<double>(totalPxH) * kBomScale) / kPxPerMm;
+        constexpr double kBorderMarginMm = 14.0;
+        tableView->X.setValue(std::max(tableWidthMm * 0.5 + kBorderMarginMm,
+                                       pageW - kBorderMarginMm - tableWidthMm * 0.5));
+        tableView->Y.setValue(std::max(tableHeightMm * 0.5 + kBorderMarginMm,
+                                       pageH - kBorderMarginMm - tableHeightMm * 0.5));
         page->addView(tableView, false);
     }
 

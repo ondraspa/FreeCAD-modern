@@ -37,11 +37,22 @@
     </preferencepack>
 	<preferencepack>
 	  <name>Modern CAD</name>
-      <type>Behavior</type>
-      <description>SolidWorks-inspired Command Ribbon, viewport overlays, transparent dock overlays, and SolidWorks navigation style.</description>
+      <type>Theme</type>
+      <description>SolidWorks-inspired Dark Studio viewport, Command Ribbon, Selection Breadcrumbs, contextual Property table, and SolidWorks navigation.</description>
       <version>1.0.0</version>
       <tag>built-in</tag>
       <tag>modern</tag>
+      <tag>dark</tag>
+      <tag>ribbon</tag>
+    </preferencepack>
+	<preferencepack>
+	  <name>Modern CAD Light</name>
+      <type>Theme</type>
+      <description>SolidWorks-inspired Light 3-Point Faded viewport, Command Ribbon, Selection Breadcrumbs, contextual Property table, and SolidWorks navigation.</description>
+      <version>1.0.0</version>
+      <tag>built-in</tag>
+      <tag>modern</tag>
+      <tag>light</tag>
       <tag>ribbon</tag>
     </preferencepack>
   </content>

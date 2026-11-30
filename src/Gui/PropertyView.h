@@ -65,9 +65,14 @@ public:
     Gui::PropertyEditor::PropertyEditor* propertyEditorView;
     Gui::PropertyEditor::PropertyEditor* propertyEditorData;
     void clearPropertyItemSelection();
+    bool hasDisplayedProperties() const;
+    void setKeepSelectionAttachedWhenHidden(bool enable);
     static bool showAll();
     static void setShowAll(bool);
     static bool isPropertyHidden(const App::Property*);
+
+Q_SIGNALS:
+    void hasDisplayedPropertiesChanged(bool hasProperties);
 
 public Q_SLOTS:
     /// Stores a preference for the last tab selected
@@ -94,6 +99,7 @@ private:
     void slotDeletedObject(const App::DocumentObject&);
 
     void checkEnable(const char* doc = nullptr);
+    void setHasDisplayedProperties(bool hasProperties);
 
 private:
     struct PropInfo;
@@ -115,6 +121,8 @@ private:
     QTabWidget* tabs;
     QTimer* timer;
     bool updating = false;
+    bool m_hasDisplayedProperties = false;
+    bool m_keepSelectionAttachedWhenHidden = false;
 };
 
 namespace DockWnd

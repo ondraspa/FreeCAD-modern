@@ -265,7 +265,10 @@ TaskView::TaskView(QWidget* parent)
     );
     // NOLINTEND
 
-    setShowTaskWatcher(hGrp->GetBool("ShowTaskWatcher", true));
+    const bool modernUi = App::GetApplication()
+                              .GetParameterGroupByPath("User parameter:BaseApp/Preferences/MainWindow")
+                              ->GetBool("UseCommandRibbon", true);
+    setShowTaskWatcher(hGrp->GetBool("ShowTaskWatcher", !modernUi));
     connectShowTaskWatcherSetting = hGrp->Manager()->signalParamChanged.connect(
         [this](ParameterGrp* Param, ParameterGrp::ParamType Type, const char* name, const char* value) {
             if (Param == hGrp && Type == ParameterGrp::ParamType::FCBool && name

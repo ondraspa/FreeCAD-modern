@@ -973,7 +973,15 @@ void CmdDrawingBomTable::activated(int iMsg)
     }
 
     App::Document* doc = page->getDocument();
-    App::DocumentObject* source = pickDefaultModelSource(doc);
+    App::DocumentObject* source = nullptr;
+    for (auto& sel : Gui::Selection().getSelectionEx(doc->getName())) {
+        if (App::DocumentObject* obj = sel.getObject()) {
+            if (!obj->isDerivedFrom<TechDraw::DrawPage>() && !obj->isDerivedFrom<TechDraw::DrawView>()) {
+                source = obj;
+                break;
+            }
+        }
+    }
 
     doc->openTransaction("Insert BOM Table");
     Drawing::DraftingTools::createOrUpdateBomTableOnPage(page, source);

@@ -36,6 +36,8 @@ set(DrawingGui_SRCS
     HandlerSectionView.cpp
     HandlerSectionView.h
     PreCompiled.h
+    SheetTabBar.cpp
+    SheetTabBar.h
     SheetsViewsPanel.cpp
     SheetsViewsPanel.h
     TaskGdtDialog.cpp

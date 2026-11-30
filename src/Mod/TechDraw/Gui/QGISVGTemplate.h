@@ -73,6 +73,7 @@ protected:
 private:
     QGraphicsSvgItem* m_svgItem;
     QSvgRenderer* m_svgRender;
+    QGraphicsRectItem* m_pageShadow;
     QGraphicsRectItem* m_pageRectangle;
 
 };// class QGISVGTemplate

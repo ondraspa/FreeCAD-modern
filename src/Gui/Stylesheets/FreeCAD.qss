@@ -2910,10 +2910,179 @@ Gui--HeadsUpViewBar,
 Gui--ContextMiniToolbar,
 Gui--ShortcutBarPopup,
 Gui--ConfirmationCorner,
+Gui--SelectionBreadcrumbs,
 QFrame#DimensionPalettePopup {
   background-color: @GeneralBackgroundColor;
   border: 1px solid @GeneralBorderColor;
   border-radius: 6px;
+}
+
+Gui--SelectionBreadcrumbs QToolButton#breadcrumbNode {
+  background-color: transparent;
+  color: @TextForegroundColor;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+Gui--SelectionBreadcrumbs QToolButton#breadcrumbNode:hover {
+  background-color: @ButtonTopBackgroundColor;
+  border: 1px solid @GeneralBorderColor;
+}
+
+Gui--SelectionBreadcrumbs QToolButton#breadcrumbNode[activeNode="true"] {
+  background-color: @AccentColor;
+  color: #ffffff;
+  border: 1px solid @AccentColor;
+  font-weight: bold;
+}
+
+Gui--SelectionBreadcrumbs QLabel#breadcrumbChevron {
+  color: @TextDisabledColor;
+  padding: 0px 2px;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+/* SolidWorks-inspired Left Manager Pane (FeatureManager Tree + Auto-Collapsing Property Table) */
+Gui--TreePanel QTreeView {
+  qproperty-indentation: 14;
+  padding: 2px 0px;
+}
+
+Gui--TreePanel QTreeView::item {
+  padding: 2px 4px;
+  min-height: 20px;
+  border-radius: 3px;
+}
+
+QSplitter#comboViewSplitter::handle:vertical {
+  height: 4px;
+  background-color: @GeneralBorderColor;
+}
+
+QSplitter#comboViewSplitter::handle:vertical:hover {
+  background-color: @AccentColor;
+}
+
+QTabWidget#propertyTab::pane {
+  border: none;
+  border-top: 1px solid @GeneralBorderColor;
+  background-color: @PrimaryColor;
+}
+
+QTabWidget#propertyTab QTabBar::tab {
+  padding: 5px 14px;
+  margin-right: 1px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background-color: @TabbarBackgroundColor;
+  color: @TextDisabledColor;
+  font-weight: 600;
+}
+
+QTabWidget#propertyTab QTabBar::tab:selected {
+  background-color: @PrimaryColor;
+  color: @TextForegroundColor;
+  border-bottom: 2px solid @AccentColor;
+}
+
+QTabWidget#propertyTab QTabBar::tab:hover:!selected {
+  color: @TextForegroundColor;
+  background-color: @ButtonTopBackgroundColor;
+}
+
+Gui--PropertyEditor--PropertyEditor {
+  background-color: @PrimaryColor;
+  alternate-background-color: @GeneralAlternateBackgroundColor;
+  border: none;
+  qproperty-indentation: 12;
+  qproperty-groupTextColor: @TextForegroundColor;
+  qproperty-groupBackground: @ButtonTopBackgroundColor;
+  selection-background-color: @AccentBackgroundColor;
+}
+
+QWidget#DrawingSheetsViewsPanel QTreeWidget {
+  qproperty-indentation: 14;
+  background-color: @PrimaryColor;
+  alternate-background-color: @GeneralAlternateBackgroundColor;
+  border: 1px solid @GeneralBorderColor;
+}
+
+QWidget#DrawingSheetsViewsPanel QTreeWidget::item {
+  padding: 3px 4px;
+  min-height: 20px;
+}
+
+QWidget#DrawingSheetsViewsPanel QHeaderView::section {
+  padding: 5px 6px;
+  font-weight: 600;
+}
+
+/* Drawing Workbench: Visual View Palette Cards & Bottom Sheet Tab Strip */
+QToolButton#viewPaletteCard {
+  background-color: @ButtonBottomBackgroundColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 5px;
+  padding: 6px 4px;
+  color: @TextForegroundColor;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+QToolButton#viewPaletteCard:hover {
+  background-color: @ButtonTopBackgroundColor;
+  border: 1px solid @AccentColor;
+}
+
+QToolButton#viewPaletteCard:pressed {
+  background-color: @AccentBackgroundColor;
+  border: 1px solid @AccentColor;
+}
+
+QFrame#DrawingSheetTabBar {
+  background-color: @TabbarBackgroundColor;
+  border-top: 1px solid @GeneralBorderColor;
+}
+
+QFrame#DrawingSheetTabBar QTabBar::tab {
+  background-color: @InActiveTabBackgroundColor;
+  color: @TextDisabledColor;
+  border: 1px solid @GeneralBorderColor;
+  border-top: none;
+  border-bottom-left-radius: 4px;
+  border-bottom-right-radius: 4px;
+  padding: 4px 14px;
+  margin-right: 2px;
+  font-size: 11px;
+}
+
+QFrame#DrawingSheetTabBar QTabBar::tab:selected {
+  background-color: @GeneralBackgroundColor;
+  color: @TextForegroundColor;
+  border-top: 2px solid @AccentColor;
+  font-weight: bold;
+}
+
+QFrame#DrawingSheetTabBar QTabBar::tab:hover:!selected {
+  background-color: @ButtonTopBackgroundColor;
+  color: @TextForegroundColor;
+}
+
+QFrame#DrawingSheetTabBar QToolButton#sheetTabAddButton {
+  background-color: transparent;
+  color: @TextForegroundColor;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-weight: bold;
+  font-size: 13px;
+}
+
+QFrame#DrawingSheetTabBar QToolButton#sheetTabAddButton:hover {
+  background-color: @ButtonTopBackgroundColor;
+  border: 1px solid @GeneralBorderColor;
 }
 
 Gui--ShortcutBarPopup QLabel#shortcutBarHeader {
@@ -2948,4 +3117,5 @@ Gui--ConfirmationCorner QToolButton#confirmationCornerReject {
 Gui--ConfirmationCorner QToolButton#confirmationCornerReject:hover {
   background-color: #d32f2f;
 }
+
 

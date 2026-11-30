@@ -268,6 +268,13 @@ void ControlSingleton::closedDialog(App::Document* /*attachedTo*/)
             QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable
             | QDockWidget::DockWidgetFloatable
         );
+        const bool modernUi = App::GetApplication()
+                                  .GetParameterGroupByPath("User parameter:BaseApp/Preferences/MainWindow")
+                                  ->GetBool("UseCommandRibbon", true);
+        if (modernUi && taskView->isEmpty(true)) {
+            dw->hide();
+            showModelView();
+        }
     }
     Q_EMIT dialogClosed();
 }

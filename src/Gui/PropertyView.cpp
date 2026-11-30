@@ -82,7 +82,11 @@ PropertyView::PropertyView(QWidget* parent)
 
     tabs = new QTabWidget(this);
     tabs->setObjectName(QStringLiteral("propertyTab"));
-    tabs->setTabPosition(QTabWidget::South);
+    const bool modernUi = App::GetApplication()
+                              .GetParameterGroupByPath("User parameter:BaseApp/Preferences/MainWindow")
+                              ->GetBool("UseCommandRibbon", true);
+    tabs->setTabPosition(modernUi ? QTabWidget::North : QTabWidget::South);
+    tabs->setDocumentMode(modernUi);
     pLayout->addWidget(tabs, 0, 0);
 
     propertyEditorView = new Gui::PropertyEditor::PropertyEditor();
@@ -188,11 +192,14 @@ void PropertyView::setShowAll(bool enable)
 void PropertyView::hideEvent(QHideEvent* ev)
 {
     this->timer->stop();
-    this->detachSelection();
+    if (!m_keepSelectionAttachedWhenHidden) {
+        this->detachSelection();
+    }
     // clear the properties before hiding.
     propertyEditorData->buildUp();
     propertyEditorView->buildUp();
     clearPropertyItemSelection();
+    setHasDisplayedProperties(false);
     QWidget::hideEvent(ev);
 }
 
@@ -201,6 +208,31 @@ void PropertyView::showEvent(QShowEvent* ev)
     this->attachSelection();
     this->timer->start(ViewParams::instance()->getPropertyViewTimer());
     QWidget::showEvent(ev);
+}
+
+bool PropertyView::hasDisplayedProperties() const
+{
+    return m_hasDisplayedProperties;
+}
+
+void PropertyView::setKeepSelectionAttachedWhenHidden(bool enable)
+{
+    m_keepSelectionAttachedWhenHidden = enable;
+    if (enable) {
+        this->attachSelection();
+    }
+    else if (!isVisible()) {
+        this->detachSelection();
+    }
+}
+
+void PropertyView::setHasDisplayedProperties(bool hasProperties)
+{
+    if (m_hasDisplayedProperties == hasProperties) {
+        return;
+    }
+    m_hasDisplayedProperties = hasProperties;
+    Q_EMIT hasDisplayedPropertiesChanged(hasProperties);
 }
 
 void PropertyView::clearPropertyItemSelection()
@@ -339,6 +371,7 @@ void PropertyView::slotActiveDocument(const Gui::Document& doc)
     propertyEditorView->buildUp();
     clearPropertyItemSelection();
     checkEnable(doc.getDocument()->getName());
+    setHasDisplayedProperties(false);
 }
 
 void PropertyView::checkEnable(const char* doc)
@@ -396,6 +429,7 @@ void PropertyView::onTimer()
         propertyEditorData->buildUp();
         propertyEditorView->buildUp();
         clearPropertyItemSelection();
+        setHasDisplayedProperties(false);
         return;
     }
 
@@ -405,6 +439,7 @@ void PropertyView::onTimer()
             propertyEditorData->buildUp();
             propertyEditorView->buildUp();
             clearPropertyItemSelection();
+            setHasDisplayedProperties(false);
             return;
         }
 
@@ -416,8 +451,10 @@ void PropertyView::onTimer()
         for (auto& v : props) {
             docProps.emplace_back(v.first, std::vector<App::Property*>(1, v.second));
         }
+        const bool hasDocProps = !docProps.empty();
         propertyEditorData->buildUp(std::move(docProps));
         tabs->setCurrentIndex(1);
+        setHasDisplayedProperties(hasDocProps);
         return;
     }
 
@@ -587,6 +624,7 @@ void PropertyView::onTimer()
         dataProps.emplace_back(v.first, std::move(v.second));
     }
 
+    const bool hasDataProps = !dataProps.empty();
     propertyEditorData->buildUp(std::move(dataProps), true);
 
     for (it = propViewMap.begin(); it != propViewMap.end(); ++it) {
@@ -595,10 +633,12 @@ void PropertyView::onTimer()
         }
     }
 
+    const bool hasViewProps = !viewProps.empty();
     propertyEditorView->buildUp(std::move(viewProps));
 
     // make sure the editors are enabled/disabled properly
     checkEnable();
+    setHasDisplayedProperties(hasDataProps || hasViewProps);
 }
 
 void PropertyView::tabChanged(int index)

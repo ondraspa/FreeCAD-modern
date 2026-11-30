@@ -292,6 +292,14 @@ TEST_F(DraftingToolsTest, buildsAssemblyBomTableAndAlignsLinkedBalloonsOnMagneti
     ASSERT_NE(bomTable, nullptr);
     EXPECT_EQ(bomTable->CellStart.getStrValue(), "A1");
     EXPECT_EQ(bomTable->CellEnd.getStrValue(), "E3");
+    EXPECT_NEAR(bomTable->Scale.getValue(), 0.80, 1e-6);
+
+    const std::string bomSvg = bomTable->Symbol.getStrValue();
+    EXPECT_NE(bomSvg.find("ITEM NO."), std::string::npos);
+    EXPECT_NE(bomSvg.find("QTY."), std::string::npos);
+    EXPECT_NE(bomSvg.find("font-weight: bold"), std::string::npos);
+    EXPECT_NE(bomSvg.find("<line shape-rendering=\"crispEdges\""), std::string::npos);
+    EXPECT_NE(bomSvg.find("fill:none;stroke:"), std::string::npos);
 
     // 2. Resolve item numbers by component
     EXPECT_EQ(DraftingTools::resolveBomItemNumber(m_doc, part1, entries), "1");

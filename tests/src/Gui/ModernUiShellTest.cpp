@@ -13,6 +13,7 @@
 #include <Gui/ViewportOverlays/ConfirmationCorner.h>
 #include <Gui/ViewportOverlays/ContextMiniToolbar.h>
 #include <Gui/ViewportOverlays/HeadsUpViewBar.h>
+#include <Gui/ViewportOverlays/SelectionBreadcrumbs.h>
 #include <Gui/ViewportOverlays/ShortcutBarPopup.h>
 
 #include <src/App/InitApplication.h>
@@ -157,6 +158,82 @@ private Q_SLOTS:
 
         QTest::keyClick(&popup, Qt::Key_Escape);
         QVERIFY(!popup.isVisible());
+    }
+
+    void testSelectionBreadcrumbsLifecycleAndClick()
+    {
+        QWidget host;
+        host.resize(1000, 700);
+        host.show();
+
+        Gui::SelectionBreadcrumbs crumbs(&host);
+        QVERIFY(crumbs.isHidden());
+        QCOMPARE(crumbs.nodeCount(), 0);
+
+        std::string clickedDoc;
+        std::string clickedObj;
+        std::string clickedSub;
+        QObject::connect(
+            &crumbs,
+            &Gui::SelectionBreadcrumbs::nodeClicked,
+            &crumbs,
+            [&](const std::string& d, const std::string& o, const std::string& s) {
+                clickedDoc = d;
+                clickedObj = o;
+                clickedSub = s;
+            }
+        );
+
+        std::vector<Gui::BreadcrumbNode> nodes = {
+            Gui::BreadcrumbNode {
+                .label = QStringLiteral("Body"),
+                .documentName = "PartDoc",
+                .objectName = "Body",
+                .isSelected = false,
+            },
+            Gui::BreadcrumbNode {
+                .label = QStringLiteral("Pad"),
+                .documentName = "PartDoc",
+                .objectName = "Pad",
+                .isSelected = false,
+            },
+            Gui::BreadcrumbNode {
+                .label = QStringLiteral("Face6"),
+                .documentName = "PartDoc",
+                .objectName = "Pad",
+                .subElement = "Face6",
+                .isSelected = true,
+            },
+        };
+
+        crumbs.setBreadcrumbs(nodes);
+        QVERIFY(!crumbs.isHidden());
+        QCOMPARE(crumbs.nodeCount(), 3);
+
+        crumbs.updateGeometryInRect(host.rect());
+        QCOMPARE(crumbs.x(), 12);
+        QCOMPARE(crumbs.y(), 12);
+
+        // Summon near cursor ('D' key) and verify clamping inside host rect
+        crumbs.moveNearPointInRect(QPoint(420, 320), host.rect());
+        QVERIFY(crumbs.isPinnedNearCursor());
+        QVERIFY(crumbs.x() > 100);
+        QVERIFY(host.rect().contains(crumbs.geometry()));
+
+        auto buttons = crumbs.findChildren<QToolButton*>(QStringLiteral("breadcrumbNode"));
+        QCOMPARE(buttons.size(), 3);
+        QVERIFY(!buttons[0]->property("activeNode").toBool());
+        QVERIFY(buttons[2]->property("activeNode").toBool());
+
+        buttons[1]->click();
+        QCOMPARE(clickedDoc, std::string("PartDoc"));
+        QCOMPARE(clickedObj, std::string("Pad"));
+        QVERIFY(clickedSub.empty());
+
+        crumbs.clear();
+        QVERIFY(crumbs.isHidden());
+        QCOMPARE(crumbs.nodeCount(), 0);
+        QVERIFY(!crumbs.isPinnedNearCursor());
     }
 };
 

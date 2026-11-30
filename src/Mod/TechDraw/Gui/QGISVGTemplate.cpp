@@ -199,6 +199,19 @@ namespace {
 
         svgCode = doc.toByteArray();
     }
+    class PageShadowRectItem final : public QGraphicsRectItem
+    {
+    public:
+        using QGraphicsRectItem::QGraphicsRectItem;
+        void paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget) override
+        {
+            if (auto* qgsp = dynamic_cast<TechDrawGui::QGSPage*>(scene());
+                qgsp && qgsp->getExportingAny()) {
+                return;
+            }
+            QGraphicsRectItem::paint(painter, option, widget);
+        }
+    };
 }  // anonymous namespace
 
 
@@ -208,8 +221,13 @@ using namespace TechDraw;
 QGISVGTemplate::QGISVGTemplate(QGSPage* scene) : QGITemplate(scene),
     m_svgItem(new QGraphicsSvgItem(this)),
     m_svgRender(new QSvgRenderer()),
+    m_pageShadow(new PageShadowRectItem(this)),
     m_pageRectangle(new QGraphicsRectItem(this))
 {
+    m_pageShadow->setZValue(ZVALUE::BACKGROUND - 1);
+    m_pageShadow->setPen(Qt::NoPen);
+    m_pageShadow->setBrush(QColor(8, 12, 20, 110));
+
     m_pageRectangle->setZValue(ZVALUE::BACKGROUND);
 
     m_svgItem->setSharedRenderer(m_svgRender);
@@ -302,9 +320,14 @@ void QGISVGTemplate::drawPageRectangle()
         pageHeight = Rez::guiX(ourPage->getPageHeight());
     }
     QRectF paperRect(0, -pageHeight, pageWidth, pageHeight);
+    const double shadowOffset = Rez::guiX(2.6);
+    m_pageShadow->setRect(paperRect.translated(shadowOffset, shadowOffset));
+
     QBrush pageBrush(PreferencesGui::pageQColor());
+    QPen pageBorderPen(QColor(135, 148, 166), Rez::guiX(0.3));
     m_pageRectangle->setRect(paperRect);
     m_pageRectangle->setBrush(pageBrush);
+    m_pageRectangle->setPen(pageBorderPen);
 }
 
 

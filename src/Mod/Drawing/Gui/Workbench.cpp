@@ -33,6 +33,7 @@
 #include <Gui/ViewportOverlays/ViewportOverlayController.h>
 
 #include "DrawingUpdateController.h"
+#include "SheetTabBar.h"
 #include "SheetsViewsPanel.h"
 #include "ViewPaletteDock.h"
 #include "Workbench.h"
@@ -103,8 +104,8 @@ void Workbench::registerModernUiIntegrations()
                 .title = "Dimensions",
                 .commands = {
                     {"Drawing_SmartDimension", Gui::RibbonButtonSize::Large},
-                    {"Drawing_DimensionPalette", Gui::RibbonButtonSize::Large},
                     {"Drawing_HoleCallout", Gui::RibbonButtonSize::Large},
+                    {"Drawing_DimensionPalette", Gui::RibbonButtonSize::Compact},
                     {"TechDraw_HorizontalDimension", Gui::RibbonButtonSize::Compact},
                     {"TechDraw_VerticalDimension", Gui::RibbonButtonSize::Compact},
                     {"TechDraw_DiameterDimension", Gui::RibbonButtonSize::Compact},
@@ -117,8 +118,8 @@ void Workbench::registerModernUiIntegrations()
                 .id = "drawing_centerlines",
                 .title = "Centerlines",
                 .commands = {
-                    {"Drawing_AutoCentermarks", Gui::RibbonButtonSize::Large},
                     {"TechDraw_CenterLineGroup", Gui::RibbonButtonSize::Large},
+                    {"Drawing_AutoCentermarks", Gui::RibbonButtonSize::Compact},
                     {"TechDraw_ExtensionCircleCenterLines", Gui::RibbonButtonSize::Compact},
                     {"TechDraw_ExtensionHoleCircle", Gui::RibbonButtonSize::Compact},
                 },
@@ -349,6 +350,16 @@ void Workbench::registerModernUiIntegrations()
                 });
             }
         }
+        static bool sheetTabHookConnected = false;
+        if (!sheetTabHookConnected) {
+            sheetTabHookConnected = true;
+            QObject::connect(
+                mw,
+                &Gui::MainWindow::windowActivated,
+                mw,
+                [](Gui::MDIView* view) { SheetTabBar::ensureInstalled(view); }
+            );
+        }
     }
 }
 
@@ -381,6 +392,10 @@ void Workbench::activated()
         dw->show();
     }
     m_viewPalette->refreshSources();
+
+    if (auto* mw = Gui::getMainWindow()) {
+        SheetTabBar::ensureInstalled(mw->activeWindow());
+    }
 }
 
 void Workbench::deactivated()

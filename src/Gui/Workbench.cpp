@@ -933,11 +933,29 @@ ToolBarItem* StdWorkbench::setupCommandBars() const
 DockWindowItems* StdWorkbench::setupDockWindows() const
 {
     auto root = new DockWindowItems();
+    const bool modernUi = App::GetApplication()
+                              .GetParameterGroupByPath("User parameter:BaseApp/Preferences/MainWindow")
+                              ->GetBool("UseCommandRibbon", true);
     root->addDockWidget("Std_TreeView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::Visible);
     root->addDockWidget("Std_PropertyView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::Visible);
     root->addDockWidget("Std_SelectionView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::Hidden);
     root->addDockWidget("Std_ComboView", Qt::LeftDockWidgetArea, Gui::DockWindowOption::VisibleTabbed);
-    root->addDockWidget("Std_TaskView", Qt::RightDockWidgetArea, Gui::DockWindowOption::VisibleTabbed);
+    if (modernUi) {
+        // SolidWorks-style Left Manager Pane: Tasks (PropertyManager) shares the left area
+        // and only opens when an active feature/sketch command dialog is shown.
+        root->addDockWidget(
+            "Std_TaskView",
+            Qt::LeftDockWidgetArea,
+            Gui::DockWindowOption::HiddenTabbed
+        );
+    }
+    else {
+        root->addDockWidget(
+            "Std_TaskView",
+            Qt::RightDockWidgetArea,
+            Gui::DockWindowOption::VisibleTabbed
+        );
+    }
     root->addDockWidget("Std_ReportView", Qt::BottomDockWidgetArea, Gui::DockWindowOption::HiddenTabbed);
     root->addDockWidget("Std_PythonView", Qt::BottomDockWidgetArea, Gui::DockWindowOption::HiddenTabbed);
 
@@ -1070,7 +1088,14 @@ ToolBarItem* NoneWorkbench::setupCommandBars() const
 DockWindowItems* NoneWorkbench::setupDockWindows() const
 {
     auto root = new DockWindowItems();
-    root->addDockWidget("Std_ReportView", Qt::BottomDockWidgetArea, Gui::DockWindowOption::Visible);
+    const bool modernUi = App::GetApplication()
+                              .GetParameterGroupByPath("User parameter:BaseApp/Preferences/MainWindow")
+                              ->GetBool("UseCommandRibbon", true);
+    root->addDockWidget(
+        "Std_ReportView",
+        Qt::BottomDockWidgetArea,
+        modernUi ? Gui::DockWindowOption::Hidden : Gui::DockWindowOption::Visible
+    );
     return root;
 }
 
