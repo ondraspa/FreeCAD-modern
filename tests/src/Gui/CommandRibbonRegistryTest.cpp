@@ -45,6 +45,16 @@ TEST_F(CommandRibbonRegistryTest, autoSwitchesToSketchTabDuringSketchEdit)
 
     EXPECT_EQ(reg.resolveActiveTabId("PartDesignWorkbench", true, false), "sketch_tools");
 
+    // SketcherWorkbench keeps the exact same tab order as PartDesign so clicking Sketch
+    // never reorders or hides Reference/Evaluate tabs under the user's cursor.
+    const auto sketchTabs = reg.resolveTabsForContext("SketcherWorkbench");
+    ASSERT_EQ(sketchTabs.size(), 4U);
+    EXPECT_EQ(sketchTabs[0].id, "part_features");
+    EXPECT_EQ(sketchTabs[1].id, "sketch_tools");
+    EXPECT_EQ(sketchTabs[2].id, "reference_geometry");
+    EXPECT_EQ(sketchTabs[3].id, "evaluate_tools");
+    EXPECT_EQ(reg.resolveActiveTabId("SketcherWorkbench"), "sketch_tools");
+
     // Even from Assembly (which doesn't normally include Sketch), sketch edit injects it.
     const auto asmTabs = reg.resolveTabsForContext("AssemblyWorkbench", true, false);
     ASSERT_FALSE(asmTabs.empty());

@@ -129,6 +129,9 @@ void ContextActionRegistry::registerDefaultRules()
         .priority = 30,
         .commands = {
             "PartDesign_NewSketch",
+            "Std_AlignToSelection",
+            "PartDesign_Pad",
+            "PartDesign_Pocket",
             "PartDesign_Fillet",
             "PartDesign_Chamfer",
             "PartDesign_Draft",
@@ -169,8 +172,10 @@ void ContextActionRegistry::registerDefaultRules()
         .priority = 35,
         .commands = {
             "Std_Edit",
+            "Std_AlignToSelection",
             "PartDesign_Pad",
             "PartDesign_Pocket",
+            "PartDesign_Hole",
             "PartDesign_Revolution",
             "PartDesign_Groove",
             "Std_ToggleVisibility",
@@ -184,6 +189,7 @@ void ContextActionRegistry::registerDefaultRules()
         .priority = 22,
         .commands = {
             "PartDesign_NewSketch",
+            "Std_AlignToSelection",
             "Part_DatumPlane",
             "Std_ToggleVisibility",
         },

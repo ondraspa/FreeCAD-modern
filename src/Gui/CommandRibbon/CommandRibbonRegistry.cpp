@@ -188,6 +188,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .title = "Modify",
                 .commands = {
                     {"Sketcher_Trimming", Large},
+                    {"Sketcher_External", Large},
                     {"Sketcher_Extend", Compact},
                     {"Sketcher_Offset", Compact},
                     {"Sketcher_Symmetry", Compact},
@@ -384,6 +385,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .title = "Display",
                 .commands = {
                     {"Std_ToggleVisibility", Large},
+                    {"Std_AlignToSelection", Large},
                     {"Std_ViewIsometric", Compact},
                     {"Std_OrthographicCamera", Compact},
                     {"Std_PerspectiveCamera", Compact},
@@ -392,7 +394,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
         },
     });
 
-    // Register primary CAD contexts
+    // Register primary CAD contexts (keep tab order stable between Features and Sketch)
     registerContext(RibbonContextDef {
         .id = "part_context",
         .matchWorkbench = "PartDesignWorkbench",
@@ -403,7 +405,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
     registerContext(RibbonContextDef {
         .id = "sketch_context",
         .matchWorkbench = "SketcherWorkbench",
-        .tabIds = {"sketch_tools", "part_features", "evaluate_tools"},
+        .tabIds = {"part_features", "sketch_tools", "reference_geometry", "evaluate_tools"},
         .defaultTabId = "sketch_tools",
     });
 

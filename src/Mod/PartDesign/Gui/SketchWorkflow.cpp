@@ -22,14 +22,17 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
 #include <boost/signals2.hpp>
+#include <fastsignals/signal.h>
 #include <map>
 #include <string>
 #include <vector>
 #include <QApplication>
 #include <QMessageBox>
+#include <QTimer>
 
 
 #include "SketchWorkflow.h"
@@ -41,14 +44,17 @@
 #include "ui_DlgReference.h"
 #include <Mod/PartDesign/App/Body.h>
 #include <Mod/PartDesign/App/DatumPlane.h>
+#include <Mod/PartDesign/App/Feature.h>
 #include <Mod/PartDesign/App/ShapeBinder.h>
 #include <Mod/Part/App/AttachExtension.h>
 #include <Mod/Part/App/Attacher.h>
 #include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/TopoShape.h>
 #include <Mod/Part/Gui/TaskAttacher.h>
+#include <Mod/Sketcher/App/SketchObject.h>
 #include <Mod/Sketcher/Gui/ViewProviderSketch.h>
 
+#include <App/Application.h>
 #include <App/Document.h>
 #include <App/DocumentObserver.h>
 #include <App/Link.h>
@@ -60,7 +66,9 @@
 #include <Gui/Control.h>
 #include <Gui/Document.h>
 #include <Gui/MainWindow.h>
+#include <Gui/Selection/Selection.h>
 #include <Gui/ViewParams.h>
+#include <Gui/ViewProviderDocumentObject.h>
 #include <Gui/ViewProviderPlane.h>
 #include <Gui/Selection/SelectionFilter.h>
 
@@ -637,6 +645,7 @@ private:
             }
         };
         auto onReject = [bodyRef = App::DocumentObjectT(activeBody)]() {
+            SketchWorkflow::disarmPendingFeatureCommand();
             if (auto* partDesignBody = bodyRef.getObjectAs<PartDesign::Body>()) {
                 resetOriginVisibility(partDesignBody);
             }
@@ -734,6 +743,7 @@ private:
         // Called by dialog for "Cancel", or "OK" if accepter returns false
         std::string docname = documentOfBody->getName();
         auto rejectFunction = [docname, restorePlaneVisibility]() {
+            SketchWorkflow::disarmPendingFeatureCommand();
             restorePlaneVisibility();
             Gui::Document* document = Gui::Application::Instance->getDocument(docname.c_str());
             if (document) {
@@ -830,6 +840,118 @@ private:
     PartDesign::Body* activeBody;
 };
 
+class PendingFeatureWatcher
+{
+public:
+    static PendingFeatureWatcher& instance()
+    {
+        static PendingFeatureWatcher watcher;
+        return watcher;
+    }
+
+    void arm(const std::string& docName, const std::string& commandName)
+    {
+        disarm();
+        if (!Gui::Application::Instance || docName.empty() || commandName.empty()) {
+            return;
+        }
+
+        m_docName = docName;
+        m_commandName = commandName;
+
+        m_connResetEdit = Gui::Application::Instance->signalResetEdit.connect(
+            [this](const Gui::ViewProviderDocumentObject& vp) { onResetEdit(vp); }
+        );
+        m_connDeleteDoc = App::GetApplication().signalDeleteDocument.connect(
+            [this](const App::Document& doc) {
+                if (m_docName == doc.getName()) {
+                    disarm();
+                }
+            }
+        );
+    }
+
+    void disarm()
+    {
+        m_connResetEdit.disconnect();
+        m_connDeleteDoc.disconnect();
+        m_docName.clear();
+        m_commandName.clear();
+    }
+
+private:
+    void onResetEdit(const Gui::ViewProviderDocumentObject& vp)
+    {
+        App::DocumentObject* obj = vp.getObject();
+        auto* sketch = freecad_cast<Sketcher::SketchObject*>(obj);
+        if (!sketch || !sketch->isAttachedToDocument()) {
+            return;
+        }
+        App::Document* doc = sketch->getDocument();
+        if (!doc || m_docName != doc->getName()) {
+            return;
+        }
+
+        const std::string targetDocName = m_docName;
+        const std::string targetSketchName = sketch->getNameInDocument();
+        const std::string targetCommandName = m_commandName;
+        disarm();
+
+        if (!PartDesign::Body::findBodyOf(sketch)) {
+            return;
+        }
+
+        // Skip if already consumed by another PartDesign feature
+        for (App::DocumentObject* inObj : sketch->getInList()) {
+            if (inObj && inObj->isDerivedFrom<PartDesign::Feature>()) {
+                return;
+            }
+        }
+
+        if (sketch->Geometry.getSize() == 0) {
+            return;
+        }
+
+        if (sketch->isTouched()) {
+            sketch->recomputeFeature();
+        }
+
+        // For profile extrusions/revolutions require at least one wire; Hole also supports points/circles
+        if (targetCommandName != "PartDesign_Hole") {
+            const TopoDS_Shape& shape = sketch->Shape.getValue();
+            if (shape.IsNull()) {
+                return;
+            }
+            TopExp_Explorer ex(shape, TopAbs_WIRE);
+            if (!ex.More()) {
+                return;
+            }
+        }
+
+        QTimer::singleShot(0, Gui::getMainWindow(), [targetDocName, targetSketchName, targetCommandName]() {
+            if (!Gui::Application::Instance) {
+                return;
+            }
+            App::Document* appDoc = App::GetApplication().getDocument(targetDocName.c_str());
+            if (!appDoc) {
+                return;
+            }
+            App::DocumentObject* sketchObj = appDoc->getObject(targetSketchName.c_str());
+            if (!sketchObj) {
+                return;
+            }
+            Gui::Selection().clearSelection();
+            Gui::Selection().addSelection(targetDocName.c_str(), targetSketchName.c_str());
+            Gui::Application::Instance->commandManager().runCommandByName(targetCommandName.c_str());
+        });
+    }
+
+    std::string m_docName;
+    std::string m_commandName;
+    fastsignals::scoped_connection m_connResetEdit;
+    fastsignals::scoped_connection m_connDeleteDoc;
+};
+
 }  // namespace
 
 SketchWorkflow::SketchWorkflow(Gui::Document* document)
@@ -838,14 +960,29 @@ SketchWorkflow::SketchWorkflow(Gui::Document* document)
     appdocument = guidocument->getDocument();
 }
 
+void SketchWorkflow::armPendingFeatureCommand(
+    const std::string& docName,
+    const std::string& commandName
+)
+{
+    PendingFeatureWatcher::instance().arm(docName, commandName);
+}
+
+void SketchWorkflow::disarmPendingFeatureCommand()
+{
+    PendingFeatureWatcher::instance().disarm();
+}
+
 void SketchWorkflow::createSketch()
 {
     try {
         tryCreateSketch();
     }
     catch (const RejectException&) {
+        disarmPendingFeatureCommand();
     }
     catch (const WrongSelectionException&) {
+        disarmPendingFeatureCommand();
         QMessageBox::warning(
             Gui::getMainWindow(),
             QObject::tr("Several sub-elements selected"),
@@ -853,6 +990,7 @@ void SketchWorkflow::createSketch()
         );
     }
     catch (const WrongSupportException&) {
+        disarmPendingFeatureCommand();
         QMessageBox::warning(
             Gui::getMainWindow(),
             QObject::tr("No support face selected"),
@@ -860,6 +998,7 @@ void SketchWorkflow::createSketch()
         );
     }
     catch (const SupportNotPlanarException&) {
+        disarmPendingFeatureCommand();
         QMessageBox::warning(
             Gui::getMainWindow(),
             QObject::tr("No planar support"),
@@ -867,6 +1006,7 @@ void SketchWorkflow::createSketch()
         );
     }
     catch (const MissingPlanesException&) {
+        disarmPendingFeatureCommand();
         QMessageBox::warning(
             Gui::getMainWindow(),
             QObject::tr("No valid planes in this document"),

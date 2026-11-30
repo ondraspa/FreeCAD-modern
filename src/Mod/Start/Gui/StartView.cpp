@@ -46,6 +46,8 @@
 #include <App/Document.h>
 #include <App/DocumentObject.h>
 #include <App/DocumentSettings.h>
+#include <App/Origin.h>
+#include <App/PropertyLinks.h>
 #include <App/Application.h>
 #include <Base/Interpreter.h>
 #include <Base/Tools.h>
@@ -57,6 +59,7 @@
 #include <Gui/ModuleIO.h>
 #include <Gui/View3DInventor.h>
 #include <Gui/View3DInventorViewer.h>
+#include <Gui/ViewProviderCoordinateSystem.h>
 #include <gsl/pointers>
 #include <string>
 
@@ -304,6 +307,25 @@ void StartView::newPartDesignFile()
     Gui::Application::Instance->commandManager().runCommandByName("Std_New");
     Gui::Application::Instance->activateWorkbench("PartDesignWorkbench");
     Gui::Application::Instance->commandManager().runCommandByName("PartDesign_Body");
+
+    // SolidWorks/Onshape-like Part start: show primary reference planes in Isometric view
+    if (App::Document* doc = App::GetApplication().getActiveDocument()) {
+        for (App::DocumentObject* obj : doc->getObjects()) {
+            if (!obj || !obj->isDerivedFrom<App::Origin>()) {
+                continue;
+            }
+            if (auto* vpo = dynamic_cast<Gui::ViewProviderCoordinateSystem*>(
+                    Gui::Application::Instance->getViewProvider(obj)
+                )) {
+                vpo->show();
+                vpo->setPlaneLabelVisibility(true);
+            }
+            break;
+        }
+    }
+    Gui::Application::Instance->commandManager().runCommandByName("Std_ViewIsometric");
+    Gui::Application::Instance->commandManager().runCommandByName("Std_ViewFitAll");
+
     postStart(PostStartBehavior::doNotSwitchWorkbench);
 }
 

@@ -21,11 +21,14 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <algorithm>
+
 #include <QAbstractScrollArea>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QComboBox>
 #include <QCursor>
+#include <QDockWidget>
 #include <QEvent>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -378,8 +381,26 @@ void ViewportOverlayController::repositionOverlays()
         m_headsUpBar->updateGeometryInRect(viewRect);
     }
     if (m_confirmationCorner && !m_confirmationCorner->isHidden()) {
-        const bool avoidCube = isView3D(m_activeView) && isTopRightNaviCubeVisible();
-        m_confirmationCorner->updateGeometryInRect(viewRect, avoidCube);
+        QRect cornerRect = viewRect;
+        if (m_mainWindow) {
+            const QPoint mdiTopLeftGlobal = m_mdiArea->mapToGlobal(QPoint(0, 0));
+            for (QDockWidget* dock : m_mainWindow->findChildren<QDockWidget*>()) {
+                if (!dock || !dock->isVisible() || dock->isFloating()) {
+                    continue;
+                }
+                const QPoint dockTopLeftMdi = dock->mapToGlobal(QPoint(0, 0)) - mdiTopLeftGlobal;
+                const QRect dockRect(dockTopLeftMdi, dock->size());
+                // Only trim right-edge overlaid docks that overlap the right portion of the viewport
+                if (dockRect.intersects(viewRect) && dockRect.left() > viewRect.center().x()
+                    && dockRect.right() >= viewRect.right() - 24) {
+                    cornerRect.setRight(std::min(cornerRect.right(), dockRect.left() - 6));
+                }
+            }
+        }
+        const bool overlapsNaviCube = cornerRect.right() > viewRect.right() - 155;
+        const bool avoidCube = isView3D(m_activeView) && isTopRightNaviCubeVisible()
+            && overlapsNaviCube;
+        m_confirmationCorner->updateGeometryInRect(cornerRect, avoidCube);
     }
 }
 

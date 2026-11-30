@@ -26,6 +26,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QMap>
 #include <QImageReader>
 #include <QPainter>
@@ -52,6 +53,7 @@ class BitmapFactoryInstP
 {
 public:
     QMap<std::string, QPixmap> xpmCache;
+    QHash<QString, QString> externalThemeIndex;
 
     bool useIconTheme;
     QString externalThemePath;
@@ -133,13 +135,25 @@ void Gui::BitmapFactoryInst::configureUseIconTheme()
 
 void Gui::BitmapFactoryInst::configureExternalTheme()
 {
+    d->externalThemeIndex.clear();
+
+    Base::Reference<ParameterGrp> mainWindowGrp = App::GetApplication().GetParameterGroupByPath(
+        "User parameter:BaseApp/Preferences/MainWindow"
+    );
+    const bool modernUiDefault = mainWindowGrp->GetBool("UseCommandRibbon", true);
+
     Base::Reference<ParameterGrp> group = App::GetApplication().GetParameterGroupByPath(
         "User parameter:BaseApp/Preferences/Bitmaps/ExternalTheme"
     );
 
-    d->externalThemeEnabled = group->GetBool("Enabled", false);
+    d->externalThemeEnabled = group->GetBool("Enabled", modernUiDefault);
     d->preferExternal = group->GetBool("PreferExternal", true);
-    QString path = QString::fromUtf8(group->GetASCII("Path", "").c_str());
+    QString path = QString::fromUtf8(
+        group->GetASCII("Path", modernUiDefault ? "Gui/IconThemes/ModernCAD" : "").c_str()
+    );
+    if (d->externalThemeEnabled && path.isEmpty()) {
+        path = QStringLiteral("Gui/IconThemes/ModernCAD");
+    }
 
     const auto isEnabledValue = [](const QString& value) {
         const QString normalized = value.trimmed().toLower();
@@ -167,12 +181,27 @@ void Gui::BitmapFactoryInst::configureExternalTheme()
         }
     }
 
-    if (path.isEmpty()) {
+    if (!d->externalThemeEnabled || path.isEmpty()) {
         d->externalThemePath.clear();
         return;
     }
 
-    const QFileInfo pathInfo(path);
+    QFileInfo pathInfo(path);
+    if (QDir(path).isRelative() || !pathInfo.exists()) {
+        const QString resourceDir = QString::fromStdString(App::Application::getResourceDir());
+        const QFileInfo resCandidate(QDir(resourceDir), path);
+        if (resCandidate.exists() && resCandidate.isDir()) {
+            pathInfo = resCandidate;
+        }
+        else {
+            const QString homeDir = QString::fromStdString(App::Application::getHomePath());
+            const QFileInfo homeCandidate(QDir(homeDir), path);
+            if (homeCandidate.exists() && homeCandidate.isDir()) {
+                pathInfo = homeCandidate;
+            }
+        }
+    }
+
     if (!pathInfo.exists() || !pathInfo.isDir()) {
         d->externalThemePath.clear();
         d->externalThemeEnabled = false;
@@ -180,6 +209,27 @@ void Gui::BitmapFactoryInst::configureExternalTheme()
     }
 
     d->externalThemePath = pathInfo.absoluteFilePath();
+
+    QDirIterator iterator(
+        d->externalThemePath,
+        QStringList {QStringLiteral("*.svg"), QStringLiteral("*.png"), QStringLiteral("*.xpm")},
+        QDir::Files,
+        QDirIterator::Subdirectories
+    );
+    while (iterator.hasNext()) {
+        const QFileInfo fileInfo(iterator.next());
+        const QString absPath = fileInfo.absoluteFilePath();
+        const QString lowerFile = fileInfo.fileName().toLower();
+        const QString lowerBase = fileInfo.completeBaseName().toLower();
+        const bool isSvg = fileInfo.suffix().compare(QLatin1String("svg"), Qt::CaseInsensitive) == 0;
+
+        if (!d->externalThemeIndex.contains(lowerFile) || isSvg) {
+            d->externalThemeIndex.insert(lowerFile, absPath);
+        }
+        if (!d->externalThemeIndex.contains(lowerBase) || isSvg) {
+            d->externalThemeIndex.insert(lowerBase, absPath);
+        }
+    }
 }
 
 void BitmapFactoryInst::addPath(const QString& path)
@@ -303,65 +353,26 @@ bool BitmapFactoryInst::loadPixmap(const QString& filename, QPixmap& icon) const
 
 QString BitmapFactoryInst::findInExternalTheme(const QString& name) const
 {
-    if (!d->externalThemeEnabled || d->externalThemePath.isEmpty()) {
-        return {};
-    }
-
-    const QFileInfo themeInfo(d->externalThemePath);
-    if (!themeInfo.exists() || !themeInfo.isDir()) {
+    if (!d->externalThemeEnabled || d->externalThemePath.isEmpty() || d->externalThemeIndex.isEmpty()) {
         return {};
     }
 
     const QFileInfo inputInfo(name);
-    const QString completeName = inputInfo.fileName();
-    const QString baseName = inputInfo.completeBaseName().isEmpty() ? completeName
-                                                                    : inputInfo.completeBaseName();
-
-    QStringList candidates;
+    const QString completeName = inputInfo.fileName().toLower();
     if (!completeName.isEmpty()) {
-        candidates << completeName;
+        const auto it = d->externalThemeIndex.constFind(completeName);
+        if (it != d->externalThemeIndex.constEnd()) {
+            return it.value();
+        }
     }
+
+    const QString baseName = (inputInfo.completeBaseName().isEmpty() ? inputInfo.fileName()
+                                                                     : inputInfo.completeBaseName())
+                                 .toLower();
     if (!baseName.isEmpty()) {
-        candidates << baseName << (baseName + QLatin1String(".svg"))
-                   << (baseName + QLatin1String(".png")) << (baseName + QLatin1String(".xpm"));
-    }
-    candidates.removeDuplicates();
-
-    const QStringList subdirectories = {
-        QString(),
-        QStringLiteral("icons"),
-        QStringLiteral("Icons"),
-        QStringLiteral("images"),
-        QStringLiteral("Images"),
-    };
-
-    for (const QString& subdirectory : subdirectories) {
-        QDir directory(d->externalThemePath);
-        if (!subdirectory.isEmpty() && !directory.cd(subdirectory)) {
-            continue;
-        }
-
-        for (const QString& candidate : candidates) {
-            const QFileInfo fileInfo(directory.absoluteFilePath(candidate));
-            if (fileInfo.exists() && fileInfo.isFile()) {
-                return fileInfo.absoluteFilePath();
-            }
-        }
-    }
-
-    QDirIterator iterator(
-        d->externalThemePath,
-        QStringList {QStringLiteral("*.svg"), QStringLiteral("*.png"), QStringLiteral("*.xpm")},
-        QDir::Files,
-        QDirIterator::Subdirectories
-    );
-    while (iterator.hasNext()) {
-        const QFileInfo fileInfo(iterator.next());
-        if ((!completeName.isEmpty()
-             && fileInfo.fileName().compare(completeName, Qt::CaseInsensitive) == 0)
-            || (!baseName.isEmpty()
-                && fileInfo.completeBaseName().compare(baseName, Qt::CaseInsensitive) == 0)) {
-            return fileInfo.absoluteFilePath();
+        const auto it = d->externalThemeIndex.constFind(baseName);
+        if (it != d->externalThemeIndex.constEnd()) {
+            return it.value();
         }
     }
 

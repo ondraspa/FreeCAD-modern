@@ -47,6 +47,7 @@ const std::vector<std::string>& default3DCommands()
         "Std_ViewBoxZoom",
         "Separator",
         "Std_ViewGroup",
+        "Std_AlignToSelection",
         "Std_DrawStyle",
         "Std_ToggleClipPlane",
         "Separator",

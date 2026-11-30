@@ -21,6 +21,8 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <algorithm>
+
 #include <QAction>
 #include <QCoreApplication>
 #include <QEvent>
@@ -54,16 +56,38 @@ namespace Gui
 namespace
 {
 
-constexpr int kQuickAccessIconPx = 16;
-constexpr int kLargeRibbonIconPx = 24;
-constexpr int kCompactRibbonIconPx = 16;
+constexpr int kQuickAccessIconPx = 18;
+constexpr int kLargeRibbonIconPx = 28;
+constexpr int kCompactRibbonIconPx = 18;
 constexpr int kCompactRowsPerColumn = 2;
+constexpr int kRibbonContentHeightPx = 94;
 
 bool isStandardUtilityToolbar(const std::string& name)
 {
     return name == "File" || name == "Edit" || name == "Clipboard" || name == "Workbench"
         || name == "Macro" || name == "View" || name == "Individual views"
         || name == "Structure" || name == "Help";
+}
+
+void lockToolBarToNaturalSize(QToolBar* bar)
+{
+    if (!bar) {
+        return;
+    }
+    if (auto* layout = bar->layout()) {
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+    }
+    bar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    bar->ensurePolished();
+    if (auto* layout = bar->layout()) {
+        layout->invalidate();
+        layout->activate();
+    }
+    const QSize hint = bar->sizeHint();
+    if (hint.isValid()) {
+        bar->setMinimumWidth(hint.width() + 4);
+    }
 }
 
 }  // namespace
@@ -150,13 +174,13 @@ void CommandRibbonBar::setupUi()
     m_contentScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_contentScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_contentScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    m_contentScroll->setFixedHeight(78);
+    m_contentScroll->setFixedHeight(kRibbonContentHeightPx);
 
     m_stripContainer = new QWidget(m_contentScroll);
     m_stripContainer->setObjectName(QStringLiteral("commandRibbonStrip"));
     m_stripLayout = new QHBoxLayout(m_stripContainer);
-    m_stripLayout->setContentsMargins(6, 3, 6, 3);
-    m_stripLayout->setSpacing(4);
+    m_stripLayout->setContentsMargins(6, 4, 6, 2);
+    m_stripLayout->setSpacing(6);
     m_stripLayout->addStretch(1);
 
     m_contentScroll->setWidget(m_stripContainer);
@@ -171,9 +195,10 @@ void CommandRibbonBar::setupQuickAccessBar()
         return;
     }
     CommandManager& cmdMgr = Application::Instance->commandManager();
-    for (const char* cmdName : {"Std_New", "Std_Open", "Std_Save", "Std_Undo", "Std_Redo"}) {
+    for (const char* cmdName : {"Std_New", "Std_Open", "Std_Save", "Std_Undo", "Std_Redo", "Std_Refresh"}) {
         cmdMgr.addTo(cmdName, m_quickAccessBar);
     }
+    lockToolBarToNaturalSize(m_quickAccessBar);
 }
 
 void CommandRibbonBar::connectApplicationSignals()
@@ -224,6 +249,15 @@ bool CommandRibbonBar::isDrawingMdiView(const MDIView* view)
     return !drawingPageViewType.isBad() && view->isDerivedFrom(drawingPageViewType);
 }
 
+bool CommandRibbonBar::isStartMdiView(const MDIView* view)
+{
+    if (!view) {
+        return false;
+    }
+    const Base::Type startViewType = Base::Type::fromName("StartGui::StartView");
+    return !startViewType.isBad() && view->isDerivedFrom(startViewType);
+}
+
 void CommandRibbonBar::onWorkbenchActivated(const QString& workbenchName)
 {
     refreshContext(workbenchName.toStdString(), m_inSketchEdit, m_isDrawingView);
@@ -232,8 +266,10 @@ void CommandRibbonBar::onWorkbenchActivated(const QString& workbenchName)
 void CommandRibbonBar::onWindowActivated(MDIView* view)
 {
     const bool drawingNow = isDrawingMdiView(view);
-    if (drawingNow != m_isDrawingView) {
+    const bool startNow = isStartMdiView(view);
+    if (drawingNow != m_isDrawingView || startNow != m_isStartView) {
         m_isDrawingView = drawingNow;
+        m_isStartView = startNow;
         refreshContext(m_currentWorkbench, m_inSketchEdit, m_isDrawingView);
     }
 }
@@ -366,7 +402,7 @@ bool CommandRibbonBar::selectTabById(const std::string& tabId)
 
 void CommandRibbonBar::setCollapsed(bool collapsed)
 {
-    const bool wantVisible = !collapsed && !m_visibleTabs.empty();
+    const bool wantVisible = !collapsed && !m_visibleTabs.empty() && !m_isStartView;
     if (m_collapsed == collapsed && m_contentScroll->isVisible() == wantVisible) {
         return;
     }
@@ -444,6 +480,8 @@ void CommandRibbonBar::clearStripLayout()
 {
     while (QLayoutItem* item = m_stripLayout->takeAt(0)) {
         if (QWidget* widget = item->widget()) {
+            widget->hide();
+            widget->setParent(nullptr);
             widget->deleteLater();
         }
         delete item;
@@ -455,11 +493,12 @@ void CommandRibbonBar::buildActiveTabContent()
     clearStripLayout();
 
     const bool hasTabs = !m_visibleTabs.empty();
-    m_collapseButton->setVisible(hasTabs);
-    m_contentScroll->setVisible(hasTabs && !m_collapsed);
+    const bool showStrip = hasTabs && !m_collapsed && !m_isStartView;
+    m_collapseButton->setVisible(hasTabs && !m_isStartView);
+    m_contentScroll->setVisible(showStrip);
 
     const int idx = m_tabBar->currentIndex();
-    if (idx < 0 || static_cast<std::size_t>(idx) >= m_visibleTabs.size()) {
+    if (!showStrip || idx < 0 || static_cast<std::size_t>(idx) >= m_visibleTabs.size()) {
         m_stripLayout->addStretch(1);
         return;
     }
@@ -496,6 +535,7 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
 
     auto* frame = new QFrame(m_stripContainer);
     frame->setObjectName(QStringLiteral("commandRibbonGroup"));
+    frame->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     auto* outerLayout = new QVBoxLayout(frame);
     outerLayout->setContentsMargins(4, 1, 4, 1);
     outerLayout->setSpacing(1);
@@ -508,15 +548,24 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
     std::vector<std::string> compactBatch;
     int addedCommands = 0;
 
+    auto finishLargeBar = [&]() {
+        if (largeBar) {
+            lockToolBarToNaturalSize(largeBar);
+            largeBar = nullptr;
+        }
+    };
+
     auto flushCompactColumn = [&]() {
         if (compactBatch.empty()) {
             return;
         }
         auto* colWidget = new QWidget(frame);
+        colWidget->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
         auto* colLayout = new QVBoxLayout(colWidget);
         colLayout->setContentsMargins(0, 0, 0, 0);
-        colLayout->setSpacing(0);
+        colLayout->setSpacing(1);
 
+        int maxRowWidth = 0;
         for (const auto& cmdName : compactBatch) {
             auto* rowBar = new QToolBar(colWidget);
             rowBar->setObjectName(QStringLiteral("*ribbonCompactRow"));
@@ -525,12 +574,17 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
             rowBar->setIconSize(QSize(kCompactRibbonIconPx, kCompactRibbonIconPx));
             rowBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             if (cmdMgr.addTo(cmdName.c_str(), rowBar)) {
+                lockToolBarToNaturalSize(rowBar);
+                maxRowWidth = std::max(maxRowWidth, rowBar->minimumWidth());
                 colLayout->addWidget(rowBar);
                 ++addedCommands;
             }
             else {
                 rowBar->deleteLater();
             }
+        }
+        if (maxRowWidth > 0) {
+            colWidget->setMinimumWidth(maxRowWidth);
         }
         colLayout->addStretch(1);
         controlsRow->addWidget(colWidget);
@@ -557,13 +611,14 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
             }
         }
         else {
-            largeBar = nullptr;
+            finishLargeBar();
             compactBatch.push_back(entry.commandName);
             if (static_cast<int>(compactBatch.size()) >= kCompactRowsPerColumn) {
                 flushCompactColumn();
             }
         }
     }
+    finishLargeBar();
     flushCompactColumn();
 
     if (addedCommands == 0) {

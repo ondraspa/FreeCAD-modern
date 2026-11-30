@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <string>
 #include <tuple>
 #include <Mod/PartDesign/PartDesignGlobal.h>
 #include <Gui/Selection/SelectionFilter.h>
@@ -50,6 +51,12 @@ class SketchWorkflow
 public:
     explicit SketchWorkflow(Gui::Document*);
     void createSketch();
+
+    /// Arm a one-shot PartDesign command (e.g. "PartDesign_Pad") to run automatically
+    /// on the sketch once the user finishes editing it (SolidWorks tool-first workflow).
+    static void armPendingFeatureCommand(const std::string& docName, const std::string& commandName);
+    /// Cancel any armed pending feature command.
+    static void disarmPendingFeatureCommand();
 
 private:
     void tryCreateSketch();

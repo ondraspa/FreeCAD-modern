@@ -111,6 +111,7 @@ private:
     std::vector<RibbonGroupDef> buildFallbackGroupsFromToolBars() const;
     static bool isSketchObjectType(const ViewProviderDocumentObject& vp);
     static bool isDrawingMdiView(const MDIView* view);
+    static bool isStartMdiView(const MDIView* view);
 
     QWidget* m_headerWidget {nullptr};
     QToolBar* m_quickAccessBar {nullptr};
@@ -126,6 +127,7 @@ private:
     std::string m_currentWorkbench;
     bool m_inSketchEdit {false};
     bool m_isDrawingView {false};
+    bool m_isStartView {false};
     bool m_collapsed {false};
     bool m_updatingTabs {false};
 

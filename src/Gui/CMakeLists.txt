@@ -12,6 +12,7 @@ else()
 endif()
 
 add_subdirectory(Stylesheets)
+add_subdirectory(IconThemes)
 add_subdirectory(PreferencePacks)
 add_subdirectory(PreferencePackTemplates)
 

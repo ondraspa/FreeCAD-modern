@@ -138,7 +138,26 @@ PartDesign::Body* getBody(
             if (autoActivate && (bodies.size() == 1)) {
                 activeBody = makeBodyActive(bodies[0], doc, topParent, subname);
             }
-            else if (messageIfNot) {
+            else if (autoActivate && bodies.empty() && messageIfNot) {
+                auto hMainWin = App::GetApplication().GetParameterGroupByPath(
+                    "User parameter:BaseApp/Preferences/MainWindow"
+                );
+                const bool modernDefault = hMainWin->GetBool("UseCommandRibbon", true);
+                auto hPartDesign = App::GetApplication().GetParameterGroupByPath(
+                    "User parameter:BaseApp/Preferences/Mod/PartDesign"
+                );
+                if (hPartDesign->GetBool("AutoCreateBody", modernDefault)) {
+                    const bool openedTx = !doc->hasPendingTransaction();
+                    if (openedTx) {
+                        doc->openTransaction(QT_TRANSLATE_NOOP("Command", "Add a Body"));
+                    }
+                    activeBody = makeBody(doc);
+                    if (openedTx) {
+                        doc->commitTransaction();
+                    }
+                }
+            }
+            if (!activeBody && messageIfNot) {
                 DlgActiveBody dia(
                     Gui::getMainWindow(),
                     doc,

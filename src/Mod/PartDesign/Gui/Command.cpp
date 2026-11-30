@@ -33,6 +33,7 @@
 #include <TopoDS_Face.hxx>
 
 
+#include <App/Datums.h>
 #include <App/Expression.h>
 #include <App/ObjectIdentifier.h>
 #include <App/Origin.h>
@@ -620,6 +621,7 @@ CmdPartDesignNewSketch::CmdPartDesignNewSketch()
 void CmdPartDesignNewSketch::activated(int iMsg)
 {
     Q_UNUSED(iMsg);
+    PartDesignGui::SketchWorkflow::disarmPendingFeatureCommand();
     PartDesignGui::SketchWorkflow creator(getActiveGuiDocument());
     creator.createSketch();
 }
@@ -1037,9 +1039,27 @@ void prepareProfileBased(
     };
 
 
+    const auto isToolFirstFeature = [&which]() {
+        return which == "Pad" || which == "Pocket" || which == "Revolution" || which == "Groove"
+            || which == "Hole";
+    };
+
+    const auto startToolFirstSketch = [&]() -> bool {
+        if (!isToolFirstFeature() || !cmd || !cmd->getActiveGuiDocument() || !cmd->getDocument()) {
+            return false;
+        }
+        PartDesignGui::SketchWorkflow::armPendingFeatureCommand(
+            cmd->getDocument()->getName(),
+            std::string("PartDesign_") + which
+        );
+        PartDesignGui::SketchWorkflow creator(cmd->getActiveGuiDocument());
+        creator.createSketch();
+        return true;
+    };
+
     // in case of subtractive types, check that there is something to subtract from
     if ((which.find("Subtractive") != std::string::npos) || (which.compare("Groove") == 0)
-        || (which.compare("Pocket") == 0)) {
+        || (which.compare("Pocket") == 0) || (which.compare("Hole") == 0)) {
 
         if (!pcActiveBody->isSolid()) {
             QMessageBox msgBox(Gui::getMainWindow());
@@ -1060,6 +1080,19 @@ void prepareProfileBased(
     // if a profile is selected we can make our life easy and fast
     std::vector<Gui::SelectionObject> selection = cmd->getSelection().getSelectionEx();
     if (!selection.empty()) {
+        // SolidWorks tool-first convenience: selecting a Datum/Origin plane and clicking
+        // Pad/Pocket/Revolve/Groove/Hole opens a Sketch on that plane and auto-launches the feature.
+        if (selection.size() == 1 && isToolFirstFeature()) {
+            App::DocumentObject* selObj = selection.front().getObject();
+            if (selObj
+                && (selObj->isDerivedFrom<App::Plane>()
+                    || selObj->isDerivedFrom<PartDesign::Plane>())) {
+                if (startToolFirstSketch()) {
+                    return;
+                }
+            }
+        }
+
         bool onlyAllowed = true;
         for (const auto& it : selection) {
             if (PartDesign::Body::findBodyOf(it.getObject())
@@ -1101,6 +1134,9 @@ void prepareProfileBased(
     }
 
     if (sketches.empty()) {
+        if (startToolFirstSketch()) {
+            return;
+        }
         QMessageBox::warning(
             Gui::getMainWindow(),
             QObject::tr("No sketch to work on"),
@@ -1112,6 +1148,10 @@ void prepareProfileBased(
     std::vector<PartDesignGui::TaskFeaturePick::featureStatus> status;
     std::vector<App::DocumentObject*>::iterator firstFreeSketch;
     int freeSketches = validateSketches(sketches, status, firstFreeSketch);
+
+    if (bNoSketchWasSelected && freeSketches == 0 && startToolFirstSketch()) {
+        return;
+    }
 
     auto accepter = [=](const std::vector<App::DocumentObject*>& features) -> bool {
         if (features.empty()) {

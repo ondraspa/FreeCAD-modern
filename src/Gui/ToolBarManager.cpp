@@ -1343,7 +1343,13 @@ void ToolBarManager::setState(const QString& name, State state)
         }
     };
 
-    auto showhide = [visibility](QToolBar* toolbar, ToolBarItem::DefaultVisibility policy) {
+    const bool ribbonActive = isCommandRibbonActive();
+
+    auto showhide = [visibility, ribbonActive](QToolBar* toolbar, ToolBarItem::DefaultVisibility policy) {
+        if (ribbonActive) {
+            toolbar->hide();
+            return;
+        }
         auto show = visibility(policy == ToolBarItem::DefaultVisibility::Visible);
 
         if (show) {
@@ -1365,13 +1371,18 @@ void ToolBarManager::setState(const QString& name, State state)
                 tb->toggleViewAction()->setVisible(false);
             }
             else {
-                tb->toggleViewAction()->setVisible(true);
+                tb->toggleViewAction()->setVisible(!ribbonActive);
 
                 showhide(tb, policy);
             }
         }
         else if (state == State::ForceAvailable) {
-            tb->toggleViewAction()->setVisible(true);
+            tb->toggleViewAction()->setVisible(!ribbonActive);
+
+            if (ribbonActive) {
+                tb->hide();
+                return;
+            }
 
             // Unavailable policy defaults to a Visible toolbars when made available
             auto show = visibility(
@@ -1390,7 +1401,7 @@ void ToolBarManager::setState(const QString& name, State state)
             tb->toggleViewAction()->setVisible(false);  // not visible in context menus
             tb->hide();                                 // toolbar not visible
         }
-        else if (state == State::SaveState && tb->toggleViewAction()->isVisible()) {
+        else if (state == State::SaveState && !ribbonActive && tb->toggleViewAction()->isVisible()) {
             // Unavailable toolbars are hidden by the context, not by the user.
             auto show = tb->isVisible();
             saveVisibility(show, policy);

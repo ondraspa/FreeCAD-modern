@@ -4009,10 +4009,14 @@ StdCmdAlignToSelection::StdCmdAlignToSelection()
     : Command("Std_AlignToSelection")
 {
     sGroup = "View";
-    sMenuText = QT_TR_NOOP("&Align to Selection");
-    sToolTipText = QT_TR_NOOP("Aligns the camera view to the selected elements in the 3D view");
+    sMenuText = QT_TR_NOOP("&Normal To / Align to Selection");
+    sToolTipText = QT_TR_NOOP(
+        "Aligns the camera normal to the selected face, plane, or sketch (press again to flip 180°)"
+    );
     sWhatsThis = "Std_AlignToSelection";
+    sStatusTip = sToolTipText;
     sPixmap = "align-to-selection";
+    sAccel = "Ctrl+8";
     eType = Alter3DView;
 }
 

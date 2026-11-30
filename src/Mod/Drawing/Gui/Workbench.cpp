@@ -292,24 +292,50 @@ void Workbench::registerModernUiIntegrations()
         },
     });
 
-    if (const Gui::RibbonTabDef* evalTab = ribbon.findTab("evaluate_tools")) {
-        Gui::RibbonTabDef updatedEval = *evalTab;
-        const bool hasDrawingGroup = std::any_of(
-            updatedEval.groups.begin(),
-            updatedEval.groups.end(),
-            [](const Gui::RibbonGroupDef& g) { return g.id == "eval_drawing"; }
-        );
-        if (!hasDrawingGroup) {
-            updatedEval.groups.push_back(Gui::RibbonGroupDef {
-                .id = "eval_drawing",
-                .title = "Drawing",
-                .commands = {
-                    {"Drawing_MakeDrawingFromPart", Gui::RibbonButtonSize::Large},
-                },
-            });
-            ribbon.registerTab(updatedEval);
+    auto addMakeDrawingToTab = [&ribbon](const std::string& tabId, const std::string& groupId, const std::string& groupTitle) {
+        if (const Gui::RibbonTabDef* tab = ribbon.findTab(tabId)) {
+            Gui::RibbonTabDef updated = *tab;
+            const bool alreadyPresent = std::any_of(
+                updated.groups.begin(),
+                updated.groups.end(),
+                [](const Gui::RibbonGroupDef& g) {
+                    return std::any_of(
+                        g.commands.begin(),
+                        g.commands.end(),
+                        [](const Gui::RibbonCommandEntry& c) {
+                            return c.commandName == "Drawing_MakeDrawingFromPart";
+                        }
+                    );
+                }
+            );
+            if (!alreadyPresent) {
+                auto grpIt = std::find_if(
+                    updated.groups.begin(),
+                    updated.groups.end(),
+                    [&groupId](const Gui::RibbonGroupDef& g) { return g.id == groupId; }
+                );
+                if (grpIt != updated.groups.end()) {
+                    grpIt->commands.push_back(
+                        {"Drawing_MakeDrawingFromPart", Gui::RibbonButtonSize::Large}
+                    );
+                }
+                else {
+                    updated.groups.push_back(Gui::RibbonGroupDef {
+                        .id = groupId,
+                        .title = groupTitle,
+                        .commands = {
+                            {"Drawing_MakeDrawingFromPart", Gui::RibbonButtonSize::Large},
+                        },
+                    });
+                }
+                ribbon.registerTab(updated);
+            }
         }
-    }
+    };
+
+    addMakeDrawingToTab("part_features", "part_drawing", "Drawing");
+    addMakeDrawingToTab("assembly_tools", "asm_docs", "Documentation");
+    addMakeDrawingToTab("evaluate_tools", "eval_drawing", "Drawing");
 
     if (auto* mw = Gui::getMainWindow()) {
         if (auto* overlays = mw->viewportOverlayController()) {

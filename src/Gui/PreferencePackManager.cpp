@@ -35,6 +35,7 @@
 #include "Base/Parameter.h"
 #include "Base/Interpreter.h"
 #include "Base/Console.h"
+#include "BitmapFactory.h"
 #include "DockWindowManager.h"
 #include "ToolBarManager.h"
 
@@ -118,6 +119,7 @@ bool PreferencePack::apply() const
 
     // Apply the config settings
     applyConfigChanges();
+    BitmapFactory().reloadExternalThemeSettings();
 
     // Run the Post.FCMacro, if it exists
     auto postMacroPath = _path / "post.FCMacro";

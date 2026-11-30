@@ -61,10 +61,14 @@ def _fc_external_workbench_icon(fallback_path):
         prefer_external = True
 
         try:
+            mw_group = _fc.ParamGet("User parameter:BaseApp/Preferences/MainWindow")
+            modern_default = mw_group.GetBool("UseCommandRibbon", True)
             group = _fc.ParamGet("User parameter:BaseApp/Preferences/Bitmaps/ExternalTheme")
-            enabled = group.GetBool("Enabled", False)
+            enabled = group.GetBool("Enabled", modern_default)
             prefer_external = group.GetBool("PreferExternal", True)
-            path = group.GetString("Path", "")
+            path = group.GetString("Path", "Gui/IconThemes/ModernCAD" if modern_default else "")
+            if enabled and not path:
+                path = "Gui/IconThemes/ModernCAD"
         except Exception:
             pass
 
@@ -82,6 +86,11 @@ def _fc_external_workbench_icon(fallback_path):
             path = env_path
             if not enabled_override_set and path:
                 enabled = True
+
+        if enabled and path and not _os.path.isdir(path):
+            res_candidate = _os.path.join(_fc.getResourceDir(), path)
+            if _os.path.isdir(res_candidate):
+                path = res_candidate
 
         if enabled and prefer_external and path and fallback_path:
             fallback_str = str(fallback_path)

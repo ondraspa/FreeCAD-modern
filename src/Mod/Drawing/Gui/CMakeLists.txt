@@ -52,6 +52,33 @@ set(DrawingGui_SRCS
 
 set(DrawingGuiIcon_SVG
     Resources/icons/DrawingWorkbench.svg
+    Resources/icons/Drawing_MakeDrawingFromPart.svg
+    Resources/icons/Drawing_NewSheet.svg
+    Resources/icons/Drawing_SheetProperties.svg
+    Resources/icons/Drawing_UpdateDrawing.svg
+    Resources/icons/Drawing_InsertView.svg
+    Resources/icons/Drawing_ProjectedView.svg
+    Resources/icons/Drawing_AuxiliaryView.svg
+    Resources/icons/Drawing_SectionView.svg
+    Resources/icons/Drawing_DetailView.svg
+    Resources/icons/Drawing_BreakView.svg
+    Resources/icons/Drawing_CropView.svg
+    Resources/icons/Drawing_SmartDimension.svg
+    Resources/icons/Drawing_DimensionPalette.svg
+    Resources/icons/Drawing_AutoCentermarks.svg
+    Resources/icons/Drawing_DatumSymbol.svg
+    Resources/icons/Drawing_GdtFrame.svg
+    Resources/icons/Drawing_HoleCallout.svg
+    Resources/icons/Drawing_BomTable.svg
+    Resources/icons/Drawing_AutoBalloon.svg
+    Resources/icons/Drawing_MagneticLine.svg
+    Resources/icons/Drawing_ToggleShadedView.svg
+    Resources/icons/Drawing_BreakAlignment.svg
+    Resources/icons/Drawing_RestoreAlignment.svg
+    Resources/icons/Drawing_ExportPDF.svg
+    Resources/icons/Drawing_ExportAllPDF.svg
+    Resources/icons/Drawing_ExportDXF.svg
+    Resources/icons/Drawing_ExportSVG.svg
 )
 
 add_library(DrawingGui SHARED

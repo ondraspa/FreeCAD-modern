@@ -1,5 +1,32 @@
 <RCC>
     <qresource>
         <file>icons/DrawingWorkbench.svg</file>
+        <file>icons/Drawing_MakeDrawingFromPart.svg</file>
+        <file>icons/Drawing_NewSheet.svg</file>
+        <file>icons/Drawing_SheetProperties.svg</file>
+        <file>icons/Drawing_UpdateDrawing.svg</file>
+        <file>icons/Drawing_InsertView.svg</file>
+        <file>icons/Drawing_ProjectedView.svg</file>
+        <file>icons/Drawing_AuxiliaryView.svg</file>
+        <file>icons/Drawing_SectionView.svg</file>
+        <file>icons/Drawing_DetailView.svg</file>
+        <file>icons/Drawing_BreakView.svg</file>
+        <file>icons/Drawing_CropView.svg</file>
+        <file>icons/Drawing_SmartDimension.svg</file>
+        <file>icons/Drawing_DimensionPalette.svg</file>
+        <file>icons/Drawing_AutoCentermarks.svg</file>
+        <file>icons/Drawing_DatumSymbol.svg</file>
+        <file>icons/Drawing_GdtFrame.svg</file>
+        <file>icons/Drawing_HoleCallout.svg</file>
+        <file>icons/Drawing_BomTable.svg</file>
+        <file>icons/Drawing_AutoBalloon.svg</file>
+        <file>icons/Drawing_MagneticLine.svg</file>
+        <file>icons/Drawing_ToggleShadedView.svg</file>
+        <file>icons/Drawing_BreakAlignment.svg</file>
+        <file>icons/Drawing_RestoreAlignment.svg</file>
+        <file>icons/Drawing_ExportPDF.svg</file>
+        <file>icons/Drawing_ExportAllPDF.svg</file>
+        <file>icons/Drawing_ExportDXF.svg</file>
+        <file>icons/Drawing_ExportSVG.svg</file>
     </qresource>
 </RCC>

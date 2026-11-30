@@ -4843,8 +4843,14 @@ void View3DInventorViewer::alignToSelection()
         SbVec3f cameraZ;
         cameraOrientation.multVec(SbVec3f(0, 0, 1), cameraZ);
 
-        // Negate if the camera is closer to the opposite direction
-        if (cameraZ.dot(directionZ) < 0) {
+        const float alignmentDot = cameraZ.dot(directionZ);
+        constexpr float kAlreadyAlignedCos = 0.9995F;
+        if (std::abs(alignmentDot) > kAlreadyAlignedCos) {
+            // SolidWorks Normal To behavior: invoking again flips 180° to the opposite side.
+            directionZ = -cameraZ;
+        }
+        else if (alignmentDot < 0) {
+            // Negate if the camera is closer to the opposite direction
             directionZ.negate();
         }
 

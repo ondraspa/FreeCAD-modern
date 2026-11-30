@@ -125,7 +125,7 @@ CmdDrawingMakeFromPart::CmdDrawingMakeFromPart()
     sToolTipText = QT_TR_NOOP("Create a new technical drawing sheet from the active part or assembly");
     sWhatsThis = "Drawing_MakeDrawingFromPart";
     sStatusTip = sToolTipText;
-    sPixmap = "DrawingWorkbench";
+    sPixmap = "Drawing_MakeDrawingFromPart";
 }
 
 void CmdDrawingMakeFromPart::activated(int iMsg)
@@ -168,7 +168,7 @@ CmdDrawingNewSheet::CmdDrawingNewSheet()
     sToolTipText = QT_TR_NOOP("Create a new unit-matched drawing sheet (ISO5457 / ASME Y14.1)");
     sWhatsThis = "Drawing_NewSheet";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_PageDefault";
+    sPixmap = "Drawing_NewSheet";
 }
 
 void CmdDrawingNewSheet::activated(int iMsg)
@@ -204,7 +204,7 @@ CmdDrawingSheetProperties::CmdDrawingSheetProperties()
     sToolTipText = QT_TR_NOOP("Edit sheet template, projection angle, and scale");
     sWhatsThis = "Drawing_SheetProperties";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_PageTemplate";
+    sPixmap = "Drawing_SheetProperties";
 }
 
 void CmdDrawingSheetProperties::activated(int iMsg)
@@ -240,7 +240,7 @@ CmdDrawingUpdate::CmdDrawingUpdate()
     sToolTipText = QT_TR_NOOP("Synchronize drawing views and title blocks with latest 3D model changes");
     sWhatsThis = "Drawing_UpdateDrawing";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_RedrawPage";
+    sPixmap = "Drawing_UpdateDrawing";
 }
 
 void CmdDrawingUpdate::activated(int iMsg)
@@ -271,7 +271,7 @@ CmdDrawingInsertView::CmdDrawingInsertView()
     sToolTipText = QT_TR_NOOP("Place a 2D model view with live preview (auto-starts Projected View)");
     sWhatsThis = "Drawing_InsertView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_View";
+    sPixmap = "Drawing_InsertView";
 }
 
 void CmdDrawingInsertView::activated(int iMsg)
@@ -315,7 +315,7 @@ CmdDrawingProjectedView::CmdDrawingProjectedView()
     sToolTipText = QT_TR_NOOP("Project aligned orthogonal or isometric views from any existing view");
     sWhatsThis = "Drawing_ProjectedView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ProjectionGroup";
+    sPixmap = "Drawing_ProjectedView";
 }
 
 void CmdDrawingProjectedView::activated(int iMsg)
@@ -347,7 +347,7 @@ CmdDrawingSectionView::CmdDrawingSectionView()
     sToolTipText = QT_TR_NOOP("Draw an interactive cutting line directly on a view to create an aligned section view");
     sWhatsThis = "Drawing_SectionView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_SectionView";
+    sPixmap = "Drawing_SectionView";
 }
 
 void CmdDrawingSectionView::activated(int iMsg)
@@ -379,7 +379,7 @@ CmdDrawingDetailView::CmdDrawingDetailView()
     sToolTipText = QT_TR_NOOP("Click center, drag radius, and click to place a magnified detail view");
     sWhatsThis = "Drawing_DetailView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_DetailView";
+    sPixmap = "Drawing_DetailView";
 }
 
 void CmdDrawingDetailView::activated(int iMsg)
@@ -411,7 +411,7 @@ CmdDrawingSmartDimension::CmdDrawingSmartDimension()
     sToolTipText = QT_TR_NOOP("Place smart linear, radial, diameter, or angular dimensions with parallel spacing snap");
     sWhatsThis = "Drawing_SmartDimension";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_Dimension";
+    sPixmap = "Drawing_SmartDimension";
     sAccel = "D";
 }
 
@@ -442,7 +442,7 @@ CmdDrawingAutoCentermarks::CmdDrawingAutoCentermarks()
     sToolTipText = QT_TR_NOOP("Toggle circular arc/hole centermarks on selected views (or all views on active sheet)");
     sWhatsThis = "Drawing_AutoCentermarks";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExtensionCircleCenterLines";
+    sPixmap = "Drawing_AutoCentermarks";
 }
 
 void CmdDrawingAutoCentermarks::activated(int iMsg)
@@ -502,7 +502,7 @@ CmdDrawingDimensionPalette::CmdDrawingDimensionPalette()
     sToolTipText = QT_TR_NOOP("Open floating Dimension Palette for the selected dimension");
     sWhatsThis = "Drawing_DimensionPalette";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExtensionCustomizeFormat";
+    sPixmap = "Drawing_DimensionPalette";
 }
 
 void CmdDrawingDimensionPalette::activated(int iMsg)
@@ -531,7 +531,7 @@ CmdDrawingBreakAlignment::CmdDrawingBreakAlignment()
     sToolTipText = QT_TR_NOOP("Release parent-child projection alignment on selected view(s)");
     sWhatsThis = "Drawing_BreakAlignment";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExtensionLockUnlockView";
+    sPixmap = "Drawing_BreakAlignment";
 }
 
 void CmdDrawingBreakAlignment::activated(int iMsg)
@@ -582,7 +582,7 @@ CmdDrawingRestoreAlignment::CmdDrawingRestoreAlignment()
     sToolTipText = QT_TR_NOOP("Re-snap selected view(s) to their parent view's projection axis");
     sWhatsThis = "Drawing_RestoreAlignment";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExtensionLockUnlockView";
+    sPixmap = "Drawing_RestoreAlignment";
 }
 
 void CmdDrawingRestoreAlignment::activated(int iMsg)
@@ -634,7 +634,7 @@ CmdDrawingExportPDF::CmdDrawingExportPDF()
     sToolTipText = QT_TR_NOOP("Export active drawing sheet as PDF");
     sWhatsThis = "Drawing_ExportPDF";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExportPagePDF";
+    sPixmap = "Drawing_ExportPDF";
 }
 
 void CmdDrawingExportPDF::activated(int iMsg)
@@ -661,7 +661,7 @@ CmdDrawingExportDXF::CmdDrawingExportDXF()
     sToolTipText = QT_TR_NOOP("Export active drawing sheet as DXF");
     sWhatsThis = "Drawing_ExportDXF";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExportPageDXF";
+    sPixmap = "Drawing_ExportDXF";
 }
 
 void CmdDrawingExportDXF::activated(int iMsg)
@@ -688,7 +688,7 @@ CmdDrawingExportSVG::CmdDrawingExportSVG()
     sToolTipText = QT_TR_NOOP("Export active drawing sheet as SVG");
     sWhatsThis = "Drawing_ExportSVG";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExportPageSVG";
+    sPixmap = "Drawing_ExportSVG";
 }
 
 void CmdDrawingExportSVG::activated(int iMsg)
@@ -719,7 +719,7 @@ CmdDrawingAuxiliaryView::CmdDrawingAuxiliaryView()
     sToolTipText = QT_TR_NOOP("Click a slanted 2D edge on any view and unfold an aligned perpendicular Auxiliary View");
     sWhatsThis = "Drawing_AuxiliaryView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ProjGroup";
+    sPixmap = "Drawing_AuxiliaryView";
 }
 
 void CmdDrawingAuxiliaryView::activated(int iMsg)
@@ -748,7 +748,7 @@ CmdDrawingBreakView::CmdDrawingBreakView()
     sToolTipText = QT_TR_NOOP("Click two cut positions directly on a 2D drawing view to break and foreshorten it (V=Vertical, H=Horizontal)");
     sWhatsThis = "Drawing_BreakView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_BrokenView";
+    sPixmap = "Drawing_BreakView";
 }
 
 void CmdDrawingBreakView::activated(int iMsg)
@@ -777,7 +777,7 @@ CmdDrawingCropView::CmdDrawingCropView()
     sToolTipText = QT_TR_NOOP("Click two corners on a drawing view to crop it in place");
     sWhatsThis = "Drawing_CropView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ClipGroup";
+    sPixmap = "Drawing_CropView";
 }
 
 void CmdDrawingCropView::activated(int iMsg)
@@ -806,7 +806,7 @@ CmdDrawingDatumSymbol::CmdDrawingDatumSymbol()
     sToolTipText = QT_TR_NOOP("Insert an ISO 5459 / ASME Y14.5 Datum Feature triangle and boxed letter");
     sWhatsThis = "Drawing_DatumSymbol";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_Balloon";
+    sPixmap = "Drawing_DatumSymbol";
 }
 
 void CmdDrawingDatumSymbol::activated(int iMsg)
@@ -850,7 +850,7 @@ CmdDrawingGdtFrame::CmdDrawingGdtFrame()
     sToolTipText = QT_TR_NOOP("Build and place an ISO 1101 / ASME Y14.5 Feature Control Frame");
     sWhatsThis = "Drawing_GdtFrame";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_RichTextAnnotation";
+    sPixmap = "Drawing_GdtFrame";
 }
 
 void CmdDrawingGdtFrame::activated(int iMsg)
@@ -894,7 +894,7 @@ CmdDrawingHoleCallout::CmdDrawingHoleCallout()
     sToolTipText = QT_TR_NOOP("Insert a parametric Hole & Thread Callout inspecting PartDesign::Hole or circular edges");
     sWhatsThis = "Drawing_HoleCallout";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ExtensionHoleCircle";
+    sPixmap = "Drawing_HoleCallout";
 }
 
 void CmdDrawingHoleCallout::activated(int iMsg)
@@ -960,7 +960,7 @@ CmdDrawingBomTable::CmdDrawingBomTable()
     sToolTipText = QT_TR_NOOP("Insert or update a Bill of Materials table on the active drawing sheet");
     sWhatsThis = "Drawing_BomTable";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_SpreadsheetView";
+    sPixmap = "Drawing_BomTable";
 }
 
 void CmdDrawingBomTable::activated(int iMsg)
@@ -997,7 +997,7 @@ CmdDrawingAutoBalloon::CmdDrawingAutoBalloon()
     sToolTipText = QT_TR_NOOP("Automatically generate BOM-linked item balloons aligned on a Magnetic Line");
     sWhatsThis = "Drawing_AutoBalloon";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_Balloon";
+    sPixmap = "Drawing_AutoBalloon";
 }
 
 void CmdDrawingAutoBalloon::activated(int iMsg)
@@ -1045,7 +1045,7 @@ CmdDrawingMagneticLine::CmdDrawingMagneticLine()
     sToolTipText = QT_TR_NOOP("Snap selected or sheet balloons evenly along a Magnetic Alignment Line");
     sWhatsThis = "Drawing_MagneticLine";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_Balloon";
+    sPixmap = "Drawing_MagneticLine";
 }
 
 void CmdDrawingMagneticLine::activated(int iMsg)
@@ -1101,7 +1101,7 @@ CmdDrawingToggleShadedView::CmdDrawingToggleShadedView()
     sToolTipText = QT_TR_NOOP("Toggle shaded face fill on selected or all drawing views");
     sWhatsThis = "Drawing_ToggleShadedView";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_ToggleFrame";
+    sPixmap = "Drawing_ToggleShadedView";
 }
 
 void CmdDrawingToggleShadedView::activated(int iMsg)
@@ -1165,7 +1165,7 @@ CmdDrawingExportAllPDF::CmdDrawingExportAllPDF()
     sToolTipText = QT_TR_NOOP("Batch export all drawing sheets in the document into a single multi-page PDF");
     sWhatsThis = "Drawing_ExportAllPDF";
     sStatusTip = sToolTipText;
-    sPixmap = "actions/TechDraw_PrintAll";
+    sPixmap = "Drawing_ExportAllPDF";
 }
 
 void CmdDrawingExportAllPDF::activated(int iMsg)

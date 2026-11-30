@@ -2857,14 +2857,46 @@ Gui--CommandRibbonBar QWidget#commandRibbonStrip {
   background-color: @GeneralBackgroundColor;
 }
 
+Gui--CommandRibbonBar QScrollArea#commandRibbonScroll QScrollBar:horizontal {
+  height: 6px;
+  background: transparent;
+}
+
 Gui--CommandRibbonBar QFrame#commandRibbonGroup {
   background-color: transparent;
+}
+
+Gui--CommandRibbonBar QToolBar {
+  background-color: transparent;
+  border: none;
+  spacing: 2px;
+  padding: 0px;
+}
+
+Gui--CommandRibbonBar QToolBar QToolButton {
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 5px;
+  margin: 0px;
+}
+
+Gui--CommandRibbonBar QToolBar QToolButton:hover {
+  background-color: @ButtonTopBackgroundColor;
+  border: 1px solid @GeneralBorderColor;
+}
+
+Gui--CommandRibbonBar QToolBar QToolButton:pressed,
+Gui--CommandRibbonBar QToolBar QToolButton:checked {
+  background-color: @ButtonBottomBackgroundColor;
+  border: 1px solid @AccentColor;
 }
 
 Gui--CommandRibbonBar QLabel#commandRibbonGroupTitle {
   color: @TextDisabledColor;
   font-size: 10px;
   padding: 0px 4px;
+  margin-top: 1px;
 }
 
 Gui--CommandRibbonBar QFrame#commandRibbonSeparator,

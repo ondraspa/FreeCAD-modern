@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<defs>
+  <linearGradient id="gBlueTop" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#93C5FD"/>
+    <stop offset="100%" stop-color="#60A5FA"/>
+  </linearGradient>
+  <linearGradient id="gBlueFront" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#3B82F6"/>
+    <stop offset="100%" stop-color="#1D4ED8"/>
+  </linearGradient>
+  <linearGradient id="gBlueSide" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#2563EB"/>
+    <stop offset="100%" stop-color="#1E40AF"/>
+  </linearGradient>
+  <linearGradient id="gSteelTop" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#E2E8F0"/>
+    <stop offset="100%" stop-color="#CBD5E1"/>
+  </linearGradient>
+  <linearGradient id="gSteelFront" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#94A3B8"/>
+    <stop offset="100%" stop-color="#64748B"/>
+  </linearGradient>
+  <linearGradient id="gSteelSide" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#64748B"/>
+    <stop offset="100%" stop-color="#475569"/>
+  </linearGradient>
+  <linearGradient id="gCut" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FDBA74"/>
+    <stop offset="100%" stop-color="#EA580C"/>
+  </linearGradient>
+  <linearGradient id="gAmber" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#FDE68A"/>
+    <stop offset="100%" stop-color="#F59E0B"/>
+  </linearGradient>
+  <linearGradient id="gTeal" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0%" stop-color="#5EEAD4"/>
+    <stop offset="100%" stop-color="#0D9488"/>
+  </linearGradient>
+  <linearGradient id="gGreen" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#6EE7B7"/>
+    <stop offset="100%" stop-color="#10B981"/>
+  </linearGradient>
+  <linearGradient id="gSheet" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#FFFFFF"/>
+    <stop offset="100%" stop-color="#E2E8F0"/>
+  </linearGradient>
+</defs>
+<polygon points="22,29 33.3,35.5 22,42 10.7,35.5" fill="url(#gBlueTop)" stroke="#0F172A" stroke-width="2.2" stroke-linejoin="round"/><polygon points="10.7,35.5 22,42 22,55 10.7,48.5" fill="url(#gBlueFront)" stroke="#0F172A" stroke-width="2.2" stroke-linejoin="round"/><polygon points="22,42 33.3,35.5 33.3,48.5 22,55" fill="url(#gBlueSide)" stroke="#0F172A" stroke-width="2.2" stroke-linejoin="round"/><line x1="27" y1="33" x2="42" y2="18" stroke="#94A3B8" stroke-width="2.8"/><line x1="33" y1="44" x2="46" y2="44" stroke="#94A3B8" stroke-width="2.8"/><circle cx="46" cy="15" r="9.5" fill="#FEF3C7" stroke="#D97706" stroke-width="2.4"/><text x="46" y="19.5" font-family="DejaVu Sans,Arial,sans-serif" font-weight="bold" font-size="12" fill="#0F172A" text-anchor="middle">1</text><circle cx="50" cy="44" r="9.5" fill="#DBEAFE" stroke="#0284C7" stroke-width="2.4"/><text x="50" y="48.5" font-family="DejaVu Sans,Arial,sans-serif" font-weight="bold" font-size="12" fill="#0F172A" text-anchor="middle">2</text>
+</svg>
