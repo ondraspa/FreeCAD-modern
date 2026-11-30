@@ -37,6 +37,8 @@
 #include <Gui/Command.h>
 #include <Gui/Document.h>
 #include <Gui/MDIView.h>
+#include <Gui/MainWindow.h>
+#include <Gui/Tree.h>
 #include <Gui/ViewProviderDatum.h>
 #include <Mod/Part/App/PropertyTopoShape.h>
 #include <Mod/PartDesign/App/Body.h>
@@ -222,6 +224,23 @@ void ViewProviderBody::setupContextMenu(QMenu* menu, QObject* receiver, const ch
     act->setChecked(isActiveBody());
     func->trigger(act, [this]() { this->toggleActiveBody(); });
 
+    if (auto* body = getObject<PartDesign::Body>()) {
+        App::DocumentObject* lastFeat = nullptr;
+        for (App::DocumentObject* obj : body->Group.getValues()) {
+            if (obj && obj->isDerivedFrom<PartDesign::Feature>()) {
+                lastFeat = obj;
+            }
+        }
+        if (lastFeat && body->Tip.getValue() != lastFeat) {
+            QAction* rollEndAct = menu->addAction(tr("Roll to End"));
+            func->trigger(rollEndAct, []() {
+                Gui::Application::Instance->commandManager().runCommandByName(
+                    "PartDesign_RollbackToEnd"
+                );
+            });
+        }
+    }
+
     Gui::ViewProviderGeometryObject::setupContextMenu(menu, receiver, member);  // clazy:exclude=skipped-base-method
 }
 
@@ -325,6 +344,53 @@ bool ViewProviderBody::onDelete(const std::vector<std::string>&)
     return true;
 }
 
+Gui::ViewProviderDocumentObject::ChildRollbackState ViewProviderBody::getChildRollbackState(
+    const App::DocumentObject* child
+) const
+{
+    if (!child) {
+        return ChildRollbackState::Normal;
+    }
+    const auto* body = getObject<PartDesign::Body>();
+    if (!body) {
+        return ChildRollbackState::Normal;
+    }
+    const App::DocumentObject* tip = body->Tip.getValue();
+    if (!tip) {
+        return ChildRollbackState::Normal;
+    }
+
+    const auto features = body->Group.getValues();
+    int lastSolidIdx = -1;
+    int tipIdx = -1;
+    int childIdx = -1;
+    for (int i = 0; i < static_cast<int>(features.size()); ++i) {
+        const App::DocumentObject* obj = features[static_cast<std::size_t>(i)];
+        if (obj && obj->isDerivedFrom<PartDesign::Feature>()) {
+            lastSolidIdx = i;
+        }
+        if (obj == tip) {
+            tipIdx = i;
+        }
+        if (obj == child) {
+            childIdx = i;
+        }
+    }
+
+    // Only display the blue rollback bar and rolled-back state when Tip is before the final feature
+    if (tipIdx < 0 || lastSolidIdx < 0 || tipIdx >= lastSolidIdx) {
+        return ChildRollbackState::Normal;
+    }
+
+    if (child == tip) {
+        return ChildRollbackState::Boundary;
+    }
+    if (childIdx > tipIdx && child->isDerivedFrom<PartDesign::Feature>()) {
+        return ChildRollbackState::RolledBack;
+    }
+    return ChildRollbackState::Normal;
+}
+
 void ViewProviderBody::updateData(const App::Property* prop)
 {
     PartDesign::Body* body = getObject<PartDesign::Body>();
@@ -367,6 +433,14 @@ void ViewProviderBody::updateData(const App::Property* prop)
                     }
                 }
                 m_originAutoHidden = true;
+            }
+        }
+
+        if (auto* mw = Gui::getMainWindow()) {
+            for (auto* tree : mw->findChildren<Gui::TreeWidget*>()) {
+                if (tree && tree->viewport()) {
+                    tree->viewport()->update();
+                }
             }
         }
     }

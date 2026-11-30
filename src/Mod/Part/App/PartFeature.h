@@ -213,6 +213,10 @@ public:
         double atol = 1e-10
     ) const override;
 
+    /// Returns the last cached sub-shape for an element name (including missing "?Face..." names)
+    /// so interactive repair UIs can show a 3D ghost of where the missing reference used to be.
+    TopoShape getCachedElementShape(const char* element) const;
+
 protected:
     /// recompute only this object
     App::DocumentObjectExecReturn* recompute() override;
@@ -256,6 +260,7 @@ protected:
 private:
     struct ElementCache;
     std::map<std::string, ElementCache> _elementCache;
+    std::map<std::string, TopoShape> _missingGhostCache;
     std::vector<std::pair<std::string, PropertyPartShape*>> _elementCachePrefixMap;
 };
 

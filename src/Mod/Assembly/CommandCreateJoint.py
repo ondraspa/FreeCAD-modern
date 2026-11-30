@@ -449,12 +449,12 @@ class CommandToggleGrounded:
     def GetResources(self):
         return {
             "Pixmap": "Assembly_ToggleGrounded",
-            "MenuText": QT_TRANSLATE_NOOP("Assembly_ToggleGrounded", "Toggle Grounded"),
+            "MenuText": QT_TRANSLATE_NOOP("Assembly_ToggleGrounded", "Fix / Float"),
             "Accel": "G",
             "ToolTip": QT_TRANSLATE_NOOP(
                 "Assembly_ToggleGrounded",
-                "<p>Toggles the grounding of a part.</p>"
-                "<p>Grounding a part permanently locks its position in the assembly, preventing any movement or rotation.",
+                "<p>Toggles Fix / Float (Grounded) state of the selected component.</p>"
+                "<p>Fixed components display <b>(f)</b> and stay locked in space; floating components can be dragged and positioned by mates.</p>",
             ),
             "CmdType": "ForEdit",
         }

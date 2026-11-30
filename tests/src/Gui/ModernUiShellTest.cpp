@@ -268,6 +268,11 @@ private Q_SLOTS:
         QCOMPARE(static_cast<int>(drwCmds.size()), 4);
         QCOMPARE(drwCmds[0], std::string("Drawing_SmartDimension"));
 
+        const auto asmCmds = Gui::MouseGestureWheel::defaultCommandsForContext("Assembly", 4);
+        QCOMPARE(static_cast<int>(asmCmds.size()), 4);
+        QCOMPARE(asmCmds[0], std::string("Assembly_SmartMate"));
+        QCOMPARE(asmCmds[3], std::string("Assembly_InterferenceDetection"));
+
         // Interactive begin -> drag -> finish lifecycle
         Gui::MouseGestureWheel wheel;
         wheel.beginGesture(QPoint(400, 300), partCmds);

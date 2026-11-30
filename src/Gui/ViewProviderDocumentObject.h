@@ -149,8 +149,15 @@ public:
     virtual void finishRestoring();
     //@}
 
-    /** @name Tree rank */
+    /** @name Tree rank and child display decoration hooks */
     //@{
+    enum class ChildRollbackState
+    {
+        Normal,
+        Boundary,
+        RolledBack
+    };
+
     int getTreeRank() const
     {
         return treeRank;
@@ -158,6 +165,20 @@ public:
     void setTreeRank(int value)
     {
         treeRank = value;
+    }
+
+    /// Optional transient prefix displayed before a claimed child's label in the Model Tree
+    /// (for example "(f) " or "(-) " in an Assembly), without mutating DocumentObject::Label.
+    virtual QString getChildTreePrefix(const App::DocumentObject* /*child*/) const
+    {
+        return {};
+    }
+
+    /// Optional rollback-bar visual state for a claimed child in the Model Tree
+    /// (for example PartDesign::Body's Tip rollback boundary and features after Tip).
+    virtual ChildRollbackState getChildRollbackState(const App::DocumentObject* /*child*/) const
+    {
+        return ChildRollbackState::Normal;
     }
     //@}
 

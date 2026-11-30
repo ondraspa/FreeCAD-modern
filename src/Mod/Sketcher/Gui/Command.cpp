@@ -55,6 +55,7 @@
 
 #include "SketchMirrorDialog.h"
 #include "SketchOrientationDialog.h"
+#include "TaskEditSketchPlane.h"
 #include "TaskSketcherValidation.h"
 #include "Utils.h"
 #include "ViewProviderSketch.h"
@@ -2148,6 +2149,44 @@ bool CmdRenderingOrder::isActive()
 }
 
 
+//===========================================================================
+// Sketcher_EditSketchPlane
+//===========================================================================
+DEF_STD_CMD_A(CmdSketcherEditSketchPlane)
+
+CmdSketcherEditSketchPlane::CmdSketcherEditSketchPlane()
+    : Command("Sketcher_EditSketchPlane")
+{
+    sAppModule = "Sketcher";
+    sGroup = QT_TR_NOOP("Sketcher");
+    sMenuText = QT_TR_NOOP("Edit Sketch Plane");
+    sToolTipText = QT_TR_NOOP(
+        "Re-attaches the selected sketch to any planar face, Origin Plane, or Datum Plane with live preview"
+    );
+    sWhatsThis = "Sketcher_EditSketchPlane";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_MapSketch";
+}
+
+void CmdSketcherEditSketchPlane::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    const auto objs = getSelection().getObjectsOfType(Part::Part2DObject::getClassTypeId());
+    if (objs.size() != 1) {
+        return;
+    }
+    auto* sketch = static_cast<Part::Part2DObject*>(objs.front());
+    Gui::Control().showDialog(new SketcherGui::TaskDlgEditSketchPlane(sketch));
+}
+
+bool CmdSketcherEditSketchPlane::isActive()
+{
+    if (!hasActiveDocument() || Gui::Control().activeDialog()) {
+        return false;
+    }
+    return getSelection().getObjectsOfType(Part::Part2DObject::getClassTypeId()).size() == 1;
+}
+
 void CreateSketcherCommands()
 {
     Gui::CommandManager& rcCmdMgr = Gui::Application::Instance->commandManager();
@@ -2160,6 +2199,7 @@ void CreateSketcherCommands()
     rcCmdMgr.addCommand(new CmdSketcherStopOperation());
     rcCmdMgr.addCommand(new CmdSketcherReorientSketch());
     rcCmdMgr.addCommand(new CmdSketcherMapSketch());
+    rcCmdMgr.addCommand(new CmdSketcherEditSketchPlane());
     rcCmdMgr.addCommand(new CmdSketcherViewSketch());
     rcCmdMgr.addCommand(new CmdSketcherValidateSketch());
     rcCmdMgr.addCommand(new CmdSketcherMirrorSketch());

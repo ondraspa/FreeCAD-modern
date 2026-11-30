@@ -110,6 +110,7 @@ public:
 
     /// deliver the icon shown in the tree view. Override from ViewProvider.h
     QIcon getIcon() const override;
+    QString getChildTreePrefix(const App::DocumentObject* child) const override;
 
     bool doubleClicked() override;
     void setupContextMenu(QMenu* menu, QObject* receiver, const char* member) override;

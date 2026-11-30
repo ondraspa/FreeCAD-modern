@@ -118,7 +118,28 @@ std::vector<std::string> MouseGestureWheel::defaultCommandsForContext(
         };
     }
 
-    // Default 3D Part / Assembly SolidWorks view orientation gesture wheel
+    if (contextId == "Assembly") {
+        if (eight) {
+            return {
+                "Assembly_SmartMate",
+                "Assembly_Insert",
+                "Assembly_ToggleGrounded",
+                "Assembly_ViewMates",
+                "Assembly_InterferenceDetection",
+                "Assembly_CreateView",
+                "Assembly_SolveAssembly",
+                "Std_ViewIsometric",
+            };
+        }
+        return {
+            "Assembly_SmartMate",
+            "Assembly_Insert",
+            "Assembly_ToggleGrounded",
+            "Assembly_InterferenceDetection",
+        };
+    }
+
+    // Default 3D Part SolidWorks view orientation gesture wheel
     if (eight) {
         return {
             "Std_ViewTop",

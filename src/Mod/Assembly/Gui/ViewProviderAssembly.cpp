@@ -44,9 +44,11 @@
 #include <Inventor/SoPath.h>
 #include <Inventor/details/SoDetail.h>
 
+#include <App/Datums.h>
 #include <App/Link.h>
 #include <App/Document.h>
 #include <App/DocumentObject.h>
+#include <App/Origin.h>
 #include <App/Part.h>
 
 #include <Base/Tools.h>
@@ -59,6 +61,7 @@
 #include <Gui/Inventor/Draggers/SoTransformDragger.h>
 #include <Gui/MDIView.h>
 #include <Gui/MainWindow.h>
+#include <Gui/Tree.h>
 #include <Gui/View3DInventor.h>
 #include <Gui/View3DInventorViewer.h>
 #include <Gui/ViewProviderLink.h>
@@ -145,6 +148,41 @@ ViewProviderAssembly::~ViewProviderAssembly()
 QIcon ViewProviderAssembly::getIcon() const
 {
     return Gui::BitmapFactory().pixmap("Geoassembly.svg");
+}
+
+QString ViewProviderAssembly::getChildTreePrefix(const App::DocumentObject* child) const
+{
+    if (!child || !child->isAttachedToDocument()) {
+        return {};
+    }
+    auto* assembly = getObject<AssemblyObject>();
+    if (!assembly) {
+        return {};
+    }
+
+    // Exclude internal assembly groups, origins, datums, and grounded joint markers
+    if (child->isDerivedFrom<JointGroup>() || child->isDerivedFrom<ViewGroup>()
+        || child->isDerivedFrom<BomGroup>() || child->isDerivedFrom<SimulationGroup>()
+        || child->isDerivedFrom<SnapshotGroup>() || child->isDerivedFrom<App::Origin>()
+        || child->isDerivedFrom<App::LocalCoordinateSystem>()
+        || child->isDerivedFrom<App::DatumElement>()
+        || child->getPropertyByName("ObjectToGround") != nullptr) {
+        return {};
+    }
+
+    auto* mutableChild = const_cast<App::DocumentObject*>(child);
+    if (!mutableChild->getPlacementProperty() && !child->isDerivedFrom<App::Link>()
+        && !child->isDerivedFrom<AssemblyLink>()) {
+        return {};
+    }
+
+    if (assembly->isPartGrounded(mutableChild)) {
+        return QStringLiteral("(f) ");
+    }
+    if (!assembly->isPartConnected(mutableChild) || assembly->getLastDoF() > 0) {
+        return QStringLiteral("(-) ");
+    }
+    return {};
 }
 
 void ViewProviderAssembly::setupContextMenu(QMenu* menu, QObject* receiver, const char* member)
@@ -1952,6 +1990,14 @@ void ViewProviderAssembly::UpdateSolverInformation()
     }
     else {
         signalSetUp(QStringLiteral("fully_constrained"), tr("Fully constrained"), QString(), QString());
+    }
+
+    if (auto* mw = Gui::getMainWindow()) {
+        for (auto* tree : mw->findChildren<Gui::TreeWidget*>()) {
+            if (tree && tree->viewport()) {
+                tree->viewport()->update();
+            }
+        }
     }
 }
 

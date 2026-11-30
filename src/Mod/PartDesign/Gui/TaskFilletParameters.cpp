@@ -92,6 +92,8 @@ TaskFilletParameters::TaskFilletParameters(ViewProviderDressUp* DressUpView, QWi
     createAddAllEdgesAction(ui->listWidgetReferences);
     connect(addAllEdgesAction, &QAction::triggered, this, &TaskFilletParameters::onAddAllEdges);
 
+    setupSolidWorksHelpers(ui->listWidgetReferences);
+
     connect(ui->listWidgetReferences, &QListWidget::currentItemChanged,
         this, &TaskFilletParameters::setSelection);
     connect(ui->listWidgetReferences, &QListWidget::itemClicked,

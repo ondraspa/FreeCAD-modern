@@ -64,6 +64,8 @@ class AssemblyWorkbench(Workbench):
         import CommandInsertLink
         import CommandInsertNewPart
         import CommandCreateJoint
+        import CommandCreateSmartMate
+        import CommandInterference
         import CommandSolveAssembly
         import CommandExportASMT
         import CommandCreateView
@@ -85,6 +87,7 @@ class AssemblyWorkbench(Workbench):
             "Assembly_Insert",
             "Part_LinkArrays",
             "Assembly_SolveAssembly",
+            "Assembly_InterferenceDetection",
             "Assembly_CreateView",
             "Assembly_CreateSnapshot",
             "Assembly_CreateSimulation",
@@ -98,6 +101,8 @@ class AssemblyWorkbench(Workbench):
         ]
 
         cmdListJoints = [
+            "Assembly_SmartMate",
+            "Assembly_ViewMates",
             "Assembly_ToggleGrounded",
             "Assembly_CreateJointRigidGroup",
             "Separator",
@@ -129,10 +134,18 @@ class AssemblyWorkbench(Workbench):
         # update the translation engine
         FreeCADGui.updateLocale()
 
+        # Enable SolidWorks-style floating Quick Mate toolbar on 2-component selection
+        import CommandCreateSmartMate
+
+        CommandCreateSmartMate.install_quick_mate_observer()
+
         # Add task watchers to provide contextual tools in the task panel
         self.setWatchers()
 
     def Deactivated(self):
+        import CommandCreateSmartMate
+
+        CommandCreateSmartMate.remove_quick_mate_observer()
         FreeCADGui.Control.clearTaskWatcher()
 
     def ContextMenu(self, recipient):
@@ -150,7 +163,15 @@ class AssemblyWorkbench(Workbench):
             for sub_name in sel.SubElementNames:
                 comp, new_sub = UtilsAssembly.getComponentReference(assembly, sel.Object, sub_name)
                 if comp:
-                    self.appendContextMenu("", ["Assembly_SelectJointsOfComponent"])
+                    self.appendContextMenu(
+                        "",
+                        [
+                            "Assembly_SmartMate",
+                            "Assembly_ViewMates",
+                            "Assembly_ToggleGrounded",
+                            "Assembly_SelectJointsOfComponent",
+                        ],
+                    )
                     return
 
     def setWatchers(self):

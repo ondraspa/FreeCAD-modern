@@ -1213,6 +1213,208 @@ bool CmdPartDesignMoveFeatureInTree::isActive()
 
 
 //===========================================================================
+// SolidWorks-style Feature Rollback Controls (Step Back / Step Forward / Roll to End)
+//===========================================================================
+
+namespace
+{
+
+PartDesign::Body* activeOrSelectedBody()
+{
+    auto sel = Gui::Selection().getSelection();
+    if (sel.size() == 1 && sel.front().pObject) {
+        if (auto* b = freecad_cast<PartDesign::Body*>(sel.front().pObject)) {
+            return b;
+        }
+        if (auto* b = PartDesignGui::getBodyFor(sel.front().pObject, false, false, true)) {
+            return b;
+        }
+    }
+    return PartDesignGui::getBody(/*messageIfNot=*/false);
+}
+
+std::vector<App::DocumentObject*> orderedBodyHistory(const PartDesign::Body* body)
+{
+    std::vector<App::DocumentObject*> history;
+    if (!body) {
+        return history;
+    }
+    if (App::DocumentObject* base = body->BaseFeature.getValue()) {
+        history.push_back(base);
+    }
+    for (App::DocumentObject* obj : body->Group.getValues()) {
+        if (obj && obj->isDerivedFrom<PartDesign::Feature>()) {
+            history.push_back(obj);
+        }
+    }
+    return history;
+}
+
+void setBodyRollbackTip(PartDesign::Body* body, App::DocumentObject* targetTip, const char* txName)
+{
+    if (!body || !targetTip || body->Tip.getValue() == targetTip || !body->getDocument()) {
+        return;
+    }
+    App::Document* doc = body->getDocument();
+    doc->openTransaction(txName);
+    try {
+        FCMD_OBJ_CMD(body, "Tip = " << Gui::Command::getObjectCmd(targetTip));
+        // Hide rolled-back features and reveal the active Tip feature cleanly
+        Gui::Document* gdoc = Gui::Application::Instance->getDocument(doc);
+        if (gdoc) {
+            for (App::DocumentObject* obj : body->Group.getValues()) {
+                if (obj && obj->isDerivedFrom<PartDesign::Feature>()) {
+                    if (auto* vp = gdoc->getViewProvider(obj)) {
+                        if (obj == targetTip) {
+                            vp->show();
+                        }
+                        else {
+                            vp->hide();
+                        }
+                    }
+                }
+            }
+        }
+        doc->recompute();
+        doc->commitTransaction();
+    }
+    catch (...) {
+        doc->abortTransaction();
+        throw;
+    }
+}
+
+}  // namespace
+
+DEF_STD_CMD_A(CmdPartDesignRollbackStepBack)
+
+CmdPartDesignRollbackStepBack::CmdPartDesignRollbackStepBack()
+    : Command("PartDesign_RollbackStepBack")
+{
+    sAppModule = "PartDesign";
+    sGroup = QT_TR_NOOP("PartDesign");
+    sMenuText = QT_TR_NOOP("Roll Back");
+    sToolTipText = QT_TR_NOOP(
+        "Steps the Body rollback bar back one feature so upstream geometry can be inspected or edited"
+    );
+    sWhatsThis = "PartDesign_RollbackStepBack";
+    sStatusTip = sToolTipText;
+    sPixmap = "PartDesign_MoveTip";
+}
+
+void CmdPartDesignRollbackStepBack::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    PartDesign::Body* body = activeOrSelectedBody();
+    const auto history = orderedBodyHistory(body);
+    if (!body || history.size() < 2) {
+        return;
+    }
+    App::DocumentObject* tip = body->Tip.getValue();
+    auto it = std::ranges::find(history, tip);
+    if (it == history.end() || it == history.begin()) {
+        return;
+    }
+    setBodyRollbackTip(body, *(it - 1), QT_TRANSLATE_NOOP("Command", "Roll back one feature"));
+}
+
+bool CmdPartDesignRollbackStepBack::isActive()
+{
+    if (!hasActiveDocument()) {
+        return false;
+    }
+    PartDesign::Body* body = activeOrSelectedBody();
+    const auto history = orderedBodyHistory(body);
+    if (!body || history.size() < 2) {
+        return false;
+    }
+    auto it = std::ranges::find(history, body->Tip.getValue());
+    return it != history.end() && it != history.begin();
+}
+
+DEF_STD_CMD_A(CmdPartDesignRollbackStepForward)
+
+CmdPartDesignRollbackStepForward::CmdPartDesignRollbackStepForward()
+    : Command("PartDesign_RollbackStepForward")
+{
+    sAppModule = "PartDesign";
+    sGroup = QT_TR_NOOP("PartDesign");
+    sMenuText = QT_TR_NOOP("Roll Forward");
+    sToolTipText = QT_TR_NOOP("Advances the Body rollback bar forward by one feature");
+    sWhatsThis = "PartDesign_RollbackStepForward";
+    sStatusTip = sToolTipText;
+    sPixmap = "PartDesign_MoveTip";
+}
+
+void CmdPartDesignRollbackStepForward::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    PartDesign::Body* body = activeOrSelectedBody();
+    const auto history = orderedBodyHistory(body);
+    if (!body || history.empty()) {
+        return;
+    }
+    App::DocumentObject* tip = body->Tip.getValue();
+    auto it = std::ranges::find(history, tip);
+    if (it == history.end() || (it + 1) == history.end()) {
+        return;
+    }
+    setBodyRollbackTip(body, *(it + 1), QT_TRANSLATE_NOOP("Command", "Roll forward one feature"));
+}
+
+bool CmdPartDesignRollbackStepForward::isActive()
+{
+    if (!hasActiveDocument()) {
+        return false;
+    }
+    PartDesign::Body* body = activeOrSelectedBody();
+    const auto history = orderedBodyHistory(body);
+    if (!body || history.size() < 2) {
+        return false;
+    }
+    auto it = std::ranges::find(history, body->Tip.getValue());
+    return it != history.end() && (it + 1) != history.end();
+}
+
+DEF_STD_CMD_A(CmdPartDesignRollbackToEnd)
+
+CmdPartDesignRollbackToEnd::CmdPartDesignRollbackToEnd()
+    : Command("PartDesign_RollbackToEnd")
+{
+    sAppModule = "PartDesign";
+    sGroup = QT_TR_NOOP("PartDesign");
+    sMenuText = QT_TR_NOOP("Roll to End");
+    sToolTipText = QT_TR_NOOP("Moves the Body rollback bar back to the final feature");
+    sWhatsThis = "PartDesign_RollbackToEnd";
+    sStatusTip = sToolTipText;
+    sPixmap = "PartDesign_MoveTip";
+}
+
+void CmdPartDesignRollbackToEnd::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    PartDesign::Body* body = activeOrSelectedBody();
+    const auto history = orderedBodyHistory(body);
+    if (!body || history.empty()) {
+        return;
+    }
+    setBodyRollbackTip(body, history.back(), QT_TRANSLATE_NOOP("Command", "Roll to end"));
+}
+
+bool CmdPartDesignRollbackToEnd::isActive()
+{
+    if (!hasActiveDocument()) {
+        return false;
+    }
+    PartDesign::Body* body = activeOrSelectedBody();
+    const auto history = orderedBodyHistory(body);
+    if (!body || history.size() < 2) {
+        return false;
+    }
+    return body->Tip.getValue() != history.back();
+}
+
+//===========================================================================
 // Initialization
 //===========================================================================
 
@@ -1223,6 +1425,9 @@ void CreatePartDesignBodyCommands()
     rcCmdMgr.addCommand(new CmdPartDesignBody());
     rcCmdMgr.addCommand(new CmdPartDesignMigrate());
     rcCmdMgr.addCommand(new CmdPartDesignMoveTip());
+    rcCmdMgr.addCommand(new CmdPartDesignRollbackStepBack());
+    rcCmdMgr.addCommand(new CmdPartDesignRollbackStepForward());
+    rcCmdMgr.addCommand(new CmdPartDesignRollbackToEnd());
 
     rcCmdMgr.addCommand(new CmdPartDesignDuplicateSelection());
     rcCmdMgr.addCommand(new CmdPartDesignMoveFeature());

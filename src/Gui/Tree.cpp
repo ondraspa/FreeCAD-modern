@@ -3322,6 +3322,72 @@ void TreeWidget::drawRow(
 ) const
 {
     QTreeWidget::drawRow(painter, options, index);
+
+    if (!painter || !index.isValid()) {
+        return;
+    }
+
+    QTreeWidgetItem* item = itemFromIndex(index);
+    if (!item || item->type() != ObjectType) {
+        return;
+    }
+
+    auto stateForItem = [](QTreeWidgetItem* candidate) {
+        if (!candidate || candidate->type() != ObjectType) {
+            return ViewProviderDocumentObject::ChildRollbackState::Normal;
+        }
+        QTreeWidgetItem* parentItem = candidate->parent();
+        if (!parentItem || parentItem->type() != ObjectType) {
+            return ViewProviderDocumentObject::ChildRollbackState::Normal;
+        }
+        auto* parentObjItem = static_cast<DocumentObjectItem*>(parentItem);
+        auto* childObjItem = static_cast<DocumentObjectItem*>(candidate);
+        if (!parentObjItem->object() || !childObjItem->object()) {
+            return ViewProviderDocumentObject::ChildRollbackState::Normal;
+        }
+        return parentObjItem->object()->getChildRollbackState(childObjItem->object()->getObject());
+    };
+
+    bool drawRollbackLine = false;
+    const auto selfState = stateForItem(item);
+    if (selfState == ViewProviderDocumentObject::ChildRollbackState::Boundary) {
+        bool hasVisibleChild = false;
+        if (item->isExpanded()) {
+            for (int i = 0; i < item->childCount(); ++i) {
+                if (!item->child(i)->isHidden()) {
+                    hasVisibleChild = true;
+                    break;
+                }
+            }
+        }
+        drawRollbackLine = !hasVisibleChild;
+    }
+    else if (QTreeWidgetItem* parentItem = item->parent();
+             stateForItem(parentItem) == ViewProviderDocumentObject::ChildRollbackState::Boundary
+             && parentItem->isExpanded()) {
+        // Draw the rollback bar after the boundary item's last visible child (e.g. Pad -> Sketch)
+        QTreeWidgetItem* lastVisibleChild = nullptr;
+        for (int i = parentItem->childCount() - 1; i >= 0; --i) {
+            if (!parentItem->child(i)->isHidden()) {
+                lastVisibleChild = parentItem->child(i);
+                break;
+            }
+        }
+        drawRollbackLine = (lastVisibleChild == item);
+    }
+
+    if (drawRollbackLine) {
+        painter->save();
+        const QColor bg = options.palette.color(QPalette::Base);
+        const QColor barColor = bg.lightness() < 128 ? QColor(56, 189, 248) : QColor(37, 99, 235);
+        const int y = options.rect.bottom() - 1;
+        painter->setPen(QPen(barColor, 2.5));
+        painter->drawLine(options.rect.left() + 4, y, options.rect.right() - 4, y);
+        painter->setBrush(barColor);
+        painter->setPen(Qt::NoPen);
+        painter->drawRoundedRect(QRect(options.rect.right() - 18, y - 3, 14, 6), 3, 3);
+        painter->restore();
+    }
 }
 
 void TreeWidget::slotNewDocument(const Gui::Document& Doc, bool isMainDoc)
@@ -6570,10 +6636,43 @@ void DocumentObjectItem::testStatus(bool resetStatus, QIcon& icon1, QIcon& icon2
 
 QVariant DocumentObjectItem::data(int column, int role) const
 {
-    if (column == 0 && role == Qt::ToolTipRole && object()) {
-        const QString tip = object()->getToolTip();
-        if (!tip.isEmpty()) {
-            return tip;
+    if (column == 0 && object()) {
+        if (role == Qt::ToolTipRole) {
+            const QString tip = object()->getToolTip();
+            if (!tip.isEmpty()) {
+                return tip;
+            }
+        }
+        else if (role == Qt::EditRole) {
+            // Preserve the raw persisted Label during inline rename, excluding transient prefixes
+            return QTreeWidgetItem::data(column, Qt::DisplayRole);
+        }
+        else if (role == Qt::DisplayRole || role == Qt::FontRole || role == Qt::ForegroundRole) {
+            QTreeWidgetItem* parentItem = parent();
+            if (parentItem && parentItem->type() == TreeWidget::ObjectType) {
+                auto* parentObjItem = static_cast<DocumentObjectItem*>(parentItem);
+                auto* parentVp = parentObjItem->object();
+                auto* childObj = object()->getObject();
+                if (parentVp && childObj) {
+                    if (role == Qt::DisplayRole) {
+                        const QString prefix = parentVp->getChildTreePrefix(childObj);
+                        if (!prefix.isEmpty()) {
+                            return prefix + QTreeWidgetItem::data(column, role).toString();
+                        }
+                    }
+                    else if (parentVp->getChildRollbackState(childObj)
+                             == ViewProviderDocumentObject::ChildRollbackState::RolledBack) {
+                        if (role == Qt::FontRole) {
+                            QFont f = QTreeWidgetItem::data(column, role).value<QFont>();
+                            f.setItalic(true);
+                            return f;
+                        }
+                        if (role == Qt::ForegroundRole && treeWidget()) {
+                            return treeWidget()->palette().brush(QPalette::Disabled, QPalette::Text);
+                        }
+                    }
+                }
+            }
         }
     }
     return QTreeWidgetItem::data(column, role);

@@ -167,6 +167,8 @@ SET(SketcherGui_SRCS
     StyleParameters.h
     TaskDlgEditSketch.cpp
     TaskDlgEditSketch.h
+    TaskEditSketchPlane.cpp
+    TaskEditSketchPlane.h
     ViewProviderPython.cpp
     ViewProviderPython.h
     ViewProviderSketchGeometryExtension.h

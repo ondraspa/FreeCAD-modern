@@ -28,6 +28,8 @@ set(Assembly_Scripts
     CommandInsertNewPart.py
     CommandSolveAssembly.py
     CommandCreateJoint.py
+    CommandCreateSmartMate.py
+    CommandInterference.py
     CommandCreateView.py
     CommandCreateSimulation.py
     CommandCreateSnapshot.py
@@ -62,6 +64,7 @@ SET(AssemblyTests_SRCS
     AssemblyTests/TestCommandCreateView.py
     AssemblyTests/TestCommandInsertLink.py
     AssemblyTests/TestSimulationExport.py
+    AssemblyTests/TestSmartMateAndInterference.py
     AssemblyTests/mocks/__init__.py
     AssemblyTests/mocks/MockGui.py
 )

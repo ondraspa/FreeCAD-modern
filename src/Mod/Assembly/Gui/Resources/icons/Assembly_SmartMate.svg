@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="smPaperclip" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="smBlock" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+  </defs>
+  <!-- Two mating part blocks -->
+  <rect x="7" y="34" width="22" height="20" rx="3" fill="url(#smBlock)" stroke="#1e293b" stroke-width="2.2"/>
+  <rect x="35" y="34" width="22" height="20" rx="3" fill="#93c5fd" stroke="#1e3a8a" stroke-width="2.2"/>
+  <!-- Mating seam accent -->
+  <line x1="32" y1="30" x2="32" y2="57" stroke="#f59e0b" stroke-width="2.4" stroke-dasharray="3,2"/>
+  <!-- SolidWorks-inspired Paperclip Mate Symbol -->
+  <path d="M 21 28 L 21 15 A 11 11 0 0 1 43 15 L 43 29 A 7 7 0 0 1 29 29 L 29 17 A 3.5 3.5 0 0 1 36 17 L 36 27"
+        fill="none" stroke="url(#smPaperclip)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

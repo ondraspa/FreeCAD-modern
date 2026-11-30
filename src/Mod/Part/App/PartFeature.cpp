@@ -23,10 +23,15 @@
  ***************************************************************************/
 
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <sstream>
 #include <Bnd_Box.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepClass_FaceClassifier.hxx>
 #include <TopoDS_Compound.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_Fuse.h>
 #include <Mod/Part/App/FCBRepAlgoAPI_Common.h>
@@ -47,7 +52,10 @@
 #include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Circ.hxx>
+#include <gp_Cylinder.hxx>
 #include <gp_Dir.hxx>
+#include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
 #include <GProp_GProps.hxx>
@@ -1452,7 +1460,18 @@ void Feature::onBeforeChange(const App::Property* prop)
         }
     }
     if (propShape) {
+        auto preserveGhost = [this](const std::string& key, const ElementCache& entry) {
+            if (!entry.shape.isNull() && entry.names.empty()) {
+                if (_missingGhostCache.size() >= 64) {
+                    _missingGhostCache.erase(_missingGhostCache.begin());
+                }
+                _missingGhostCache[key] = entry.shape;
+            }
+        };
         if (_elementCachePrefixMap.empty()) {
+            for (const auto& kv : _elementCache) {
+                preserveGhost(kv.first, kv.second);
+            }
             _elementCache.clear();
         }
         else {
@@ -1471,6 +1490,7 @@ void Feature::onBeforeChange(const App::Property* prop)
                     }
                 }
                 if (remove) {
+                    preserveGhost(it->first, it->second);
                     it = _elementCache.erase(it);
                 }
                 else {
@@ -1566,6 +1586,277 @@ void Feature::onChanged(const App::Property* prop)
     GeoFeature::onChanged(prop);
 }
 
+namespace
+{
+
+constexpr double kCarrierLinearTol = 1e-3;
+constexpr double kCarrierCosTol = 1.0 - 1e-4;
+
+gp_Dir orientedPlaneNormal(const TopoDS_Face& face, const gp_Pln& pln)
+{
+    gp_Dir dir = pln.Axis().Direction();
+    if (face.Orientation() == TopAbs_REVERSED) {
+        dir.Reverse();
+    }
+    return dir;
+}
+
+bool projectedAxialRange(const TopoDS_Shape& sub, const gp_Ax1& axis, double& minT, double& maxT)
+{
+    Bnd_Box box;
+    BRepBndLib::Add(sub, box);
+    if (box.IsVoid()) {
+        return false;
+    }
+    double xmin {}, ymin {}, zmin {}, xmax {}, ymax {}, zmax {};
+    box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+    const gp_Pnt orig = axis.Location();
+    const gp_Dir dir = axis.Direction();
+    minT = std::numeric_limits<double>::max();
+    maxT = std::numeric_limits<double>::lowest();
+    const double xs[2] = {xmin, xmax};
+    const double ys[2] = {ymin, ymax};
+    const double zs[2] = {zmin, zmax};
+    for (double x : xs) {
+        for (double y : ys) {
+            for (double z : zs) {
+                const double t = gp_Vec(orig, gp_Pnt(x, y, z)).Dot(gp_Vec(dir));
+                minT = std::min(minT, t);
+                maxT = std::max(maxT, t);
+            }
+        }
+    }
+    return minT <= maxT;
+}
+
+/// Tier-2 deterministic carrier-geometry recovery for trimmed, notched, or split faces/edges
+/// whose vertices changed enough to miss shared-vertex matching.
+/// Strictly requires a unique valid match; returns empty on any ambiguity.
+std::vector<std::string> searchByCarrierGeometry(const TopoShape& shape, const TopoShape& element)
+{
+    if (shape.isNull() || element.isNull()) {
+        return {};
+    }
+
+    const TopoDS_Shape& oldDs = element.getShape();
+    const TopAbs_ShapeEnum shapeType = oldDs.ShapeType();
+
+    if (shapeType == TopAbs_FACE) {
+        const TopoDS_Face oldFace = TopoDS::Face(oldDs);
+        BRepAdaptor_Surface oldSurf(oldFace, true);
+        const GeomAbs_SurfaceType surfType = oldSurf.GetType();
+
+        TopTools_IndexedMapOfShape faceMap;
+        TopExp::MapShapes(shape.getShape(), TopAbs_FACE, faceMap);
+
+        if (surfType == GeomAbs_Plane) {
+            const gp_Pln oldPln = oldSurf.Plane();
+            const gp_Dir oldNorm = orientedPlaneNormal(oldFace, oldPln);
+            Bnd_Box oldBox;
+            BRepBndLib::Add(oldFace, oldBox);
+            if (oldBox.IsVoid()) {
+                return {};
+            }
+            const double margin = std::max(0.5, 0.05 * std::sqrt(oldBox.SquareExtent()));
+            oldBox.Enlarge(margin);
+
+            GProp_GProps oldProps;
+            BRepGProp::SurfaceProperties(oldFace, oldProps);
+            const gp_Pnt oldCom = oldProps.CentreOfMass();
+
+            std::vector<std::pair<std::string, TopoDS_Face>> candidates;
+            for (int i = 1; i <= faceMap.Extent(); ++i) {
+                const TopoDS_Face candFace = TopoDS::Face(faceMap.FindKey(i));
+                BRepAdaptor_Surface candSurf(candFace, true);
+                if (candSurf.GetType() != GeomAbs_Plane) {
+                    continue;
+                }
+                const gp_Pln candPln = candSurf.Plane();
+                const gp_Dir candNorm = orientedPlaneNormal(candFace, candPln);
+                if (oldNorm.Dot(candNorm) < kCarrierCosTol) {
+                    continue;
+                }
+                if (oldPln.Distance(candPln.Location()) > kCarrierLinearTol) {
+                    continue;
+                }
+                Bnd_Box candBox;
+                BRepBndLib::Add(candFace, candBox);
+                if (candBox.IsVoid() || oldBox.IsOut(candBox)) {
+                    continue;
+                }
+                candidates.emplace_back("Face" + std::to_string(i), candFace);
+            }
+
+            if (candidates.size() == 1) {
+                return {candidates.front().first};
+            }
+            if (candidates.size() > 1) {
+                // Tie-breaker for a face split into coplanar islands: succeed only if
+                // exactly one fragment strictly contains the old face's center of mass.
+                std::vector<std::string> comMatches;
+                for (const auto& [name, candFace] : candidates) {
+                    BRepClass_FaceClassifier clf(candFace, oldCom, kCarrierLinearTol);
+                    if (clf.State() == TopAbs_IN || clf.State() == TopAbs_ON) {
+                        comMatches.push_back(name);
+                    }
+                }
+                if (comMatches.size() == 1) {
+                    return comMatches;
+                }
+            }
+            return {};
+        }
+
+        if (surfType == GeomAbs_Cylinder) {
+            const gp_Cylinder oldCyl = oldSurf.Cylinder();
+            const gp_Ax1 oldAxis = oldCyl.Axis();
+            const gp_Lin oldAxisLine(oldAxis);
+            const double oldRadius = oldCyl.Radius();
+            const bool oldOutward = (oldCyl.Direct() == (oldFace.Orientation() == TopAbs_FORWARD));
+            double oldMinT {}, oldMaxT {};
+            if (!projectedAxialRange(oldFace, oldAxis, oldMinT, oldMaxT)) {
+                return {};
+            }
+
+            std::vector<std::string> candidates;
+            for (int i = 1; i <= faceMap.Extent(); ++i) {
+                const TopoDS_Face candFace = TopoDS::Face(faceMap.FindKey(i));
+                BRepAdaptor_Surface candSurf(candFace, true);
+                if (candSurf.GetType() != GeomAbs_Cylinder) {
+                    continue;
+                }
+                const gp_Cylinder candCyl = candSurf.Cylinder();
+                const gp_Ax1 candAxis = candCyl.Axis();
+                if (std::abs(oldAxis.Direction().Dot(candAxis.Direction())) < kCarrierCosTol) {
+                    continue;
+                }
+                if (oldAxisLine.Distance(candAxis.Location()) > kCarrierLinearTol) {
+                    continue;
+                }
+                if (std::abs(oldRadius - candCyl.Radius()) > kCarrierLinearTol) {
+                    continue;
+                }
+                const bool candOutward
+                    = (candCyl.Direct() == (candFace.Orientation() == TopAbs_FORWARD));
+                if (oldOutward != candOutward) {
+                    continue;
+                }
+                double candMinT {}, candMaxT {};
+                if (!projectedAxialRange(candFace, oldAxis, candMinT, candMaxT)) {
+                    continue;
+                }
+                if (std::min(oldMaxT, candMaxT) < std::max(oldMinT, candMinT) - kCarrierLinearTol) {
+                    continue;
+                }
+                candidates.push_back("Face" + std::to_string(i));
+            }
+            if (candidates.size() == 1) {
+                return candidates;
+            }
+            return {};
+        }
+
+        return {};
+    }
+
+    if (shapeType == TopAbs_EDGE) {
+        const TopoDS_Edge oldEdge = TopoDS::Edge(oldDs);
+        if (BRep_Tool::Degenerated(oldEdge)) {
+            return {};
+        }
+        BRepAdaptor_Curve oldCurve(oldEdge);
+        const GeomAbs_CurveType curveType = oldCurve.GetType();
+
+        TopTools_IndexedMapOfShape edgeMap;
+        TopExp::MapShapes(shape.getShape(), TopAbs_EDGE, edgeMap);
+
+        if (curveType == GeomAbs_Line) {
+            const gp_Lin oldLin = oldCurve.Line();
+            const gp_Pnt oldP1 = oldCurve.Value(oldCurve.FirstParameter());
+            const gp_Pnt oldP2 = oldCurve.Value(oldCurve.LastParameter());
+            const double oldT1 = gp_Vec(oldLin.Location(), oldP1).Dot(gp_Vec(oldLin.Direction()));
+            const double oldT2 = gp_Vec(oldLin.Location(), oldP2).Dot(gp_Vec(oldLin.Direction()));
+            const double oldMinT = std::min(oldT1, oldT2);
+            const double oldMaxT = std::max(oldT1, oldT2);
+
+            std::vector<std::string> candidates;
+            for (int i = 1; i <= edgeMap.Extent(); ++i) {
+                const TopoDS_Edge candEdge = TopoDS::Edge(edgeMap.FindKey(i));
+                if (BRep_Tool::Degenerated(candEdge)) {
+                    continue;
+                }
+                BRepAdaptor_Curve candCurve(candEdge);
+                if (candCurve.GetType() != GeomAbs_Line) {
+                    continue;
+                }
+                const gp_Lin candLin = candCurve.Line();
+                if (std::abs(oldLin.Direction().Dot(candLin.Direction())) < kCarrierCosTol) {
+                    continue;
+                }
+                const gp_Pnt candP1 = candCurve.Value(candCurve.FirstParameter());
+                const gp_Pnt candP2 = candCurve.Value(candCurve.LastParameter());
+                if (oldLin.Distance(candP1) > kCarrierLinearTol
+                    || oldLin.Distance(candP2) > kCarrierLinearTol) {
+                    continue;
+                }
+                const double candT1
+                    = gp_Vec(oldLin.Location(), candP1).Dot(gp_Vec(oldLin.Direction()));
+                const double candT2
+                    = gp_Vec(oldLin.Location(), candP2).Dot(gp_Vec(oldLin.Direction()));
+                const double candMinT = std::min(candT1, candT2);
+                const double candMaxT = std::max(candT1, candT2);
+                // Require strictly positive 1D overlap so corner-touching segments do not match
+                if (std::min(oldMaxT, candMaxT) <= std::max(oldMinT, candMinT) + 1e-4) {
+                    continue;
+                }
+                candidates.push_back("Edge" + std::to_string(i));
+            }
+            if (candidates.size() == 1) {
+                return candidates;
+            }
+            return {};
+        }
+
+        if (curveType == GeomAbs_Circle) {
+            const gp_Circ oldCirc = oldCurve.Circle();
+            const gp_Pnt oldCenter = oldCirc.Location();
+            const gp_Dir oldAxisDir = oldCirc.Axis().Direction();
+            const double oldRadius = oldCirc.Radius();
+
+            std::vector<std::string> candidates;
+            for (int i = 1; i <= edgeMap.Extent(); ++i) {
+                const TopoDS_Edge candEdge = TopoDS::Edge(edgeMap.FindKey(i));
+                if (BRep_Tool::Degenerated(candEdge)) {
+                    continue;
+                }
+                BRepAdaptor_Curve candCurve(candEdge);
+                if (candCurve.GetType() != GeomAbs_Circle) {
+                    continue;
+                }
+                const gp_Circ candCirc = candCurve.Circle();
+                if (std::abs(oldAxisDir.Dot(candCirc.Axis().Direction())) < kCarrierCosTol) {
+                    continue;
+                }
+                if (oldCenter.Distance(candCirc.Location()) > kCarrierLinearTol) {
+                    continue;
+                }
+                if (std::abs(oldRadius - candCirc.Radius()) > kCarrierLinearTol) {
+                    continue;
+                }
+                candidates.push_back("Edge" + std::to_string(i));
+            }
+            if (candidates.size() == 1) {
+                return candidates;
+            }
+            return {};
+        }
+    }
+
+    return {};
+}
+
+}  // namespace
+
 /// Find the nearest match for an element that has "drifted" from its expected location. Still has
 /// a tolerance cap internally to prevent it from going totally off the rails: the element really
 /// might just be gone.
@@ -1579,36 +1870,34 @@ static std::vector<std::string> searchDriftedElement(
     Bnd_Box bounds;
     BRepBndLib::Add(element.getShape(), bounds);
     const double absoluteToleranceCap = relativeToleranceCap * std::sqrt(bounds.SquareExtent());
-    if (absoluteToleranceCap < startTolerance) {
-        // For example, for a lone vertex we are going to just give up because there's no reasonable
-        // tolerance we can use.
-        return {};
-    }
-    double tolerance = startTolerance;
-    while (tolerance <= absoluteToleranceCap) {
-        std::vector<std::string> names;
-        shape.findSubShapesWithSharedVertex(element, &names, Data::SearchOptions(), tolerance);
-        if (names.size() == 1) {
-            return names;
-        }
-        if (names.size() > 1) {
-            // We overshot... as a tiebreaker, add in the actual geometry check
-            names.clear();
-            shape.findSubShapesWithSharedVertex(
-                element,
-                &names,
-                Data::SearchOption::CheckGeometry,
-                tolerance
-            );
+    if (absoluteToleranceCap >= startTolerance) {
+        double tolerance = startTolerance;
+        while (tolerance <= absoluteToleranceCap) {
+            std::vector<std::string> names;
+            shape.findSubShapesWithSharedVertex(element, &names, Data::SearchOptions(), tolerance);
             if (names.size() == 1) {
                 return names;
             }
-            return {};  // Womp womp. TODO: maybe try bisecting the tolerance??
+            if (names.size() > 1) {
+                // We overshot... as a tiebreaker, add in the actual geometry check
+                names.clear();
+                shape.findSubShapesWithSharedVertex(
+                    element,
+                    &names,
+                    Data::SearchOption::CheckGeometry,
+                    tolerance
+                );
+                if (names.size() == 1) {
+                    return names;
+                }
+                break;
+            }
+            constexpr double toleranceStep = 2.0;  // Double each time
+            tolerance *= toleranceStep;
         }
-        constexpr double toleranceStep = 2.0;  // Double each time
-        tolerance *= toleranceStep;
     }
-    return {};
+    // Tier-2 deterministic carrier-geometry fallback for trimmed/notched faces and edges
+    return searchByCarrierGeometry(shape, element);
 }
 
 const std::vector<std::string>& Feature::searchElementCache(
@@ -1658,6 +1947,40 @@ const std::vector<std::string>& Feature::searchElementCache(
         }
     }
     return it->second.names;
+}
+
+TopoShape Feature::getCachedElementShape(const char* element) const
+{
+    if (!element || !element[0]) {
+        return {};
+    }
+    std::string key(element);
+    const std::string missingPrefix(Data::MISSING_PREFIX);
+    if (!missingPrefix.empty() && boost::starts_with(key, missingPrefix)) {
+        key.erase(0, missingPrefix.size());
+    }
+    if (const char* tail = Data::findElementName(key.c_str()); tail && tail[0]) {
+        std::string tailKey(tail);
+        if (!missingPrefix.empty() && boost::starts_with(tailKey, missingPrefix)) {
+            tailKey.erase(0, missingPrefix.size());
+        }
+        if (auto it = _elementCache.find(tailKey);
+            it != _elementCache.end() && !it->second.shape.isNull()) {
+            return it->second.shape;
+        }
+        if (auto it = _missingGhostCache.find(tailKey);
+            it != _missingGhostCache.end() && !it->second.isNull()) {
+            return it->second;
+        }
+    }
+    if (auto it = _elementCache.find(key); it != _elementCache.end() && !it->second.shape.isNull()) {
+        return it->second.shape;
+    }
+    if (auto it = _missingGhostCache.find(key);
+        it != _missingGhostCache.end() && !it->second.isNull()) {
+        return it->second;
+    }
+    return {};
 }
 
 TopLoc_Location Feature::getLocation() const

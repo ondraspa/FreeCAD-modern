@@ -91,7 +91,10 @@ void Workbench::setupContextMenu(const char* recipient, Gui::MenuItem* item) con
             && (feature->isDerivedFrom<PartDesign::Feature>()
                 || (feature->isDerivedFrom<Part::Feature>()
                     && body->BaseFeature.getValue() == feature))) {
-            *item << "PartDesign_MoveTip";
+            *item << "PartDesign_MoveTip"
+                  << "PartDesign_RollbackStepBack"
+                  << "PartDesign_RollbackStepForward"
+                  << "PartDesign_RollbackToEnd";
         }
 
         if (strcmp(recipient, "Tree") == 0) {
@@ -99,7 +102,10 @@ void Workbench::setupContextMenu(const char* recipient, Gui::MenuItem* item) con
 
             if (activeView) {
                 if (feature && feature->isDerivedFrom<PartDesign::Body>()) {
-                    *item << "Std_ToggleFreeze";
+                    *item << "PartDesign_RollbackStepBack"
+                          << "PartDesign_RollbackStepForward"
+                          << "PartDesign_RollbackToEnd"
+                          << "Std_ToggleFreeze";
                 }
 
                 if (activeView->getAppDocument()->countObjectsOfType<PartDesign::Body>() > 0) {

@@ -88,5 +88,6 @@
         <file>icons/Part_Detached.svg</file>
         <file>icons/Part_LinearPattern_extent.svg</file>
         <file>icons/Part_LinearPattern_spacing.svg</file>
+        <file>icons/Part_RepairReferences.svg</file>
     </qresource>
 </RCC>

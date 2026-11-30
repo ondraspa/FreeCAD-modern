@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Component cube -->
+  <polygon points="10,20 26,11 42,20 42,38 26,47 10,38" fill="#93c5fd" stroke="#1e3a8a" stroke-width="2.2" stroke-linejoin="round"/>
+  <polyline points="10,20 26,29 42,20" fill="none" stroke="#1e3a8a" stroke-width="2"/>
+  <line x1="26" y1="29" x2="26" y2="47" stroke="#1e3a8a" stroke-width="2"/>
+  <!-- Magnifying lens / list badge -->
+  <circle cx="44" cy="43" r="13" fill="#f8fafc" stroke="#2563eb" stroke-width="3"/>
+  <line x1="38" y1="39" x2="50" y2="39" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="38" y1="43.5" x2="50" y2="43.5" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round"/>
+  <line x1="38" y1="48" x2="46" y2="48" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

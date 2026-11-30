@@ -172,6 +172,7 @@ void ContextActionRegistry::registerDefaultRules()
         .priority = 35,
         .commands = {
             "Std_Edit",
+            "Sketcher_EditSketchPlane",
             "Std_AlignToSelection",
             "PartDesign_Pad",
             "PartDesign_Pocket",
@@ -254,14 +255,14 @@ void ContextActionRegistry::registerDefaultRules()
     registerShortcutBar(ShortcutBarContext {
         .contextId = "Assembly",
         .commands = {
+            "Assembly_SmartMate",
             "Assembly_Insert",
             "Assembly_ToggleGrounded",
+            "Assembly_ViewMates",
+            "Assembly_InterferenceDetection",
             "Assembly_CreateJointFixed",
             "Assembly_CreateJointRevolute",
-            "Assembly_CreateJointCylindrical",
-            "Assembly_CreateJointSlider",
             "Assembly_CreateBom",
-            "Std_Measure",
         },
     });
 

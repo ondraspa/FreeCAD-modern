@@ -22,6 +22,7 @@
 import re
 import os
 import FreeCAD as App
+import Part
 
 from PySide.QtCore import QT_TRANSLATE_NOOP
 
@@ -33,6 +34,8 @@ if App.GuiUp:
 import UtilsAssembly
 import Preferences
 import CommandCreateJoint
+
+translate = App.Qt.translate
 
 __title__ = "Assembly Command Insert Component"
 __author__ = "Ondsel"
@@ -335,23 +338,48 @@ class TaskAssemblyInsertLink(QtCore.QObject):
     def openFiles(self):
         selected_files, _ = QtGui.QFileDialog.getOpenFileNames(
             None,
-            "Select FreeCAD documents to import parts from",
+            translate("Assembly", "Select CAD files to insert into assembly"),
             "",
-            "Supported Formats (*.FCStd *.fcstd);;All files (*)",
+            "CAD Files (*.FCStd *.fcstd *.step *.stp *.STEP *.STP *.iges *.igs *.IGES *.IGS *.brep *.brp);;FreeCAD (*.FCStd *.fcstd);;STEP (*.step *.stp);;IGES (*.iges *.igs);;All files (*)",
         )
 
         for filename in selected_files:
+            lower = filename.lower()
             requested_file = os.path.split(filename)[1]
-            import_doc_is_open = any(
-                requested_file == os.path.split(doc.FileName)[1]
-                for doc in App.listDocuments().values()
-            )
-
-            if not import_doc_is_open:
-                if filename.lower().endswith(".fcstd"):
+            if lower.endswith(".fcstd"):
+                import_doc_is_open = any(
+                    requested_file == os.path.split(doc.FileName)[1]
+                    for doc in App.listDocuments().values()
+                )
+                if not import_doc_is_open:
                     App.openDocument(filename, True)
                     App.setActiveDocument(self.doc.Name)
                     self.buildPartList()
+            elif lower.endswith((".step", ".stp", ".iges", ".igs", ".brep", ".brp")):
+                before_names = {obj.Name for obj in self.doc.Objects}
+                try:
+                    if lower.endswith((".brep", ".brp")):
+                        Part.insert(filename, self.doc.Name)
+                    else:
+                        import ImportGui
+
+                        ImportGui.insert(filename, self.doc.Name)
+                except Exception as exc:
+                    App.Console.PrintError(f"Failed to import '{filename}': {exc}\n")
+                    continue
+
+                new_roots = [
+                    obj
+                    for obj in self.doc.Objects
+                    if obj.Name not in before_names and not obj.InList
+                ]
+                for root_obj in new_roots:
+                    try:
+                        self.assembly.addObject(root_obj)
+                    except Exception:
+                        pass
+                self.doc.recompute()
+                self.buildPartList()
 
     def onItemClicked(self, item):
         selectedPart = item.data(0, QtCore.Qt.UserRole)

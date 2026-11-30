@@ -39,6 +39,9 @@
         <file>panels/TaskAssemblyCreateSimulation.ui</file>
         <file>preferences/Assembly.ui</file>
         <file>icons/Assembly_CreateJointDistance.svg</file>
+        <file>icons/Assembly_SmartMate.svg</file>
+        <file>icons/Assembly_InterferenceDetection.svg</file>
+        <file>icons/Assembly_ViewMates.svg</file>
         <file>icons/AssemblyWorkbench.svg</file>
     </qresource>
 </RCC>

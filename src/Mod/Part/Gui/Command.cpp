@@ -70,6 +70,7 @@
 #include "SectionCutting.h"
 #include "TaskCheckGeometry.h"
 #include "TaskLoft.h"
+#include "TaskRepairReferences.h"
 #include "TaskShapeBuilder.h"
 #include "TaskSweep.h"
 #include "ViewProvider.h"
@@ -2999,6 +3000,39 @@ public:
         return hasActiveDocument();
     }
 };
+//===========================================================================
+// Part_RepairReferences (What's Wrong? / Repair References)
+//===========================================================================
+DEF_STD_CMD_A(CmdPartRepairReferences)
+
+CmdPartRepairReferences::CmdPartRepairReferences()
+    : Command("Part_RepairReferences")
+{
+    sAppModule = "Part";
+    sGroup = QT_TR_NOOP("Part");
+    sMenuText = QT_TR_NOOP("What's Wrong?");
+    sToolTipText = QT_TR_NOOP(
+        "What's Wrong? / Repair References — inspects broken features and missing references (?Face/?Edge/?Vertex) with 3D ghost overlays and click-to-replace repair"
+    );
+    sWhatsThis = "Part_RepairReferences";
+    sStatusTip = sToolTipText;
+    sPixmap = "Part_RepairReferences";
+}
+
+void CmdPartRepairReferences::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    App::Document* doc = App::GetApplication().getActiveDocument();
+    if (!doc) {
+        return;
+    }
+    Gui::Control().showDialog(new PartGui::TaskDlgRepairReferences(doc));
+}
+
+bool CmdPartRepairReferences::isActive()
+{
+    return hasActiveDocument() && !Gui::Control().activeDialog();
+}
 //---------------------------------------------------------------
 
 void CreatePartCommands()
@@ -3040,6 +3074,7 @@ void CreatePartCommands()
     rcCmdMgr.addCommand(new CmdPartCompOffset());
     rcCmdMgr.addCommand(new CmdPartThickness());
     rcCmdMgr.addCommand(new CmdCheckGeometry());
+    rcCmdMgr.addCommand(new CmdPartRepairReferences());
     rcCmdMgr.addCommand(new CmdColorPerFace());
     rcCmdMgr.addCommand(new CmdBoxSelection());
     rcCmdMgr.addCommand(new CmdPartProjectionOnSurface());

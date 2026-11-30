@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include <cmath>
 #include <gtest/gtest.h>
 
 #include <boost/core/ignore_unused.hpp>
+#include <App/FeaturePython.h>
+#include <App/PropertyLinks.h>
 #include "Mod/Part/App/FeaturePartCommon.h"
 #include <src/App/InitApplication.h>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include "PartTestHelpers.h"
 #include "App/MappedElement.h"
 #include <Base/Interpreter.h>
@@ -237,4 +241,90 @@ TEST_F(FeaturePartTest, getComplexElementTypes)
     EXPECT_STREQ(types[0], "Face");
     EXPECT_STREQ(types[1], "Edge");
     EXPECT_STREQ(types[2], "Vertex");
+}
+
+TEST_F(FeaturePartTest, tier2CarrierGeometryRecoversUniqueTrimmedFaceAndRejectsAmbiguousSplitEdge)
+{
+    // Build a 20x20x10 block in a Part::Feature and link to its top Face (z=10) and top Edge (y=0,z=10)
+    auto* baseFeat = _doc->addObject<Part::Feature>("CarrierBase");
+    Part::TopoShape initialBox(BRepPrimAPI_MakeBox(20.0, 20.0, 10.0).Shape(), 1);
+    baseFeat->Shape.setValue(initialBox);
+
+    // Find top planar face (z=10) and top front edge (y=0, z=10, x in [0, 20])
+    std::string topFaceName;
+    std::string frontTopEdgeName;
+    for (unsigned long i = 1; i <= initialBox.countSubShapes(TopAbs_FACE); ++i) {
+        const auto face = initialBox.getSubTopoShape(TopAbs_FACE, i);
+        const auto bb = face.getBoundBox();
+        if (std::abs(bb.MinZ - 10.0) < 1e-4 && std::abs(bb.MaxZ - 10.0) < 1e-4) {
+            topFaceName = "Face" + std::to_string(i);
+            break;
+        }
+    }
+    for (unsigned long i = 1; i <= initialBox.countSubShapes(TopAbs_EDGE); ++i) {
+        const auto edge = initialBox.getSubTopoShape(TopAbs_EDGE, i);
+        const auto bb = edge.getBoundBox();
+        if (std::abs(bb.MinZ - 10.0) < 1e-4 && std::abs(bb.MaxZ - 10.0) < 1e-4
+            && std::abs(bb.MinY) < 1e-4 && std::abs(bb.MaxY) < 1e-4
+            && std::abs(bb.MaxX - 20.0) < 1e-4) {
+            frontTopEdgeName = "Edge" + std::to_string(i);
+            break;
+        }
+    }
+    ASSERT_FALSE(topFaceName.empty());
+    ASSERT_FALSE(frontTopEdgeName.empty());
+
+    // Create a downstream link referencing both elements so Feature::onBeforeChange caches them
+    auto* linkObj = _doc->addObject<Part::Feature>("RefHolder");
+    auto* linkProp = static_cast<App::PropertyLinkSub*>(
+        linkObj->addDynamicProperty("App::PropertyLinkSub", "Refs")
+    );
+    ASSERT_NE(linkProp, nullptr);
+    linkProp->setValue(baseFeat, {topFaceName, frontTopEdgeName});
+
+    // Case 1: Trim all 4 corners on X/Y (shifting vertices well past 0.1% drift) while keeping z=10 plane
+    // and trimming frontTopEdge at one end (x in [4, 16]) -> unique carrier match for BOTH face and edge!
+    Part::TopoShape trimmedBox(BRepPrimAPI_MakeBox(12.0, 12.0, 10.0).Shape(), 2);
+    Base::Matrix4D mat;
+    mat.move(4.0, 0.0, 0.0);
+    trimmedBox.transformShape(mat, true);
+    baseFeat->Shape.setValue(trimmedBox);
+
+    const auto faceMatches = baseFeat->searchElementCache(
+        topFaceName,
+        Data::SearchOption::AdaptiveTolerance
+    );
+    EXPECT_EQ(faceMatches.size(), 1);
+
+    const auto edgeMatches = baseFeat->searchElementCache(
+        frontTopEdgeName,
+        Data::SearchOption::AdaptiveTolerance
+    );
+    EXPECT_EQ(edgeMatches.size(), 1);
+
+    // Cached ghost shape should remain accessible even when queried with missing '?' prefix
+    const auto ghostFace = baseFeat->getCachedElementShape(("?" + topFaceName).c_str());
+    EXPECT_FALSE(ghostFace.isNull());
+
+    // Case 2 (Negative ambiguity test): Split frontTopEdge in the middle into TWO collinear overlapping
+    // segments [0, 8] and [12, 20] by cutting a central notch -> MUST reject and return empty!
+    baseFeat->Shape.setValue(initialBox);
+    linkProp->setValue(baseFeat, {frontTopEdgeName});
+
+    Part::TopoShape notch(BRepPrimAPI_MakeBox(4.0, 8.0, 10.0).Shape(), 3);
+    Base::Matrix4D notchMat;
+    notchMat.move(8.0, -1.0, 0.0);
+    notch.transformShape(notchMat, true);
+    Part::TopoShape notched = initialBox.makeElementCut(notch.getShape());
+    baseFeat->Shape.setValue(notched);
+
+    const auto ambiguousEdgeMatches = baseFeat->searchElementCache(
+        frontTopEdgeName,
+        Data::SearchOption::AdaptiveTolerance
+    );
+    EXPECT_TRUE(ambiguousEdgeMatches.empty());
+
+    // Ghost edge must be preserved for 3D Reference Repair preview
+    const auto ghostEdge = baseFeat->getCachedElementShape(("?" + frontTopEdgeName).c_str());
+    EXPECT_FALSE(ghostEdge.isNull());
 }

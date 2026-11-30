@@ -34,8 +34,10 @@
 
 
 class QAction;
+class QCheckBox;
 class QListWidget;
 class QListWidgetItem;
+class QPushButton;
 
 namespace Part
 {
@@ -82,10 +84,17 @@ protected Q_SLOTS:
     virtual void onRefDeleted() = 0;
     void createDeleteAction(QListWidget* parentList);
     void createAddAllEdgesAction(QListWidget* parentList);
+    void setupSolidWorksHelpers(QListWidget* parentList);
+    void highlightMissingReferences(QListWidget* parentList);
+    void removeMissingReferences(QListWidget* parentList);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void referenceSelected(const Gui::SelectionChanges& msg, QListWidget* widget);
+    std::vector<std::string> collectTangentEdgeChain(
+        const Part::TopoShape& topoShape,
+        const std::string& seedEdgeName
+    ) const;
     bool wasDoubleClicked = false;
     void keyPressEvent(QKeyEvent* ke) override;
     void hideOnError();
@@ -131,6 +140,8 @@ protected:
     QWidget* proxy;
     QAction* deleteAction;
     QAction* addAllEdgesAction;
+    QCheckBox* tangentPropagationCheck {nullptr};
+    QPushButton* removeMissingButton {nullptr};
 
     /// Allow face selection
     bool allowFaces;

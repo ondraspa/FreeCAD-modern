@@ -78,6 +78,9 @@ public:
     /// unify children visuals
     void onChanged(const App::Property* prop) override;
 
+    /// SolidWorks-style Model Tree rollback bar boundary and rolled-back child state
+    ChildRollbackState getChildRollbackState(const App::DocumentObject* child) const override;
+
     /**
      * Return the bounding box of visible features
      * @note datums are counted as their base point only

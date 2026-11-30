@@ -4149,6 +4149,13 @@ void ViewProviderSketch::setupContextMenu(QMenu* menu, QObject* receiver, const 
 {
     QAction* act = menu->addAction(tr("Edit Sketch"), receiver, member);
     act->setData(QVariant((int)ViewProvider::Default));
+    QAction* planeAct = menu->addAction(
+        Gui::BitmapFactory().iconFromTheme("Sketcher_MapSketch"),
+        tr("Edit Sketch Plane")
+    );
+    QObject::connect(planeAct, &QAction::triggered, menu, []() {
+        Gui::Application::Instance->commandManager().runCommandByName("Sketcher_EditSketchPlane");
+    });
     // Call the extensions
     ViewProvider::setupContextMenu(menu, receiver, member);
 }

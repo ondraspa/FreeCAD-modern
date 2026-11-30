@@ -107,6 +107,8 @@ TaskChamferParameters::TaskChamferParameters(ViewProviderDressUp* DressUpView, Q
     connect(addAllEdgesAction, &QAction::triggered,
             this, &TaskChamferParameters::onAddAllEdges);
 
+    setupSolidWorksHelpers(ui->listWidgetReferences);
+
     connect(ui->listWidgetReferences, &QListWidget::currentItemChanged,
             this, &TaskChamferParameters::setSelection);
     connect(ui->listWidgetReferences, &QListWidget::itemClicked,

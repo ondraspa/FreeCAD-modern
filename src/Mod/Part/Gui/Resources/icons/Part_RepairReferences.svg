@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Warning triangle -->
+  <path d="M 30 9 L 54 51 A 3 3 0 0 1 51.4 55.5 L 8.6 55.5 A 3 3 0 0 1 6 51 L 27.4 9 A 3 3 0 0 1 30 9 Z"
+        fill="#fef08a" stroke="#b45309" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Wrench / repair badge overlay -->
+  <circle cx="46" cy="46" r="13" fill="#2563eb" stroke="#1e3a8a" stroke-width="2.4"/>
+  <path d="M 41.5 41.5 L 50.5 50.5 M 44.5 39.5 A 4.5 4.5 0 0 0 39.5 44.5"
+        fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <!-- Exclamation mark inside triangle -->
+  <line x1="29" y1="22" x2="29" y2="37" stroke="#92400e" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="29" cy="44.5" r="2.6" fill="#92400e"/>
+</svg>

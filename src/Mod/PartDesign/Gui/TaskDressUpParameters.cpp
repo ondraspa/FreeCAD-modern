@@ -23,14 +23,33 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <set>
 #include <string_view>
 
+#include <BRepAdaptor_Curve.hxx>
+#include <BRep_Tool.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Vec.hxx>
+
 #include <QAction>
+#include <QCheckBox>
+#include <QHBoxLayout>
 #include <QListWidgetItem>
+#include <QPushButton>
 
 #include <App/Application.h>
 #include <App/Document.h>
 #include <App/DocumentObject.h>
+#include <App/ElementNamingUtils.h>
 #include <App/Transactions.h>
 #include <Gui/Command.h>
 #include <Gui/Selection/Selection.h>
@@ -39,10 +58,6 @@
 #include <Mod/PartDesign/Gui/ReferenceSelection.h>
 
 #include "TaskDressUpParameters.h"
-
-#include "TopExp_Explorer.hxx"
-#include "TopTools_IndexedDataMapOfShapeListOfShape.hxx"
-#include "TopTools_IndexedMapOfShape.hxx"
 
 FC_LOG_LEVEL_INIT("PartDesign", true, true)
 
@@ -220,17 +235,37 @@ void TaskDressUpParameters::referenceSelected(const SelectionChanges& msg, QList
         }
     }
 
-    // normal face/edge selection
-    if (const auto f = std::ranges::find(refs, subName); f != refs.end()) {
-        refs.erase(f);
-        removeItemFromListWidget(widget, msg.pSubName);
+    // normal face/edge selection (with optional SolidWorks-style tangent edge propagation)
+    const std::string subNameStr(subName);
+    std::vector<std::string> targets;
+    if (allowEdges && subName.starts_with("Edge") && tangentPropagationCheck
+        && tangentPropagationCheck->isChecked()) {
+        if (const Part::Feature* base = getBase()) {
+            targets = collectTangentEdgeChain(base->Shape.getShape(), subNameStr);
+        }
     }
-    else {
-        refs.emplace_back(subName);
-        widget->addItem(QString::fromStdString(msg.pSubName));
+    if (targets.empty()) {
+        targets.push_back(subNameStr);
+    }
+
+    const bool removing = (std::ranges::find(refs, subName) != refs.end());
+    for (const auto& target : targets) {
+        if (removing) {
+            if (const auto f = std::ranges::find(refs, target); f != refs.end()) {
+                refs.erase(f);
+                removeItemFromListWidget(widget, target.c_str());
+            }
+        }
+        else {
+            if (std::ranges::find(refs, target) == refs.end()) {
+                refs.emplace_back(target);
+                widget->addItem(QString::fromStdString(target));
+            }
+        }
     }
 
     updateFeature(pcDressUp, refs);
+    highlightMissingReferences(widget);
 }
 
 void TaskDressUpParameters::convertSelectionToSolids(
@@ -629,6 +664,224 @@ void TaskDressUpParameters::createDeleteAction(QListWidget* parentList)
     parentList->addAction(deleteAction);
     parentList->setContextMenuPolicy(Qt::ActionsContextMenu);
     parentList->installEventFilter(this);
+}
+
+void TaskDressUpParameters::setupSolidWorksHelpers(QListWidget* parentList)
+{
+    if (!parentList || !groupLayout()) {
+        return;
+    }
+
+    auto* bar = new QWidget(this);
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(0, 2, 0, 0);
+    row->setSpacing(6);
+
+    tangentPropagationCheck = new QCheckBox(tr("Tangent propagation"), bar);
+    tangentPropagationCheck->setChecked(true);
+    tangentPropagationCheck->setToolTip(
+        tr("Automatically extends edge selection along smooth tangent-connected sharp edges")
+    );
+    row->addWidget(tangentPropagationCheck);
+
+    row->addStretch(1);
+
+    removeMissingButton = new QPushButton(tr("Remove Missing"), bar);
+    removeMissingButton->setToolTip(
+        tr("Removes unresolved ?Edge/?Face entries so valid edges can recompute immediately")
+    );
+    removeMissingButton->setStyleSheet(QStringLiteral("color: #dc2626; font-weight: 600;"));
+    removeMissingButton->setVisible(false);
+    connect(removeMissingButton, &QPushButton::clicked, this, [this, parentList]() {
+        removeMissingReferences(parentList);
+    });
+    row->addWidget(removeMissingButton);
+
+    groupLayout()->addWidget(bar);
+    highlightMissingReferences(parentList);
+}
+
+void TaskDressUpParameters::highlightMissingReferences(QListWidget* parentList)
+{
+    if (!parentList) {
+        return;
+    }
+    int missingCount = 0;
+    for (int i = 0; i < parentList->count(); ++i) {
+        QListWidgetItem* item = parentList->item(i);
+        if (!item) {
+            continue;
+        }
+        const std::string text = item->text().toStdString();
+        const bool isMissing = Data::hasMissingElement(text.c_str());
+        if (isMissing) {
+            ++missingCount;
+            item->setForeground(QColor(220, 38, 38));
+            QFont f = item->font();
+            f.setItalic(true);
+            item->setFont(f);
+            item->setToolTip(tr("Missing topological reference — remove or pick a replacement"));
+        }
+        else {
+            item->setData(Qt::ForegroundRole, QVariant());
+            QFont f = item->font();
+            f.setItalic(false);
+            item->setFont(f);
+            item->setToolTip(QString());
+        }
+    }
+    if (removeMissingButton) {
+        removeMissingButton->setVisible(missingCount > 0);
+        if (missingCount > 0) {
+            removeMissingButton->setText(tr("Remove Missing (%1)").arg(missingCount));
+        }
+    }
+}
+
+void TaskDressUpParameters::removeMissingReferences(QListWidget* parentList)
+{
+    if (!parentList || DressUpView.expired()) {
+        return;
+    }
+    auto* pcDressUp = DressUpView->getObject<PartDesign::DressUp>();
+    if (!pcDressUp) {
+        return;
+    }
+
+    std::vector<std::string> refs = pcDressUp->Base.getSubValues();
+    std::erase_if(refs, [](const std::string& sub) {
+        return Data::hasMissingElement(sub.c_str());
+    });
+
+    {
+        QSignalBlocker block(parentList);
+        for (int i = parentList->count() - 1; i >= 0; --i) {
+            if (QListWidgetItem* item = parentList->item(i)) {
+                if (Data::hasMissingElement(item->text().toStdString().c_str())) {
+                    delete parentList->takeItem(i);
+                }
+            }
+        }
+    }
+
+    updateFeature(pcDressUp, refs);
+    highlightMissingReferences(parentList);
+}
+
+std::vector<std::string> TaskDressUpParameters::collectTangentEdgeChain(
+    const Part::TopoShape& topoShape,
+    const std::string& seedEdgeName
+) const
+{
+    std::vector<std::string> chain;
+    if (topoShape.isNull() || !seedEdgeName.starts_with("Edge")) {
+        return chain;
+    }
+
+    const TopoDS_Shape& shape = topoShape.getShape();
+    TopTools_IndexedMapOfShape edgeMap;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edgeMap);
+
+    TopTools_IndexedDataMapOfShapeListOfShape vtxToEdges;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_VERTEX, TopAbs_EDGE, vtxToEdges);
+
+    TopTools_IndexedDataMapOfShapeListOfShape edgeToFaces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeToFaces);
+
+    const TopoDS_Shape seedShape = topoShape.getSubShape(seedEdgeName.c_str(), true);
+    if (seedShape.IsNull() || seedShape.ShapeType() != TopAbs_EDGE) {
+        return chain;
+    }
+
+    const int seedIdx = edgeMap.FindIndex(seedShape);
+    if (seedIdx <= 0) {
+        return chain;
+    }
+
+    auto isSharpEdge = [&](const TopoDS_Edge& edge) {
+        if (BRep_Tool::Degenerated(edge) || !edgeToFaces.Contains(edge)) {
+            return false;
+        }
+        const auto& faces = edgeToFaces.FindFromKey(edge);
+        if (faces.Extent() != 2) {
+            return false;
+        }
+        return BRep_Tool::Continuity(
+                   edge,
+                   TopoDS::Face(faces.First()),
+                   TopoDS::Face(faces.Last())
+               )
+            == GeomAbs_C0;
+    };
+
+    auto tangentAtVertex = [](const TopoDS_Edge& edge, const TopoDS_Vertex& vtx, gp_Dir& outDir) {
+        BRepAdaptor_Curve curve(edge);
+        const gp_Pnt vp = BRep_Tool::Pnt(vtx);
+        const gp_Pnt pFirst = curve.Value(curve.FirstParameter());
+        const gp_Pnt pLast = curve.Value(curve.LastParameter());
+        const double dFirst = vp.Distance(pFirst);
+        const double dLast = vp.Distance(pLast);
+        gp_Pnt p;
+        gp_Vec d1;
+        if (dFirst <= dLast) {
+            curve.D1(curve.FirstParameter(), p, d1);
+        }
+        else {
+            curve.D1(curve.LastParameter(), p, d1);
+        }
+        if (d1.Magnitude() < 1e-9) {
+            return false;
+        }
+        outDir = gp_Dir(d1);
+        return true;
+    };
+
+    constexpr double kCosTangentTol = 0.996194698;  // cos(5 degrees)
+    std::set<int> visited;
+    std::deque<int> queue;
+    visited.insert(seedIdx);
+    queue.push_back(seedIdx);
+
+    while (!queue.empty()) {
+        const int curIdx = queue.front();
+        queue.pop_front();
+        chain.push_back("Edge" + std::to_string(curIdx));
+
+        const TopoDS_Edge curEdge = TopoDS::Edge(edgeMap.FindKey(curIdx));
+        TopoDS_Vertex vFirst, vLast;
+        TopExp::Vertices(curEdge, vFirst, vLast);
+
+        for (const TopoDS_Vertex& vtx : {vFirst, vLast}) {
+            if (vtx.IsNull() || !vtxToEdges.Contains(vtx)) {
+                continue;
+            }
+            gp_Dir curTan;
+            if (!tangentAtVertex(curEdge, vtx, curTan)) {
+                continue;
+            }
+            const auto& adjEdges = vtxToEdges.FindFromKey(vtx);
+            for (TopTools_ListIteratorOfListOfShape it(adjEdges); it.More(); it.Next()) {
+                const TopoDS_Edge candEdge = TopoDS::Edge(it.Value());
+                const int candIdx = edgeMap.FindIndex(candEdge);
+                if (candIdx <= 0 || visited.contains(candIdx)) {
+                    continue;
+                }
+                if (!isSharpEdge(candEdge)) {
+                    continue;
+                }
+                gp_Dir candTan;
+                if (!tangentAtVertex(candEdge, vtx, candTan)) {
+                    continue;
+                }
+                if (std::abs(curTan.Dot(candTan)) >= kCosTangentTol) {
+                    visited.insert(candIdx);
+                    queue.push_back(candIdx);
+                }
+            }
+        }
+    }
+
+    return chain;
 }
 
 bool TaskDressUpParameters::event(QEvent* event)
