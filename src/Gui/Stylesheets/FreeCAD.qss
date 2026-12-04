@@ -2928,10 +2928,141 @@ Gui--ContextMiniToolbar,
 Gui--ShortcutBarPopup,
 Gui--ConfirmationCorner,
 Gui--SelectionBreadcrumbs,
+Gui--QuickMeasureHud,
+Gui--IsolateOverlayBar,
+Gui--CommandSearchPopup,
 QFrame#DimensionPalettePopup {
   background-color: @GeneralBackgroundColor;
   border: 1px solid @GeneralBorderColor;
   border-radius: 5px;
+}
+
+Gui--CommandRibbonBar QToolButton#commandRibbonSearchButton {
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 0px 5px;
+  font-size: 13px;
+  color: @TextForegroundColor;
+}
+
+Gui--CommandRibbonBar QToolButton#commandRibbonSearchButton:hover {
+  background-color: @ButtonTopBackgroundColor;
+  border: 1px solid @GeneralBorderColor;
+}
+
+Gui--CommandSearchPopup QLineEdit#commandSearchInput {
+  border: 1px solid @AccentColor;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+Gui--CommandSearchPopup QListWidget#commandSearchList {
+  background-color: transparent;
+  border: none;
+  outline: none;
+}
+
+Gui--CommandSearchPopup QListWidget#commandSearchList::item {
+  border-radius: 4px;
+  padding: 0px;
+}
+
+Gui--CommandSearchPopup QListWidget#commandSearchList::item:selected {
+  background-color: @AccentColor;
+}
+
+Gui--CommandSearchPopup QLabel#commandSearchItemGroup {
+  color: @TextDisabledColor;
+  font-size: 10px;
+}
+
+Gui--CommandSearchPopup QLabel#commandSearchItemShortcut {
+  color: @TextDisabledColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 3px;
+  padding: 0px 4px;
+  font-size: 10px;
+}
+
+Gui--CommandSearchPopup QLabel#commandSearchHint {
+  color: @TextDisabledColor;
+  font-size: 10px;
+  padding: 1px 4px;
+}
+
+Gui--QuickMeasureHud QLabel#quickMeasureIcon {
+  color: @AccentColor;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+Gui--QuickMeasureHud QToolButton#quickMeasureChip,
+Gui--QuickMeasureHud QToolButton#quickMeasureDetailChip,
+Gui--QuickMeasureHud QToolButton#quickMeasureOpenBtn,
+Gui--QuickMeasureHud QToolButton#quickMeasureExpandBtn {
+  background-color: transparent;
+  color: @TextForegroundColor;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+Gui--QuickMeasureHud QToolButton#quickMeasureChip:hover,
+Gui--QuickMeasureHud QToolButton#quickMeasureDetailChip:hover,
+Gui--QuickMeasureHud QToolButton#quickMeasureOpenBtn:hover,
+Gui--QuickMeasureHud QToolButton#quickMeasureExpandBtn:hover {
+  background-color: @ButtonTopBackgroundColor;
+  border: 1px solid @GeneralBorderColor;
+}
+
+Gui--QuickMeasureHud QToolButton#quickMeasureOpenBtn {
+  color: @AccentColor;
+  font-weight: bold;
+}
+
+Gui--QuickMeasureHud QLabel#quickMeasureCopiedBadge {
+  background-color: @AccentColor;
+  color: #ffffff;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: bold;
+}
+
+Gui--IsolateOverlayBar QLabel#isolateStatusLabel {
+  color: @TextForegroundColor;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+Gui--IsolateOverlayBar QToolButton#isolateModeHidden,
+Gui--IsolateOverlayBar QToolButton#isolateModeTransparent {
+  background-color: transparent;
+  color: @TextForegroundColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 3px;
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+Gui--IsolateOverlayBar QToolButton#isolateModeHidden:checked,
+Gui--IsolateOverlayBar QToolButton#isolateModeTransparent:checked {
+  background-color: @ButtonBottomBackgroundColor;
+  border: 1px solid @AccentColor;
+  font-weight: bold;
+}
+
+Gui--IsolateOverlayBar QToolButton#isolateExitButton {
+  background-color: @AccentColor;
+  color: #ffffff;
+  border: 1px solid @AccentColor;
+  border-radius: 3px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: bold;
 }
 
 Gui--HeadsUpViewBar QToolBar QToolButton,

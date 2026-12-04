@@ -313,6 +313,7 @@ public Q_SLOTS:
 
     void showMessage(const QString& message, int timeout = 0);
     void setRightSideMessage(const QString& message);
+    void setQuickMeasureInfo(const QString& summary, const QStringList& details = {});
     bool isRightSideMessageVisible() const;
 
     /** @name Status bar item registry
@@ -440,6 +441,7 @@ Q_SIGNALS:
     void workbenchActivated(const QString&);
     void mainWindowClosed();
     void recentFileAdded(const QString& filename);
+    void quickMeasureChanged(const QString& summary, const QStringList& details);
 
 private:
     /// Re-applies the registered status-bar items to the QStatusBar in slot+order

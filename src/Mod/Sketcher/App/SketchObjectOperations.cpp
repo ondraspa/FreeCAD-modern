@@ -901,7 +901,12 @@ void createNewConstraintsForTrim(
     }
 }
 
-SketchSolveStatus SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketchAxes)
+SketchSolveStatus SketchObject::trim(
+    int GeoId,
+    const Base::Vector3d& point,
+    bool includeSketchAxes,
+    bool toConstruction
+)
 {
     if (!isGeoIdAllowedForTrim(this, GeoId)) {
         return SketchSolveStatus::SolverError;
@@ -917,6 +922,13 @@ SketchSolveStatus SketchObject::trim(int GeoId, const Base::Vector3d& point, boo
 
     bool isOriginalCurveConstruction = GeometryFacade::getConstruction(geoAsCurve);
     bool isOriginalCurveClosed = isClosedCurve(geoAsCurve);
+    const bool isOriginalCurveLine = geoAsCurve->is<Part::GeomLineSegment>();
+
+    // In Trim-to-Construction mode, leave already-construction entities untouched (idempotent for
+    // click-and-drag power trim).
+    if (toConstruction && isOriginalCurveConstruction) {
+        return SketchSolveStatus::Success;
+    }
 
     //******************* Step A => Detection of intersection - Common to all Geometries
     //****************************************//
@@ -945,6 +957,13 @@ SketchSolveStatus SketchObject::trim(int GeoId, const Base::Vector3d& point, boo
             cuttingGeoIds[1],
             cutPoints[1]
         )) {
+        if (toConstruction) {
+            setConstruction(GeoId, true);
+            if (noRecomputes) {
+                solve();
+            }
+            return SketchSolveStatus::Success;
+        }
         // If no suitable trim points are found, then trim defaults to deleting the geometry
         delGeometry(GeoId, DeleteOption::IncludeInternalGeometry);
         return SketchSolveStatus::Success;
@@ -966,6 +985,13 @@ SketchSolveStatus SketchObject::trim(int GeoId, const Base::Vector3d& point, boo
 
     switch (paramsOfNewGeos.size()) {
         case 0: {
+            if (toConstruction) {
+                setConstruction(GeoId, true);
+                if (noRecomputes) {
+                    solve();
+                }
+                return SketchSolveStatus::Success;
+            }
             delGeometry(GeoId, DeleteOption::IncludeInternalGeometry);
             return SketchSolveStatus::Success;
         }
@@ -981,6 +1007,17 @@ SketchSolveStatus SketchObject::trim(int GeoId, const Base::Vector3d& point, boo
         default: {
             return SketchSolveStatus::SolverError;
         }
+    }
+
+    std::unique_ptr<Part::Geometry> trimmedConstructionGeo;
+    if (toConstruction && !isOriginalCurveConstruction) {
+        const double trimU1 = (cuttingGeoIds[0] != GeoEnum::GeoUndef)
+            ? paramsOfNewGeos.front().second
+            : geoAsCurve->getFirstParameter();
+        const double trimU2 = (cuttingGeoIds[1] != GeoEnum::GeoUndef)
+            ? paramsOfNewGeos.back().first
+            : geoAsCurve->getLastParameter();
+        trimmedConstructionGeo.reset(geoAsCurve->createArc(trimU1, trimU2));
     }
 
     createArcsFromGeoWithLimits(geoAsCurve, paramsOfNewGeos, newGeos);
@@ -1113,6 +1150,92 @@ SketchSolveStatus SketchObject::trim(int GeoId, const Base::Vector3d& point, boo
         auto it = exprBackup.find(newConstraints[i]);
         if (it != exprBackup.end()) {
             setExpression(Constraints.createPath(firstAddedIndex), it->second);
+        }
+    }
+
+    if (trimmedConstructionGeo) {
+        auto adjustGeoId = [&geoIdsToBeDeleted](int id) {
+            if (id < 0) {
+                return id;
+            }
+            int shifted = id;
+            for (int deletedId : geoIdsToBeDeleted) {
+                if (deletedId < id) {
+                    --shifted;
+                }
+            }
+            return shifted;
+        };
+
+        const int constGeoId = addGeometry(std::move(trimmedConstructionGeo), /*construction=*/true);
+        if (constGeoId >= 0) {
+            const int keptFrontId = adjustGeoId(newIds.front());
+            const int keptBackId = adjustGeoId(newIds.back());
+            const int cut0Id = cuttingGeoIds[0] != GeoEnum::GeoUndef
+                ? adjustGeoId(cuttingGeoIds[0])
+                : GeoEnum::GeoUndef;
+            const int cut1Id = cuttingGeoIds[1] != GeoEnum::GeoUndef
+                ? adjustGeoId(cuttingGeoIds[1])
+                : GeoEnum::GeoUndef;
+            const bool hasCut0 = cut0Id != GeoEnum::GeoUndef;
+            const bool hasCut1 = cut1Id != GeoEnum::GeoUndef;
+
+            std::vector<Constraint*> constConstraints;
+            auto makeCoincident = [](int g1, PointPos p1, int g2, PointPos p2) {
+                auto* c = new Constraint();
+                c->Type = Coincident;
+                c->First = g1;
+                c->FirstPos = p1;
+                c->Second = g2;
+                c->SecondPos = p2;
+                return c;
+            };
+
+            if (geomHasMid) {
+                constConstraints.push_back(
+                    makeCoincident(constGeoId, PointPos::mid, keptFrontId, PointPos::mid)
+                );
+            }
+
+            if (hasCut0) {
+                constConstraints.push_back(
+                    makeCoincident(constGeoId, PointPos::start, keptFrontId, PointPos::end)
+                );
+            }
+
+            if (hasCut1) {
+                if (geomHasMid && hasCut0) {
+                    auto* onCut = new Constraint();
+                    onCut->Type = PointOnObject;
+                    onCut->First = constGeoId;
+                    onCut->FirstPos = PointPos::end;
+                    onCut->Second = cut1Id;
+                    onCut->SecondPos = PointPos::none;
+                    constConstraints.push_back(onCut);
+                }
+                else {
+                    constConstraints.push_back(
+                        makeCoincident(constGeoId, PointPos::end, keptBackId, PointPos::start)
+                    );
+                }
+            }
+
+            if (isOriginalCurveLine && (hasCut0 != hasCut1)) {
+                auto* parallel = new Constraint();
+                parallel->Type = Parallel;
+                parallel->First = constGeoId;
+                parallel->FirstPos = PointPos::none;
+                parallel->Second = keptFrontId;
+                parallel->SecondPos = PointPos::none;
+                constConstraints.push_back(parallel);
+            }
+
+            if (!constConstraints.empty()) {
+                addConstraints(constConstraints);
+                for (auto* c : constConstraints) {
+                    delete c;
+                }
+            }
         }
     }
 

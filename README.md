@@ -1,117 +1,109 @@
 <a href="https://freecad.org"><img src="/src/Gui/Icons/freecad.svg" height="100px" width="100px"></a>
 
-### Your own 3D Parametric Modeler
+# FreeCAD-modern
+
+### A Modern UX Fork of FreeCAD
+
+`FreeCAD-modern` is a usability-focused fork of [FreeCAD](https://github.com/FreeCAD/FreeCAD) built to deliver the compact desktop interface, visual clarity, and everyday modeling speed expected from other top CAD software — while keeping **100% compatibility with upstream FreeCAD `.FCStd` files** and leaving the classic FreeCAD layout available at any time.
+
+---
+
+## What Makes This Fork Different
+
+`FreeCAD-modern` layers modern desktop CAD ergonomics directly on top of FreeCAD's parametric kernel, without changing file formats or breaking existing projects:
+
+* **Compact Modern Desktop Interface**
+  * Context-aware **Command Ribbon** (Features, Sketch, Reference, Evaluate, Assembly, Drawing) sized for compact desktop viewports, paired with curated **Modern CAD** (Dark) and **Modern CAD Light** preference packs and vector icon styling.
+  * Viewport overlays inspired by workflows in other top CAD software: **Heads-Up View Bar**, **Confirmation Corner**, **Context Mini-Toolbar**, **Selection Breadcrumbs**, **`S` Shortcut Bar**, and **Mouse Gestures**.
+* **Everyday Speed & Viewport Navigation**
+  * **Command Search (`Alt+C` / `Ctrl+K` / `Cmd+K` or top-right `⌕`)**: fuzzy search across commands, tooltips, and common CAD terminology.
+  * **Floating Quick Measure HUD**: live bottom-right measurement pill for selected faces, edges, vertices, and bodies, expanding to show `ΔX / ΔY / ΔZ` with click-to-copy.
+  * **Isolate & Hover-Hide (`Y` / `Shift+Y`)**: isolate selected parts in `Hidden` or `Transparent` context modes with clean visibility restore, or tap `Y` over any part to hide it and `Shift+Y` to restore.
+  * **Select Other (`` ` `` or `G, G`)**: cycle through overlapping faces and hidden geometry directly under the cursor.
+* **Faster 2D Sketching**
+  * **Sticky Magnetic Snapping**: persistent inference guides, endpoint/midpoint/quadrant/intersection capture, and drag hysteresis so snaps stay locked cleanly.
+  * **Shaded Closed Sketch Contours**: live translucent shading of closed sketch profiles (darker for nested loops, 1-click toggle) with clickable multi-contour sub-regions so one master sketch can drive multiple Pads and Pockets.
+  * **Trim to Construction**: keep trimmed curve segments as dashed construction geometry (`J`) instead of deleting them, preserving downstream constraints.
+  * **Single-Key Sketcher Hotkeys** (scoped to `Modern CAD` / `Modern CAD Light`): `L` Line, `C` Circle, `R` Rectangle, `Q` Construction, `T` Trim, `I` Coincident, `M` Symmetric, alongside `D` Dimension, `H`, `V`, and `E`.
+* **Assembly & Topology Ergonomics**
+  * **Smart Mate**, component degree-of-freedom status indicators in the Model Tree, and **Interference Detection**.
+  * **Rollback Bar** and missing-reference diagnostics with ghost visualization to inspect and recover from topology changes cleanly.
+* **Full Upstream Compatibility**
+  * Opens and saves standard `.FCStd` documents.
+  * Switch between **Modern CAD**, **Modern CAD Light**, and **FreeCAD Classic** anytime via `Edit → Preferences → General → Preference Packs`.
+
+---
+
+## How to Build and Run
+
+The fastest cross-platform way to build and run `FreeCAD-modern` on **Linux**, **macOS (Apple Silicon & Intel)**, or **Windows** is with [Pixi](https://pixi.sh/), which automatically installs all required compilers, Qt 6, OpenCASCADE, Coin3D, and Python dependencies in a local project environment.
+
+### 1. Install Pixi
+
+* **macOS / Linux**:
+  ```bash
+  curl -fsSL https://pixi.sh/install.sh | sh
+  ```
+* **Windows (PowerShell)**:
+  ```powershell
+  iwr -useb https://pixi.sh/install.ps1 | iex
+  ```
+
+### 2. Clone, Configure, and Build
+
+```bash
+git clone https://github.com/ondraspa/FreeCAD-modern.git
+cd FreeCAD-modern
+pixi run configure
+pixi run build
+```
+
+> [!NOTE]
+> The first build compiles FreeCAD from source and may take 15–45 minutes depending on your CPU core count. Subsequent incremental builds after pulling updates typically take seconds to a couple of minutes.
+
+### 3. Launch FreeCAD-modern
+
+```bash
+pixi run freecad
+```
+
+On first launch with a fresh profile, `FreeCAD-modern` automatically enables the **Modern CAD** preference pack. If you already have an existing FreeCAD configuration on your machine, apply the pack manually via:
+
+`Edit → Preferences → General → Preference Packs → Apply "Modern CAD"` (or `"Modern CAD Light"`).
+
+To launch with a clean isolated profile without touching your existing FreeCAD settings (Linux / macOS):
+
+```bash
+HOME=/tmp/freecad-modern-profile pixi run freecad
+```
+
+### 4. Run Automated Tests (Optional)
+
+```bash
+pixi run test
+```
+
+For manual CMake builds without Pixi, see the upstream [Developers Handbook – Getting Started](https://freecad.github.io/DevelopersHandbook/gettingstarted/).
+
+---
+
+## About Upstream FreeCAD
+
+`FreeCAD-modern` is built on top of open-source [FreeCAD](https://www.freecad.org), a cross-platform parametric 3D modeler powered by **OpenCASCADE**, **Coin3D**, **Python**, and **Qt**:
 
 [Website](https://www.freecad.org) •
 [Documentation](https://wiki.freecad.org) •
 [Forum](https://forum.freecad.org/) •
-[Bug tracker](https://github.com/FreeCAD/FreeCAD/issues) •
-[Git repository](https://github.com/FreeCAD/FreeCAD) •
-[Blog](https://blog.freecad.org)
+[Upstream Git repository](https://github.com/FreeCAD/FreeCAD) •
+[Developers Handbook](https://freecad.github.io/DevelopersHandbook/)
 
+### Contributing
 
-[![Release](https://img.shields.io/github/release/freecad/freecad.svg)](https://github.com/freecad/freecad/releases/latest) [![Crowdin](https://d322cqt584bo4o.cloudfront.net/freecad/localized.svg)](https://crowdin.com/project/freecad)
-
-<img src="/.github/images/partdesign.jpg" width="800"/>
-
-Overview
---------
-
-* **Freedom to build what you want**  FreeCAD is an open-source parametric 3D
-modeler for designing real-life objects of any size. Parametric modeling lets
-you modify a design by changing parameters in its model history.
-
-* **Create 3D from 2D and back** FreeCAD lets you sketch geometry-constrained
-2D shapes and use them as a base to build other objects. It also provides tools
-to adjust dimensions and create high-quality production drawings from 3D models.
-
-* **Designed for your needs** FreeCAD is designed to fit a wide range of uses
-including product design, mechanical engineering and architecture,
-whether you are a hobbyist, programmer, experienced CAD user, student or teacher.
-
-* **Cross platform** FreeCAD runs on Windows, macOS and Linux operating systems.
-
-* **Underlying technology**
-    * **OpenCASCADE** A powerful geometry kernel, the most important component of FreeCAD
-    * **Coin3D library** Open Inventor-compliant 3D scene representation model
-    * **Python** FreeCAD offers a broad Python API
-    * **Qt** Graphical user interface built with Qt
-
-
-Installing
-----------
-
-Precompiled packages for stable releases are available for Windows, macOS and Linux on the
-[latest releases page](https://github.com/FreeCAD/FreeCAD/releases/latest).
-
-On most Linux distributions, FreeCAD is also directly installable from the 
-software center application.
-
-For weekly development releases visit the [releases page](https://github.com/FreeCAD/FreeCAD/releases/).
-
-Other options are described on the [wiki Download page](https://wiki.freecad.org/Download).
-
-Compiling
----------
-
-See the [Developers Handbook – Getting Started](https://freecad.github.io/DevelopersHandbook/gettingstarted/)
-for build instructions.
-
-
-Reporting Issues
----------
-
-To report an issue please:
-
-- Consider posting to the [Forum](https://forum.freecad.org), [Discord](https://discord.com/invite/w2cTKGzccC) channel, or [Reddit](https://www.reddit.com/r/FreeCAD) to verify the issue; 
-- Search the existing [issues](https://github.com/FreeCAD/FreeCAD/issues) for potential duplicates; 
-- Use the most updated stable or [development versions](https://github.com/FreeCAD/FreeCAD/releases/) of FreeCAD; 
-- Post version info from `Help > About FreeCAD > Copy to clipboard`; 
-- Restart FreeCAD in safe mode `Help > Restart in safe mode` and try to reproduce the issue again. If the issue is resolved it can be fixed by deleting the FreeCAD config files.
-- Start recording a macro `Macro > Macro recording...` and repeat all steps. Stop recording after the issue occurs and upload the saved macro or copy the macro code in the issue; 
-- Post a Step-By-Step explanation on how to recreate the issue; 
-- Upload an example file (FCStd as ZIP file) to demonstrate the problem; 
-
-For more details see:
-
-- [Bug Tracker](https://github.com/FreeCAD/FreeCAD/issues)
-- [Reporting Issues and Requesting Features](https://github.com/FreeCAD/FreeCAD/issues/new/choose)
-- [Contributing](https://github.com/FreeCAD/FreeCAD/blob/main/CONTRIBUTING.md)
-- [Help Forum](https://forum.freecad.org/viewforum.php?f=3)
-
-Contributing Code
------------------
-
-Read the [contribution process](CONTRIBUTING.md) and the
-[contributor guidelines](contrib/guidelines/README.md) for practical advice on architecture,
-code reuse, implementation, UI design, testing, and review. The guides link to relevant
-sections of the [Developers Handbook](https://freecad.github.io/DevelopersHandbook/) and FEPs.
-
-> [!NOTE]
-The [FPA](https://fpa.freecad.org) offers developers the opportunity
-to apply for a grant to work on projects of their choosing. Check
-[jobs and funding](https://blog.freecad.org/jobs/) to know more.
-
-
-Usage & Getting Help
---------------------
-
-The FreeCAD wiki contains documentation on general usage and Python scripting.
-View these pages for more information:
-
-- [Getting started](https://wiki.freecad.org/Getting_started)
-- [Features list](https://wiki.freecad.org/Feature_list)
-- [Frequent questions](https://wiki.freecad.org/FAQ/en)
-- [Workbenches](https://wiki.freecad.org/Workbenches)
-- [Scripting](https://wiki.freecad.org/Power_users_hub)
-- [Developers Handbook](https://freecad.github.io/DevelopersHandbook/)
-
-The [FreeCAD forum](https://forum.freecad.org) is a great place
-to find help and solve specific problems when learning to use FreeCAD.
+Read the [contribution process](CONTRIBUTING.md) and the [contributor guidelines](contrib/guidelines/README.md) before submitting changes.
 
 ---
 
-<p>This project receives generous infrastructure support from
+<p>Upstream FreeCAD receives infrastructure support from
   <a href="https://www.digitalocean.com/">
     <img src="https://opensource.nyc3.cdn.digitaloceanspaces.com/attribution/assets/SVG/DO_Logo_horizontal_blue.svg" width="91px">
   </a> and <a href="https://www.kipro-pcb.com/">KiCad Services Corp.</a>

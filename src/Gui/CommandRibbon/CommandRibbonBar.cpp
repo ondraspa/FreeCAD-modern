@@ -149,6 +149,14 @@ void CommandRibbonBar::setupUi()
     connect(m_tabBar, &QTabBar::currentChanged, this, &CommandRibbonBar::onTabBarCurrentChanged);
     headerLayout->addWidget(m_tabBar, 1);
 
+    m_searchButton = new QToolButton(m_headerWidget);
+    m_searchButton->setObjectName(QStringLiteral("commandRibbonSearchButton"));
+    m_searchButton->setAutoRaise(true);
+    m_searchButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_searchButton->setText(QStringLiteral("⌕"));
+    connect(m_searchButton, &QToolButton::clicked, this, &CommandRibbonBar::searchRequested);
+    headerLayout->addWidget(m_searchButton);
+
     m_moreMenu = new QMenu(this);
     m_moreButton = new QToolButton(m_headerWidget);
     m_moreButton->setObjectName(QStringLiteral("commandRibbonMoreButton"));
@@ -671,8 +679,16 @@ void CommandRibbonBar::rebuildMoreWorkbenchesMenu()
     }
 }
 
+QToolButton* CommandRibbonBar::searchButton() const
+{
+    return m_searchButton;
+}
+
 void CommandRibbonBar::retranslateUi()
 {
+    if (m_searchButton) {
+        m_searchButton->setToolTip(tr("Search Commands (Alt+C / Ctrl+K)"));
+    }
     m_moreButton->setText(tr("+ More"));
     m_moreButton->setToolTip(tr("Switch to another FreeCAD workbench"));
     m_collapseButton->setText(m_collapsed ? QStringLiteral("▾") : QStringLiteral("▴"));

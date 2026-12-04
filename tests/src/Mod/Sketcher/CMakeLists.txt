@@ -3,7 +3,9 @@
 add_subdirectory(App)
 
 target_sources(Sketcher_tests_run PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/Mod/Sketcher/Gui/ClosedContourBuilder.cpp
     ${CMAKE_SOURCE_DIR}/src/Mod/Sketcher/Gui/MagneticSnapEngine.cpp
+    Gui/ClosedContourTest.cpp
     Gui/SnapManagerTest.cpp
 )
 

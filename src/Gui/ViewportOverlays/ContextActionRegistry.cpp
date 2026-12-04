@@ -136,6 +136,8 @@ void ContextActionRegistry::registerDefaultRules()
             "PartDesign_Chamfer",
             "PartDesign_Draft",
             "PartDesign_Thickness",
+            "Std_IsolateSelection",
+            "Std_ClarifySelection",
             "Std_ToggleVisibility",
         },
     });
@@ -150,6 +152,7 @@ void ContextActionRegistry::registerDefaultRules()
             "PartDesign_Chamfer",
             "Part_DatumPlane",
             "Std_Measure",
+            "Std_ClarifySelection",
         },
     });
 
@@ -204,6 +207,7 @@ void ContextActionRegistry::registerDefaultRules()
         .commands = {
             "PartDesign_NewSketch",
             "Std_TransformManip",
+            "Std_IsolateSelection",
             "Std_ViewFitSelection",
             "Std_ToggleVisibility",
         },

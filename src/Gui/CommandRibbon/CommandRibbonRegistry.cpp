@@ -181,6 +181,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Sketcher_CompCreateArc", Large},
                     {"Sketcher_CreatePoint", Compact},
                     {"Sketcher_ToggleConstruction", Compact},
+                    {"Sketcher_ToggleShadedContours", Compact},
                 },
             },
             RibbonGroupDef {

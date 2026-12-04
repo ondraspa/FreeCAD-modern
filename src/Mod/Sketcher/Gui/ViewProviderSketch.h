@@ -1077,6 +1077,7 @@ private:
 
     Gui::CoinPtr<SoSketchFaces> pcSketchFaces;
     Gui::CoinPtr<SoToggleSwitch> pcSketchFacesToggle;
+    bool showShadedContours = true;
 
     std::unique_ptr<ShortcutListener> listener;
 

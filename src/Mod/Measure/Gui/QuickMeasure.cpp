@@ -343,7 +343,30 @@ void QuickMeasure::printResult()
 
 void QuickMeasure::print(const QString& message)
 {
-    Gui::getMainWindow()->setRightSideMessage(message);
+    QStringList details;
+    if (!message.trimmed().isEmpty() && measurement) {
+        const MeasureType mtype = measurement->getType();
+        if (mtype == MeasureType::PointToPoint || mtype == MeasureType::TwoPlanes
+            || mtype == MeasureType::TwoDiscs || mtype == MeasureType::TwoCylinders
+            || mtype == MeasureType::TwoCircles || mtype == MeasureType::TwoParallelLines
+            || mtype == MeasureType::PointToEdge || mtype == MeasureType::PointToSurface
+            || mtype == MeasureType::PointToCylinder || mtype == MeasureType::PointToCircle
+            || mtype == MeasureType::Line) {
+            try {
+                const Base::Vector3d d = measurement->delta();
+                if (std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z)
+                    && d.Length() > Precision::Confusion()) {
+                    details << tr("ΔX: %1").arg(lengthStr(std::abs(d.x)))
+                            << tr("ΔY: %1").arg(lengthStr(std::abs(d.y)))
+                            << tr("ΔZ: %1").arg(lengthStr(std::abs(d.z)));
+                }
+            }
+            catch (...) {
+                // Some geometry pairs do not define a component delta; omit details cleanly
+            }
+        }
+    }
+    Gui::getMainWindow()->setQuickMeasureInfo(message, details);
 }
 
 

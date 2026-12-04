@@ -10,10 +10,13 @@
 
 #include <Gui/CommandRibbon/CommandRibbonBar.h>
 #include <Gui/CommandRibbon/CommandRibbonRegistry.h>
+#include <Gui/CommandRibbon/CommandSearchPopup.h>
 #include <Gui/ViewportOverlays/ConfirmationCorner.h>
 #include <Gui/ViewportOverlays/ContextMiniToolbar.h>
 #include <Gui/ViewportOverlays/HeadsUpViewBar.h>
+#include <Gui/ViewportOverlays/IsolateOverlayBar.h>
 #include <Gui/ViewportOverlays/MouseGestureWheel.h>
+#include <Gui/ViewportOverlays/QuickMeasureHud.h>
 #include <Gui/ViewportOverlays/SelectionBreadcrumbs.h>
 #include <Gui/ViewportOverlays/ShortcutBarPopup.h>
 
@@ -307,6 +310,118 @@ private Q_SLOTS:
 
         QCOMPARE(ribbon.activeTabId(), std::string("part_features"));
         QCOMPARE(static_cast<int>(ribbon.visibleTabIds().size()), 4);
+
+        // Compact ribbon search button emits searchRequested cleanly
+        QVERIFY(ribbon.searchButton() != nullptr);
+        QSignalSpy searchSpy(&ribbon, &Gui::CommandRibbonBar::searchRequested);
+        ribbon.searchButton()->click();
+        QCOMPARE(searchSpy.count(), 1);
+    }
+
+    void testCommandSearchFuzzyAndAliases()
+    {
+        std::vector<Gui::CommandSearchEntry> entries = {
+            {"PartDesign_Pad", QStringLiteral("Pad"), QStringLiteral("PartDesign"), {}, {}, {}, true},
+            {"PartDesign_Pocket", QStringLiteral("Pocket"), QStringLiteral("PartDesign"), {}, {}, {}, true},
+            {"PartDesign_Fillet", QStringLiteral("Fillet"), QStringLiteral("PartDesign"), {}, {}, {}, false},
+            {"Std_ClarifySelection", QStringLiteral("Select Other / Clarify Selection"), QStringLiteral("View"), {}, {}, {}, true},
+            {"Std_IsolateSelection", QStringLiteral("Isolate"), QStringLiteral("View"), {}, {}, {}, true},
+        };
+
+        // CAD synonym aliases ("extrude" -> PartDesign_Pad, "cut" -> PartDesign_Pocket)
+        const auto extrudeHits = Gui::CommandSearchPopup::rankEntries(entries, QStringLiteral("extrude"));
+        QVERIFY(!extrudeHits.empty());
+        QCOMPARE(extrudeHits.front().commandName, std::string("PartDesign_Pad"));
+
+        const auto cutHits = Gui::CommandSearchPopup::rankEntries(entries, QStringLiteral("extruded cut"));
+        QVERIFY(!cutHits.empty());
+        QCOMPARE(cutHits.front().commandName, std::string("PartDesign_Pocket"));
+
+        const auto selOtherHits = Gui::CommandSearchPopup::rankEntries(entries, QStringLiteral("select other"));
+        QVERIFY(!selOtherHits.empty());
+        QCOMPARE(selOtherHits.front().commandName, std::string("Std_ClarifySelection"));
+
+        // Interactive popup filtering + Enter execution signal
+        Gui::CommandSearchPopup popup;
+        popup.setEntriesForTesting(entries);
+        QSignalSpy execSpy(&popup, &Gui::CommandSearchPopup::commandExecuted);
+        popup.setQueryText(QStringLiteral("isol"));
+        const auto visible = popup.visibleCommandNames();
+        QVERIFY(!visible.empty());
+        QCOMPARE(visible.front(), std::string("Std_IsolateSelection"));
+        QCOMPARE(popup.triggerCurrentSelection(), std::string("Std_IsolateSelection"));
+        QCOMPARE(execSpy.count(), 1);
+        QCOMPARE(execSpy.at(0).at(0).toString(), QStringLiteral("Std_IsolateSelection"));
+    }
+
+    void testQuickMeasureHudCopyAndExpand()
+    {
+        QCOMPARE(Gui::QuickMeasureHud::extractCopyValue(QStringLiteral("Diameter: 16.00 mm")), QStringLiteral("16.00 mm"));
+        QCOMPARE(Gui::QuickMeasureHud::extractCopyValue(QStringLiteral("ΔX: 24.50 mm")), QStringLiteral("24.50 mm"));
+
+        QWidget host;
+        host.resize(1000, 700);
+        Gui::QuickMeasureHud hud(&host);
+        QVERIFY(hud.isHidden());
+
+        hud.setMeasurement(
+            QStringLiteral("Area: 703.72 mm², Diameter: 16.00 mm"),
+            {QStringLiteral("ΔX: 16.00 mm"), QStringLiteral("ΔY: 16.00 mm"), QStringLiteral("ΔZ: 0.00 mm")}
+        );
+        hud.updateGeometryInRect(QRect(0, 0, 1000, 700));
+        QVERIFY(!hud.isHidden());
+        QVERIFY(hud.geometry().right() <= 1000);
+        QVERIFY(hud.geometry().bottom() <= 700);
+
+        // Expand / collapse ΔX/ΔY/ΔZ details
+        QVERIFY(!hud.isExpanded());
+        hud.setExpanded(true);
+        QVERIFY(hud.isExpanded());
+
+        // Click first chip -> emits valueCopied with stripped metric value
+        QSignalSpy copySpy(&hud, &Gui::QuickMeasureHud::valueCopied);
+        auto* firstChip = hud.findChild<QToolButton*>(QStringLiteral("quickMeasureChip"));
+        QVERIFY(firstChip != nullptr);
+        firstChip->click();
+        QCOMPARE(copySpy.count(), 1);
+        QCOMPARE(copySpy.at(0).at(0).toString(), QStringLiteral("703.72 mm²"));
+
+        // Clearing measurement hides cleanly
+        hud.clearMeasurement();
+        QVERIFY(hud.isHidden());
+        QVERIFY(!hud.isExpanded());
+    }
+
+    void testIsolateOverlayBarLifecycle()
+    {
+        QWidget host;
+        host.resize(1000, 700);
+        Gui::IsolateOverlayBar bar(&host);
+        QVERIFY(bar.isHidden());
+
+        QSignalSpy modeSpy(&bar, &Gui::IsolateOverlayBar::contextModeChanged);
+        QSignalSpy exitSpy(&bar, &Gui::IsolateOverlayBar::exitRequested);
+
+        bar.showIsolating(2, Gui::IsolateOverlayBar::ContextMode::Hidden);
+        bar.updateGeometryInRect(QRect(0, 0, 1000, 700), 44);
+        QVERIFY(!bar.isHidden());
+        QCOMPARE(bar.isolatedCount(), 2);
+        QCOMPARE(bar.contextMode(), Gui::IsolateOverlayBar::ContextMode::Hidden);
+
+        auto* transBtn = bar.findChild<QToolButton*>(QStringLiteral("isolateModeTransparent"));
+        auto* exitBtn = bar.findChild<QToolButton*>(QStringLiteral("isolateExitButton"));
+        QVERIFY(transBtn != nullptr);
+        QVERIFY(exitBtn != nullptr);
+
+        transBtn->click();
+        QCOMPARE(bar.contextMode(), Gui::IsolateOverlayBar::ContextMode::Transparent);
+        QCOMPARE(modeSpy.count(), 1);
+
+        exitBtn->click();
+        QCOMPARE(exitSpy.count(), 1);
+
+        bar.dismiss();
+        QVERIFY(bar.isHidden());
     }
 };
 

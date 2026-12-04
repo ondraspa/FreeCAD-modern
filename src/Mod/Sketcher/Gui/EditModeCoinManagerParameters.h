@@ -31,6 +31,7 @@
 #include <Inventor/nodes/SoDrawStyle.h>
 #include <Inventor/nodes/SoFont.h>
 #include <Inventor/nodes/SoGroup.h>
+#include <Inventor/nodes/SoIndexedFaceSet.h>
 #include <Inventor/nodes/SoLineSet.h>
 #include <Inventor/nodes/SoMarkerSet.h>
 #include <Inventor/nodes/SoMaterial.h>
@@ -66,6 +67,7 @@ struct DrawingParameters
     /** @name Rendering Heights - virtual height introduced in the scenegraph to determine what is
      * drawn on top of what*/
     //@{
+    const float zContours = 0.001f;    // Height used by live shaded closed sketch contours
     const float zEdit = 0.002f;        // Height used by temporal edit curves
     const float zCross = 0.002f;       // Height used by the Axes
     const float zInfo = 0.004f;        // Height used by the Overlay information layer
@@ -145,6 +147,10 @@ struct DrawingParameters
     float occludedAxisTransparency = 0.9f;
     // The visible origin point must explicitly override inherited transparency.
     static constexpr float originTransparency = 0.0f;
+
+    // SolidWorks/Onshape-style shaded closed sketch contour appearance
+    SbColor closedContourColor {0.23f, 0.56f, 0.96f};
+    float closedContourTransparency = 0.80f;
 
     int CurveWidth = 2;                      // width of normal edges
     int ConstructionWidth = 1;               // width of construction edges
@@ -388,6 +394,7 @@ struct OverlayParameters
     bool bSplineKnotMultiplicityVisible;
     bool bSplinePoleWeightVisible;
     bool arcCircleHelperVisible;
+    bool showShadedContours = true;
 };
 
 /** @brief      Struct adapted to store the parameters necessary to create and update
@@ -495,6 +502,16 @@ struct EditModeScenegraphNodes
     SoMaterial* SnapTargetMaterials;
     SoCoordinate3* SnapTargetCoordinate;
     SoMarkerSet* SnapTargetMarkerSet;
+    //@}
+
+    /** @name SolidWorks/Onshape-style live shaded closed sketch contour nodes */
+    //@{
+    SoMaterial* ClosedContourOuterMaterial = nullptr;
+    SoCoordinate3* ClosedContourOuterCoordinate = nullptr;
+    SoIndexedFaceSet* ClosedContourOuterFaceSet = nullptr;
+    SoMaterial* ClosedContourInnerMaterial = nullptr;
+    SoCoordinate3* ClosedContourInnerCoordinate = nullptr;
+    SoIndexedFaceSet* ClosedContourInnerFaceSet = nullptr;
     //@}
 
     /** @name Temporal edit markers nodes- For operation rendering, such as trimming green circles*/

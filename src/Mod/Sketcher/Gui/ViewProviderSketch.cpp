@@ -448,6 +448,15 @@ void ViewProviderSketch::ParameterObserver::initParameters()
               }
           },
           &Client.ShapeAppearance}},
+        {"ShowShadedSketchContours",
+         {[this](const std::string& string, [[maybe_unused]] App::Property* property) {
+              ParameterGrp::handle hGrp = App::GetApplication().GetParameterGroupByPath(
+                  "User parameter:BaseApp/Preferences/Mod/Sketcher/General");
+              Client.showShadedContours = hGrp->GetBool(string.c_str(), true);
+              Client.pcSketchFacesToggle->on =
+                  Client.Visibility.getValue() && Client.showShadedContours;
+          },
+          nullptr}},
     };
 
     for (auto& val : parameterMap) {
@@ -3992,7 +4001,7 @@ void ViewProviderSketch::onChanged(const App::Property* prop)
     }
 
     if (prop == &Visibility) {
-        pcSketchFacesToggle->on = Visibility.getValue();
+        pcSketchFacesToggle->on = Visibility.getValue() && showShadedContours;
         return;
     }
 

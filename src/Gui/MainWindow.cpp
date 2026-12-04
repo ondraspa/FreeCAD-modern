@@ -656,8 +656,18 @@ MainWindow::MainWindow(QWidget* parent, Qt::WindowFlags f)
     connect(this, &MainWindow::workbenchActivated, d->commandRibbonBar, &CommandRibbonBar::onWorkbenchActivated);
     connect(this, &MainWindow::windowActivated, d->commandRibbonBar, &CommandRibbonBar::onWindowActivated);
 
-    // Initialize in-viewport overlays (Heads-Up View Bar, Confirmation Corner, Mini-Toolbar, S-Key Bar).
+    // Initialize in-viewport overlays (Heads-Up View Bar, Confirmation Corner, Mini-Toolbar, S-Key Bar,
+    // Command Search, Live Measure HUD, Isolate Banner).
     d->viewportOverlays = new ViewportOverlayController(this);
+    connect(d->commandRibbonBar, &CommandRibbonBar::searchRequested, this, [this]() {
+        if (d->viewportOverlays && d->commandRibbonBar) {
+            QPoint anchor;
+            if (QToolButton* btn = d->commandRibbonBar->searchButton()) {
+                anchor = btn->mapToGlobal(QPoint(btn->width() - 420, btn->height() + 4));
+            }
+            d->viewportOverlays->triggerCommandSearch(anchor);
+        }
+    });
 
     // accept drops on the window, get handled in dropEvent, dragEnterEvent
     setAcceptDrops(true);
@@ -2774,7 +2784,16 @@ void MainWindow::showMessage(const QString& message, int timeout)
 
 void MainWindow::setRightSideMessage(const QString& message)
 {
-    d->rightSideLabel->setText(message.simplified());
+    const QString simplified = message.simplified();
+    d->rightSideLabel->setText(simplified);
+    Q_EMIT quickMeasureChanged(simplified, {});
+}
+
+void MainWindow::setQuickMeasureInfo(const QString& summary, const QStringList& details)
+{
+    const QString simplified = summary.simplified();
+    d->rightSideLabel->setText(simplified);
+    Q_EMIT quickMeasureChanged(simplified, details);
 }
 
 bool MainWindow::isRightSideMessageVisible() const

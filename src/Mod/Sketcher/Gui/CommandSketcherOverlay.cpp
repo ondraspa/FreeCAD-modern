@@ -418,6 +418,35 @@ bool CmdSketcherArcOverlay::isActive()
     return isSketchInEdit(getActiveGuiDocument());
 }
 
+// Show/Hide Shaded Closed Sketch Contours
+DEF_STD_CMD_A(CmdSketcherToggleShadedContours)
+
+CmdSketcherToggleShadedContours::CmdSketcherToggleShadedContours()
+    : Command("Sketcher_ToggleShadedContours")
+{
+    sAppModule = "Sketcher";
+    sGroup = "Sketcher";
+    sMenuText = QT_TR_NOOP("Shaded Contours");
+    sToolTipText = QT_TR_NOOP("Toggles live translucent shading of closed sketch contours");
+    sWhatsThis = "Sketcher_ToggleShadedContours";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_ToggleShadedContours";
+    sAccel = "";
+    eType = ForEdit;
+}
+
+void CmdSketcherToggleShadedContours::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+
+    ShowRestoreInformationLayer("ShowShadedSketchContours");
+}
+
+bool CmdSketcherToggleShadedContours::isActive()
+{
+    return isCommandActive(getActiveGuiDocument());
+}
+
 void CreateSketcherCommandsOverlay()
 {
     Gui::CommandManager& rcCmdMgr = Gui::Application::Instance->commandManager();
@@ -429,4 +458,5 @@ void CreateSketcherCommandsOverlay()
     rcCmdMgr.addCommand(new CmdSketcherBSplinePoleWeight());
     rcCmdMgr.addCommand(new CmdSketcherCompBSplineShowHideGeometryInformation());
     rcCmdMgr.addCommand(new CmdSketcherArcOverlay());
+    rcCmdMgr.addCommand(new CmdSketcherToggleShadedContours());
 }

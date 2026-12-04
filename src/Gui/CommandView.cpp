@@ -94,6 +94,7 @@
 #include "View3DInventorViewer.h"
 #include "ViewParams.h"
 #include "ViewProviderGeometryObject.h"
+#include "ViewportOverlays/ViewportOverlayController.h"
 #include "WaitCursor.h"
 
 using namespace Gui;
@@ -4047,10 +4048,10 @@ StdCmdClarifySelection::StdCmdClarifySelection()
     : Command("Std_ClarifySelection")
 {
     sGroup = "View";
-    sMenuText = QT_TR_NOOP("Clarify Selection");
+    sMenuText = QT_TR_NOOP("Select Other / Clarify Selection");
     sToolTipText = QT_TR_NOOP(
         "Displays a context menu at the mouse cursor to select overlapping "
-        "or obstructed geometry in the 3D view.\n"
+        "or obstructed geometry in the 3D view (` or G, G)."
     );
     sWhatsThis = "Std_ClarifySelection";
     sStatusTip = sToolTipText;
@@ -4219,6 +4220,54 @@ bool StdCmdClarifySelection::isActive()
 }
 
 //===========================================================================
+// Std_IsolateSelection
+//===========================================================================
+
+DEF_STD_CMD_A(StdCmdIsolateSelection)
+
+StdCmdIsolateSelection::StdCmdIsolateSelection()
+    : Command("Std_IsolateSelection")
+{
+    sGroup = "View";
+    sMenuText = QT_TR_NOOP("Isolate");
+    sToolTipText = QT_TR_NOOP(
+        "Isolates the selected objects by hiding or making transparent all other objects "
+        "(click Exit Isolate to restore visibility)."
+    );
+    sWhatsThis = "Std_IsolateSelection";
+    sStatusTip = sToolTipText;
+    sPixmap = "Std_ToggleVisibility";
+    eType = NoTransaction | Alter3DView;
+}
+
+void StdCmdIsolateSelection::activated(int /*iMsg*/)
+{
+    MainWindow* mw = getMainWindow();
+    if (!mw || !mw->viewportOverlayController()) {
+        return;
+    }
+    auto* ctrl = mw->viewportOverlayController();
+    if (ctrl->isIsolating() && !Selection().hasSelection()) {
+        ctrl->exitIsolate();
+    }
+    else {
+        ctrl->isolateSelection();
+    }
+}
+
+bool StdCmdIsolateSelection::isActive()
+{
+    MainWindow* mw = getMainWindow();
+    if (!mw || !mw->viewportOverlayController()) {
+        return false;
+    }
+    if (mw->viewportOverlayController()->isIsolating()) {
+        return true;
+    }
+    return hasActiveDocument() && Selection().hasSelection();
+}
+
+//===========================================================================
 // Instantiation
 //===========================================================================
 
@@ -4251,6 +4300,7 @@ void CreateViewStdCommands()
     rcCmdMgr.addCommand(new StdCmdViewGroup());
     rcCmdMgr.addCommand(new StdCmdAlignToSelection());
     rcCmdMgr.addCommand(new StdCmdClarifySelection());
+    rcCmdMgr.addCommand(new StdCmdIsolateSelection());
 
     rcCmdMgr.addCommand(new StdCmdViewExample1());
     rcCmdMgr.addCommand(new StdCmdViewExample2());

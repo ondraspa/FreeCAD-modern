@@ -24,15 +24,20 @@
 #pragma once
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <QObject>
 #include <QPoint>
 #include <QPointer>
+#include <QStringList>
 #include <fastsignals/signal.h>
 
 #include <Base/Parameter.h>
 #include <FCGlobal.h>
 #include <Gui/Selection/Selection.h>
+
+#include "IsolateOverlayBar.h"
 
 class QMdiArea;
 class QWidget;
@@ -40,12 +45,14 @@ class QWidget;
 namespace Gui
 {
 
+class CommandSearchPopup;
 class ConfirmationCorner;
 class ContextMiniToolbar;
 class HeadsUpViewBar;
 class MDIView;
 class MainWindow;
 class MouseGestureWheel;
+class QuickMeasureHud;
 class SelectionBreadcrumbs;
 class ShortcutBarPopup;
 
@@ -55,12 +62,15 @@ class TaskDialog;
 }
 
 /**
- * Coordinates the SolidWorks-inspired viewport overlays across active 3D and 2D MDIViews:
+ * Coordinates the SolidWorks/Onshape-inspired viewport overlays across active 3D and 2D MDIViews:
  * - HeadsUpViewBar (top-center viewport overlay)
+ * - IsolateOverlayBar (top-center banner during SolidWorks-style Isolate mode)
  * - SelectionBreadcrumbs (top-left hierarchy breadcrumbs shown only on active selection)
  * - ConfirmationCorner (top-right OK / Cancel overlay during active TaskDialogs)
+ * - QuickMeasureHud (bottom-right Onshape-style floating Live Measure Pill)
  * - ContextMiniToolbar (near-cursor selection quick-action bar)
  * - ShortcutBarPopup (S-Key context palette)
+ * - CommandSearchPopup (Alt+C / Cmd+K / Ribbon Search fuzzy command launcher)
  * - MouseGestureWheel (Right-drag radial gesture wheel)
  */
 class GuiExport ViewportOverlayController: public QObject, public SelectionObserver
@@ -77,14 +87,29 @@ public:
     SelectionBreadcrumbs* selectionBreadcrumbs() const;
     ShortcutBarPopup* shortcutBarPopup() const;
     MouseGestureWheel* mouseGestureWheel() const;
+    CommandSearchPopup* commandSearchPopup() const;
+    QuickMeasureHud* quickMeasureHud() const;
+    IsolateOverlayBar* isolateOverlayBar() const;
 
     void triggerShortcutBarAtCursor();
+    void triggerCommandSearch(const QPoint& anchorGlobalPos = QPoint());
+
+    /// SolidWorks-style Isolate mode: isolates currently selected objects and shows IsolateOverlayBar.
+    bool isolateSelection();
+    void setIsolateContextMode(IsolateOverlayBar::ContextMode mode);
+    void exitIsolate();
+    bool isIsolating() const;
+
+    /// Onshape-style hover-hide (`Y`) and restore (`Shift+Y`).
+    bool hoverHideUnderCursor();
+    bool restoreLastHoverHidden();
 
 public Q_SLOTS:
     void onWindowActivated(Gui::MDIView* view);
     void onWorkbenchActivated(const QString& workbenchName);
     void onTaskDialogShown(Gui::TaskView::TaskDialog* dialog);
     void onTaskDialogClosed();
+    void onQuickMeasureChanged(const QString& summary, const QStringList& details);
     void repositionOverlays();
 
 protected:
@@ -92,6 +117,17 @@ protected:
     void onSelectionChanged(const SelectionChanges& msg) override;
 
 private:
+    struct IsolateSnapshot
+    {
+        std::string docName;
+        std::string objName;
+        bool wasVisible {true};
+        int origTransparency {0};
+        bool hasTransparency {false};
+        bool isIsolated {false};
+        bool isAncestor {false};
+    };
+
     void loadPreferences();
     void attachToView(MDIView* view);
     void detachFromView();
@@ -99,6 +135,7 @@ private:
     void refreshConfirmationCorner();
     void refreshSelectionBreadcrumbs();
     void maybeShowMiniToolbar(const QPoint& globalPos);
+    void applyIsolateMode(IsolateOverlayBar::ContextMode mode);
 
     static bool isView3D(const MDIView* view);
     static bool isDrawingView(const MDIView* view);
@@ -116,6 +153,9 @@ private:
     QPointer<SelectionBreadcrumbs> m_selectionBreadcrumbs;
     QPointer<ShortcutBarPopup> m_shortcutPopup;
     QPointer<MouseGestureWheel> m_mouseGestureWheel;
+    QPointer<CommandSearchPopup> m_commandSearchPopup;
+    QPointer<QuickMeasureHud> m_quickMeasureHud;
+    QPointer<IsolateOverlayBar> m_isolateOverlayBar;
 
     std::string m_activeWorkbench;
     bool m_inSketchEdit {false};
@@ -125,10 +165,16 @@ private:
     bool m_suppressNextContextMenu {false};
     QPoint m_rightPressGlobalPos;
 
+    bool m_isolating {false};
+    IsolateOverlayBar::ContextMode m_isolateMode {IsolateOverlayBar::ContextMode::Hidden};
+    std::vector<IsolateSnapshot> m_isolateSnapshots;
+    std::vector<std::pair<std::string, std::string>> m_hoverHiddenStack;
+
     bool m_showHeadsUpBar {true};
     bool m_showConfirmationCorner {true};
     bool m_showContextMiniToolbar {true};
     bool m_showSelectionBreadcrumbs {true};
+    bool m_showQuickMeasureHud {true};
     bool m_enableShortcutBar {true};
     bool m_enableMouseGestures {true};
     int m_mouseGestureCount {4};
@@ -138,6 +184,7 @@ private:
     fastsignals::scoped_connection m_connParam;
     fastsignals::scoped_connection m_connInEdit;
     fastsignals::scoped_connection m_connResetEdit;
+    fastsignals::scoped_connection m_connDeleteDoc;
 };
 
 }  // namespace Gui

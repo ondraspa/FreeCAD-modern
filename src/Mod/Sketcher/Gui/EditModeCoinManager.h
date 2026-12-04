@@ -127,7 +127,8 @@ class SketcherGuiExport EditModeCoinManager
             BSplineCombVisible,
             BSplineKnotMultiplicityVisible,
             BSplinePoleWeightVisible,
-            ArcCircleHelperVisible
+            ArcCircleHelperVisible,
+            ShowShadedSketchContours
         };
 
     public:
@@ -147,6 +148,7 @@ class SketcherGuiExport EditModeCoinManager
         void updateLineRenderingOrderParameters(const std::string& parametername);
         void updateAxisTransparencyParameter(const std::string& parametername);
         void updateOccludedAxisTransparencyParameter(const std::string& parametername);
+        void updateClosedContourColorParameter(const std::string& parametername);
         void updateConstraintPresentationParameters(const std::string& parametername);
         void updateWidth(int& width, const std::string& parametername, int def);
         void updatePattern(unsigned int& pattern, const std::string& pname, unsigned int def);
@@ -373,6 +375,9 @@ private:
     // information gathered during the processGeometry step, so it is not possible to run both in
     // parallel.
     void processGeometryInformationOverlay(const GeoListFacade& geolistfacade);
+
+    // Rebuilds live translucent shaded closed sketch contours for outer and nested profiles.
+    void rebuildClosedContours(const GeoListFacade& geolistfacade);
 
     // updates the parameters to be used for the Overlay information layer
     void updateOverlayParameters();

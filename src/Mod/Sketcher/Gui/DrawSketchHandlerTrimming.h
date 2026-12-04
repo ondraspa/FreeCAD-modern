@@ -83,7 +83,7 @@ using DSHTrimmingController = DrawSketchDefaultWidgetController<
     /*PAutoConstraintSize=*/0,
     /*OnViewParametersT=*/OnViewParameters<0, 0>,
     /*WidgetParametersT=*/WidgetParameters<0, 0>,
-    /*WidgetCheckboxesT=*/WidgetCheckboxes<1, 1>,
+    /*WidgetCheckboxesT=*/WidgetCheckboxes<2, 2>,
     /*WidgetComboboxesT=*/WidgetComboboxes<0, 0>,
     /*WidgetLineEditsT=*/WidgetLineEdits<0, 0>>;
 
@@ -187,20 +187,31 @@ public:
             return;
         }
 
+        if (toConstruction) {
+            const Part::Geometry* geo = sketchgui->getSketchObject()->getGeometry(geoIdToTrim);
+            if (!geo || Sketcher::GeometryFacade::getConstruction(geo)) {
+                return;
+            }
+        }
+
         // FIXME: Attempt to avoid double trimming. This messes up the cursor.
         // Possibly `mouseMove` gets triggered after first trim, but before preselection,
         // resulting in another edge being deleted.
         Gui::Selection().rmvPreselect();
 
         try {
-            openCommand(QT_TRANSLATE_NOOP("Command", "Trim edge"));
+            openCommand(
+                toConstruction ? QT_TRANSLATE_NOOP("Command", "Trim edge to construction")
+                               : QT_TRANSLATE_NOOP("Command", "Trim edge")
+            );
             Gui::cmdAppObjectArgs(
                 sketchgui->getObject(),
-                "trim(%d,App.Vector(%f,%f,0),%s)",
+                "trim(%d,App.Vector(%f,%f,0),%s,%s)",
                 geoIdToTrim,
                 trimPos.x,
                 trimPos.y,
-                includeAxes ? "True" : "False"
+                includeAxes ? "True" : "False",
+                toConstruction ? "True" : "False"
             );
             commitCommand();
             tryAutoRecompute(sketchgui->getObject<Sketcher::SketchObject>());
@@ -254,6 +265,7 @@ private:
     Base::Vector2d trimPos;
     int geoIdToTrim = Sketcher::GeoEnum::GeoUndef;
     bool includeAxes = false;
+    bool toConstruction = false;
 
 public:
     std::list<Gui::InputHint> getToolHints() const override
@@ -265,7 +277,8 @@ public:
             {{.state = SelectMode::SeekFirst,
               .hints
               = {{tr("%1 pick edge to trim", "Sketcher Trimming: hint"), {MouseLeft}},
-                 {tr("%1 toggle include axes as trim boundaries"), {KeyU}}}}}
+                 {tr("%1 toggle include axes as trim boundaries"), {KeyU}},
+                 {tr("%1 toggle keep trimmed as construction"), {KeyJ}}}}}
         );
     }
 };
@@ -282,8 +295,20 @@ void DSHTrimmingController::configureToolWidget()
             WCheckbox::FirstBox,
             QApplication::translate("TaskSketcherTool_c1_trimming", "Include axes as trim boundaries")
         );
+        toolWidget->setCheckboxLabel(
+            WCheckbox::SecondBox,
+            QApplication::translate("TaskSketcherTool_c2_trimming", "Keep trimmed as construction (J)")
+        );
+        toolWidget->setCheckboxToolTip(
+            WCheckbox::SecondBox,
+            QApplication::translate(
+                "TaskSketcherTool_c2_trimming",
+                "Convert the trimmed segment into construction geometry instead of deleting it"
+            )
+        );
     }
     syncCheckboxToHandler(WCheckbox::FirstBox, handler->includeAxes);
+    syncCheckboxToHandler(WCheckbox::SecondBox, handler->toConstruction);
 }
 
 template<>
@@ -291,6 +316,9 @@ void DSHTrimmingController::adaptDrawingToCheckboxChange(int checkboxindex, bool
 {
     if (checkboxindex == WCheckbox::FirstBox) {
         handler->includeAxes = value;
+    }
+    else if (checkboxindex == WCheckbox::SecondBox) {
+        handler->toConstruction = value;
     }
     handler->updateCursor();
 }

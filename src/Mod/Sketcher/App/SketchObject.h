@@ -472,7 +472,12 @@ public:
     );
 
     /// trim a curve
-    SketchSolveStatus trim(int geoId, const Base::Vector3d& point, bool includeSketchAxes = false);
+    SketchSolveStatus trim(
+        int geoId,
+        const Base::Vector3d& point,
+        bool includeSketchAxes = false,
+        bool toConstruction = false
+    );
     /// extend a curve
     SketchSolveStatus extend(int geoId, double increment, PointPos endPoint);
     /// Once smaller pieces have been created from a larger curve (by split or trim, say), derive

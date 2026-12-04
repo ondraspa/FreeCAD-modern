@@ -278,6 +278,7 @@
         <file>icons/overlay/Sketcher_BSplinePoleWeight.svg</file>
         <file>icons/overlay/Sketcher_BSplinePolygon.svg</file>
         <file>icons/overlay/Sketcher_ArcOverlay.svg</file>
+        <file>icons/overlay/Sketcher_ToggleShadedContours.svg</file>
     </qresource>
     <qresource>
         <file>icons/tools/Sketcher_Clone.svg</file>

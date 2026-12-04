@@ -44,11 +44,15 @@
 #include <App/Document.h>
 #include <App/DocumentObject.h>
 #include <App/GeoFeatureGroupExtension.h>
+#include <App/GroupExtension.h>
 #include <App/PropertyLinks.h>
+#include <App/PropertyStandard.h>
 #include <Base/Type.h>
 #include <Gui/Application.h>
 #include <Gui/Command.h>
+#include <Gui/CommandRibbon/CommandSearchPopup.h>
 #include <Gui/Control.h>
+#include <Gui/Document.h>
 #include <Gui/MDIView.h>
 #include <Gui/MainWindow.h>
 #include <Gui/Selection/SelectionObject.h>
@@ -61,7 +65,9 @@
 #include "ContextActionRegistry.h"
 #include "ContextMiniToolbar.h"
 #include "HeadsUpViewBar.h"
+#include "IsolateOverlayBar.h"
 #include "MouseGestureWheel.h"
+#include "QuickMeasureHud.h"
 #include "SelectionBreadcrumbs.h"
 #include "ShortcutBarPopup.h"
 #include "ViewportOverlayController.h"
@@ -74,6 +80,7 @@ namespace
 
 constexpr int kClickDragThresholdPx = 6;
 constexpr int kMouseGestureDragThresholdPx = 18;
+constexpr int kIsolateContextTransparency = 85;
 
 QString displayNameForShortcutContext(const std::string& contextId)
 {
@@ -92,6 +99,46 @@ QString displayNameForShortcutContext(const std::string& contextId)
     return QCoreApplication::translate("ShortcutBar", "Quick Shortcuts");
 }
 
+bool isOriginOrHelperObject(const App::DocumentObject* obj)
+{
+    if (!obj) {
+        return true;
+    }
+    static const Base::Type originType = Base::Type::fromName("App::Origin");
+    static const Base::Type originFeatType = Base::Type::fromName("App::OriginFeature");
+    static const Base::Type planeType = Base::Type::fromName("App::Plane");
+    static const Base::Type lineType = Base::Type::fromName("App::Line");
+    if ((!originType.isBad() && obj->isDerivedFrom(originType))
+        || (!originFeatType.isBad() && obj->isDerivedFrom(originFeatType))
+        || (!planeType.isBad() && obj->isDerivedFrom(planeType))
+        || (!lineType.isBad() && obj->isDerivedFrom(lineType))) {
+        return true;
+    }
+    return false;
+}
+
+App::DocumentObject* resolveHideableOwner(App::DocumentObject* obj)
+{
+    if (!obj) {
+        return nullptr;
+    }
+    static const Base::Type bodyType = Base::Type::fromName("PartDesign::Body");
+    static const Base::Type linkType = Base::Type::fromName("App::Link");
+    if (!linkType.isBad() && obj->isDerivedFrom(linkType)) {
+        return obj;
+    }
+    if (!bodyType.isBad() && obj->isDerivedFrom(bodyType)) {
+        return obj;
+    }
+    // If a PartDesign feature inside a Body is hovered/selected, isolate/hide its owning Body
+    for (App::DocumentObject* parent : obj->getInList()) {
+        if (parent && !bodyType.isBad() && parent->isDerivedFrom(bodyType)) {
+            return parent;
+        }
+    }
+    return obj;
+}
+
 }  // namespace
 
 ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
@@ -106,14 +153,20 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
         = m_mdiArea ? static_cast<QWidget*>(m_mdiArea.data()) : static_cast<QWidget*>(m_mainWindow.data());
 
     m_headsUpBar = new HeadsUpViewBar(overlayHost);
+    m_isolateOverlayBar = new IsolateOverlayBar(overlayHost);
     m_confirmationCorner = new ConfirmationCorner(overlayHost);
     m_selectionBreadcrumbs = new SelectionBreadcrumbs(overlayHost);
+    m_quickMeasureHud = new QuickMeasureHud(overlayHost);
     m_miniToolbar = new ContextMiniToolbar(m_mainWindow);
     m_shortcutPopup = new ShortcutBarPopup(m_mainWindow);
+    m_commandSearchPopup = new CommandSearchPopup(m_mainWindow);
     m_mouseGestureWheel = new MouseGestureWheel(m_mainWindow);
 
     if (m_mdiArea) {
         m_mdiArea->installEventFilter(this);
+    }
+    if (m_mainWindow) {
+        m_mainWindow->installEventFilter(this);
     }
 
     connect(m_confirmationCorner, &ConfirmationCorner::accepted, this, []() {
@@ -121,6 +174,23 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
     });
     connect(m_confirmationCorner, &ConfirmationCorner::rejected, this, []() {
         Control().reject();
+    });
+    connect(
+        m_isolateOverlayBar,
+        &IsolateOverlayBar::contextModeChanged,
+        this,
+        &ViewportOverlayController::setIsolateContextMode
+    );
+    connect(
+        m_isolateOverlayBar,
+        &IsolateOverlayBar::exitRequested,
+        this,
+        &ViewportOverlayController::exitIsolate
+    );
+    connect(m_quickMeasureHud, &QuickMeasureHud::openMeasureRequested, this, []() {
+        if (Application::Instance) {
+            Application::Instance->commandManager().runCommandByName("Std_Measure");
+        }
     });
     connect(
         m_selectionBreadcrumbs,
@@ -150,6 +220,12 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
             this,
             &ViewportOverlayController::onWorkbenchActivated
         );
+        connect(
+            m_mainWindow,
+            &MainWindow::quickMeasureChanged,
+            this,
+            &ViewportOverlayController::onQuickMeasureChanged
+        );
     }
 
     m_hMainWin = App::GetApplication().GetParameterGroupByPath(
@@ -170,11 +246,39 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
                 refreshHeadsUpBar();
                 refreshConfirmationCorner();
                 refreshSelectionBreadcrumbs();
+                if (!m_showQuickMeasureHud && m_quickMeasureHud) {
+                    m_quickMeasureHud->clearMeasurement();
+                }
                 repositionOverlays();
                 if (!m_showContextMiniToolbar && m_miniToolbar) {
                     m_miniToolbar->dismiss();
                 }
             }
+        }
+    );
+
+    m_connDeleteDoc = App::GetApplication().signalDeleteDocument.connect(
+        [this](const App::Document& doc) {
+            const std::string docName = doc.getName();
+            if (m_isolating) {
+                bool matched = false;
+                for (const auto& snap : m_isolateSnapshots) {
+                    if (snap.docName == docName) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched) {
+                    m_isolateSnapshots.clear();
+                    m_isolating = false;
+                    if (m_isolateOverlayBar) {
+                        m_isolateOverlayBar->dismiss();
+                    }
+                }
+            }
+            std::erase_if(m_hoverHiddenStack, [&docName](const auto& item) {
+                return item.first == docName;
+            });
         }
     );
 
@@ -205,6 +309,9 @@ ViewportOverlayController::~ViewportOverlayController()
     detachFromView();
     if (m_mdiArea) {
         m_mdiArea->removeEventFilter(this);
+    }
+    if (m_mainWindow) {
+        m_mainWindow->removeEventFilter(this);
     }
 }
 
@@ -238,12 +345,28 @@ MouseGestureWheel* ViewportOverlayController::mouseGestureWheel() const
     return m_mouseGestureWheel;
 }
 
+CommandSearchPopup* ViewportOverlayController::commandSearchPopup() const
+{
+    return m_commandSearchPopup;
+}
+
+QuickMeasureHud* ViewportOverlayController::quickMeasureHud() const
+{
+    return m_quickMeasureHud;
+}
+
+IsolateOverlayBar* ViewportOverlayController::isolateOverlayBar() const
+{
+    return m_isolateOverlayBar;
+}
+
 void ViewportOverlayController::loadPreferences()
 {
     m_showHeadsUpBar = m_hMainWin->GetBool("ShowHeadsUpViewBar", true);
     m_showConfirmationCorner = m_hMainWin->GetBool("ShowConfirmationCorner", true);
     m_showContextMiniToolbar = m_hMainWin->GetBool("ShowContextMiniToolbar", true);
     m_showSelectionBreadcrumbs = m_hMainWin->GetBool("ShowSelectionBreadcrumbs", true);
+    m_showQuickMeasureHud = m_hMainWin->GetBool("ShowQuickMeasureHud", true);
     m_enableShortcutBar = m_hMainWin->GetBool("EnableShortcutBar", true);
     m_enableMouseGestures = m_hMainWin->GetBool("EnableMouseGestures", true);
     const long count = m_hMainWin->GetInt("MouseGestureCount", 4);
@@ -301,6 +424,9 @@ void ViewportOverlayController::detachFromView()
     if (m_watchedViewport) {
         m_watchedViewport->removeEventFilter(this);
         m_watchedViewport = nullptr;
+    }
+    if (m_quickMeasureHud) {
+        m_quickMeasureHud->clearMeasurement();
     }
     if (m_activeView) {
         m_activeView->removeEventFilter(this);
@@ -536,6 +662,12 @@ void ViewportOverlayController::repositionOverlays()
     if (m_headsUpBar && !m_headsUpBar->isHidden()) {
         m_headsUpBar->updateGeometryInRect(viewRect);
     }
+    if (m_isolateOverlayBar && !m_isolateOverlayBar->isHidden()) {
+        const int topOffset = (m_headsUpBar && !m_headsUpBar->isHidden())
+            ? (m_headsUpBar->geometry().bottom() - viewRect.top() + 6)
+            : 10;
+        m_isolateOverlayBar->updateGeometryInRect(viewRect, topOffset);
+    }
     if (m_selectionBreadcrumbs && !m_selectionBreadcrumbs->isHidden()) {
         QRect crumbsRect = viewRect;
         m_selectionBreadcrumbs->updateGeometryInRect(crumbsRect);
@@ -545,28 +677,51 @@ void ViewportOverlayController::repositionOverlays()
             m_selectionBreadcrumbs->updateGeometryInRect(crumbsRect);
         }
     }
-    if (m_confirmationCorner && !m_confirmationCorner->isHidden()) {
-        QRect cornerRect = viewRect;
-        if (m_mainWindow) {
-            const QPoint mdiTopLeftGlobal = m_mdiArea->mapToGlobal(QPoint(0, 0));
-            for (QDockWidget* dock : m_mainWindow->findChildren<QDockWidget*>()) {
-                if (!dock || !dock->isVisible() || dock->isFloating()) {
-                    continue;
-                }
-                const QPoint dockTopLeftMdi = dock->mapToGlobal(QPoint(0, 0)) - mdiTopLeftGlobal;
-                const QRect dockRect(dockTopLeftMdi, dock->size());
-                // Only trim right-edge overlaid docks that overlap the right portion of the viewport
-                if (dockRect.intersects(viewRect) && dockRect.left() > viewRect.center().x()
-                    && dockRect.right() >= viewRect.right() - 24) {
-                    cornerRect.setRight(std::min(cornerRect.right(), dockRect.left() - 6));
-                }
+
+    // Compute right-safe rect that avoids overlaid right-edge docks
+    QRect rightSafeRect = viewRect;
+    if (m_mainWindow) {
+        const QPoint mdiTopLeftGlobal = m_mdiArea->mapToGlobal(QPoint(0, 0));
+        for (QDockWidget* dock : m_mainWindow->findChildren<QDockWidget*>()) {
+            if (!dock || !dock->isVisible() || dock->isFloating()) {
+                continue;
+            }
+            const QPoint dockTopLeftMdi = dock->mapToGlobal(QPoint(0, 0)) - mdiTopLeftGlobal;
+            const QRect dockRect(dockTopLeftMdi, dock->size());
+            if (dockRect.intersects(viewRect) && dockRect.left() > viewRect.center().x()
+                && dockRect.right() >= viewRect.right() - 24) {
+                rightSafeRect.setRight(std::min(rightSafeRect.right(), dockRect.left() - 6));
             }
         }
-        const bool overlapsNaviCube = cornerRect.right() > viewRect.right() - 155;
+    }
+
+    if (m_confirmationCorner && !m_confirmationCorner->isHidden()) {
+        const bool overlapsNaviCube = rightSafeRect.right() > viewRect.right() - 155;
         const bool avoidCube = isView3D(m_activeView) && isTopRightNaviCubeVisible()
             && overlapsNaviCube;
-        m_confirmationCorner->updateGeometryInRect(cornerRect, avoidCube);
+        m_confirmationCorner->updateGeometryInRect(rightSafeRect, avoidCube);
     }
+
+    if (m_quickMeasureHud && !m_quickMeasureHud->isHidden()) {
+        m_quickMeasureHud->updateGeometryInRect(rightSafeRect);
+    }
+}
+
+void ViewportOverlayController::onQuickMeasureChanged(
+    const QString& summary,
+    const QStringList& details
+)
+{
+    if (!m_quickMeasureHud) {
+        return;
+    }
+    if (!m_showQuickMeasureHud || !m_activeView || !isView3D(m_activeView)
+        || summary.trimmed().isEmpty()) {
+        m_quickMeasureHud->clearMeasurement();
+        return;
+    }
+    m_quickMeasureHud->setMeasurement(summary, details);
+    repositionOverlays();
 }
 
 void ViewportOverlayController::onSelectionChanged(const SelectionChanges& msg)
@@ -574,6 +729,10 @@ void ViewportOverlayController::onSelectionChanged(const SelectionChanges& msg)
     if (msg.Type == SelectionChanges::AddSelection || msg.Type == SelectionChanges::RmvSelection
         || msg.Type == SelectionChanges::SetSelection || msg.Type == SelectionChanges::ClrSelection) {
         refreshSelectionBreadcrumbs();
+    }
+
+    if (msg.Type == SelectionChanges::ClrSelection && m_quickMeasureHud) {
+        m_quickMeasureHud->clearMeasurement();
     }
 
     if (!m_showContextMiniToolbar || !m_miniToolbar) {
@@ -647,10 +806,317 @@ void ViewportOverlayController::triggerShortcutBarAtCursor()
     }
 }
 
+void ViewportOverlayController::triggerCommandSearch(const QPoint& anchorGlobalPos)
+{
+    if (!m_commandSearchPopup) {
+        return;
+    }
+    if (m_miniToolbar) {
+        m_miniToolbar->dismiss();
+    }
+    if (m_shortcutPopup && m_shortcutPopup->isVisible()) {
+        m_shortcutPopup->hide();
+    }
+    m_commandSearchPopup->openAt(anchorGlobalPos);
+}
+
+bool ViewportOverlayController::isIsolating() const
+{
+    return m_isolating;
+}
+
+bool ViewportOverlayController::isolateSelection()
+{
+    // If already isolating, restore cleanly first so nested isolates never corrupt snapshots
+    if (m_isolating) {
+        exitIsolate();
+    }
+
+    auto sels = Selection().getSelectionEx();
+    if (sels.empty()) {
+        return false;
+    }
+
+    App::Document* appDoc = nullptr;
+    std::set<App::DocumentObject*> isolatedSet;
+    for (auto& sel : sels) {
+        App::DocumentObject* obj = sel.getObject();
+        if (!obj || !obj->getDocument()) {
+            continue;
+        }
+        if (!appDoc) {
+            appDoc = obj->getDocument();
+        }
+        if (obj->getDocument() != appDoc) {
+            continue;
+        }
+        App::DocumentObject* owner = resolveHideableOwner(obj);
+        if (owner) {
+            isolatedSet.insert(owner);
+        }
+    }
+
+    if (!appDoc || isolatedSet.empty()) {
+        return false;
+    }
+
+    Gui::Document* guiDoc = Application::Instance
+        ? Application::Instance->getDocument(appDoc)
+        : nullptr;
+    if (!guiDoc) {
+        return false;
+    }
+
+    // Collect ancestor container groups (Part / Assembly / Group) of isolated objects so they stay visible
+    std::set<App::DocumentObject*> ancestorSet;
+    std::vector<App::DocumentObject*> stack(isolatedSet.begin(), isolatedSet.end());
+    while (!stack.empty()) {
+        App::DocumentObject* cur = stack.back();
+        stack.pop_back();
+        for (App::DocumentObject* parent : cur->getInList()) {
+            if (!parent || ancestorSet.contains(parent)) {
+                continue;
+            }
+            if (parent->hasExtension(App::GeoFeatureGroupExtension::getExtensionClassTypeId())
+                || parent->hasExtension(App::GroupExtension::getExtensionClassTypeId())) {
+                ancestorSet.insert(parent);
+                stack.push_back(parent);
+            }
+        }
+    }
+
+    // Also keep internal children of isolated Bodies/Containers untouched
+    std::set<App::DocumentObject*> descendantSet;
+    for (App::DocumentObject* iso : isolatedSet) {
+        if (auto* grp = iso->getExtensionByType<App::GroupExtension>(true)) {
+            for (App::DocumentObject* child : grp->getAllChildren()) {
+                if (child) {
+                    descendantSet.insert(child);
+                }
+            }
+        }
+    }
+
+    m_isolateSnapshots.clear();
+    const std::string docName = appDoc->getName();
+
+    for (App::DocumentObject* obj : appDoc->getObjects()) {
+        if (!obj || isOriginOrHelperObject(obj)) {
+            continue;
+        }
+        auto* vp = freecad_cast<ViewProviderDocumentObject*>(guiDoc->getViewProvider(obj));
+        if (!vp) {
+            continue;
+        }
+        // Skip internal features belonging to a PartDesign::Body — controlling the Body controls them
+        if (resolveHideableOwner(obj) != obj && !isolatedSet.contains(obj)) {
+            continue;
+        }
+
+        IsolateSnapshot snap;
+        snap.docName = docName;
+        snap.objName = obj->getNameInDocument();
+        snap.wasVisible = vp->isShow();
+        snap.isIsolated = isolatedSet.contains(obj) || descendantSet.contains(obj);
+        snap.isAncestor = ancestorSet.contains(obj);
+        if (auto* tProp = dynamic_cast<App::PropertyPercent*>(vp->getPropertyByName("Transparency"))) {
+            snap.hasTransparency = true;
+            snap.origTransparency = static_cast<int>(tProp->getValue());
+        }
+        m_isolateSnapshots.push_back(std::move(snap));
+    }
+
+    m_isolating = true;
+    m_isolateMode = IsolateOverlayBar::ContextMode::Hidden;
+    applyIsolateMode(m_isolateMode);
+
+    if (m_isolateOverlayBar) {
+        m_isolateOverlayBar->showIsolating(static_cast<int>(isolatedSet.size()), m_isolateMode);
+        repositionOverlays();
+    }
+    return true;
+}
+
+void ViewportOverlayController::setIsolateContextMode(IsolateOverlayBar::ContextMode mode)
+{
+    if (!m_isolating) {
+        return;
+    }
+    m_isolateMode = mode;
+    applyIsolateMode(mode);
+}
+
+void ViewportOverlayController::applyIsolateMode(IsolateOverlayBar::ContextMode mode)
+{
+    if (!Application::Instance) {
+        return;
+    }
+    for (const auto& snap : m_isolateSnapshots) {
+        App::Document* appDoc = App::GetApplication().getDocument(snap.docName.c_str());
+        if (!appDoc) {
+            continue;
+        }
+        App::DocumentObject* obj = appDoc->getObject(snap.objName.c_str());
+        if (!obj) {
+            continue;
+        }
+        Gui::Document* guiDoc = Application::Instance->getDocument(appDoc);
+        auto* vp = guiDoc ? freecad_cast<ViewProviderDocumentObject*>(guiDoc->getViewProvider(obj))
+                          : nullptr;
+        if (!vp) {
+            continue;
+        }
+
+        if (snap.isIsolated || snap.isAncestor) {
+            vp->Visibility.setValue(true);
+            if (snap.hasTransparency) {
+                if (auto* tProp
+                    = dynamic_cast<App::PropertyPercent*>(vp->getPropertyByName("Transparency"))) {
+                    tProp->setValue(snap.origTransparency);
+                }
+            }
+        }
+        else if (mode == IsolateOverlayBar::ContextMode::Hidden) {
+            vp->Visibility.setValue(false);
+            if (snap.hasTransparency) {
+                if (auto* tProp
+                    = dynamic_cast<App::PropertyPercent*>(vp->getPropertyByName("Transparency"))) {
+                    tProp->setValue(snap.origTransparency);
+                }
+            }
+        }
+        else {
+            // Transparent mode: restore previously-visible context objects at high transparency
+            vp->Visibility.setValue(snap.wasVisible);
+            if (snap.wasVisible && snap.hasTransparency) {
+                if (auto* tProp
+                    = dynamic_cast<App::PropertyPercent*>(vp->getPropertyByName("Transparency"))) {
+                    tProp->setValue(std::max(snap.origTransparency, kIsolateContextTransparency));
+                }
+            }
+        }
+    }
+}
+
+void ViewportOverlayController::exitIsolate()
+{
+    if (!m_isolating) {
+        return;
+    }
+
+    if (Application::Instance) {
+        for (const auto& snap : m_isolateSnapshots) {
+            App::Document* appDoc = App::GetApplication().getDocument(snap.docName.c_str());
+            if (!appDoc) {
+                continue;
+            }
+            App::DocumentObject* obj = appDoc->getObject(snap.objName.c_str());
+            if (!obj) {
+                continue;
+            }
+            Gui::Document* guiDoc = Application::Instance->getDocument(appDoc);
+            auto* vp = guiDoc
+                ? freecad_cast<ViewProviderDocumentObject*>(guiDoc->getViewProvider(obj))
+                : nullptr;
+            if (!vp) {
+                continue;
+            }
+            vp->Visibility.setValue(snap.wasVisible);
+            if (snap.hasTransparency) {
+                if (auto* tProp
+                    = dynamic_cast<App::PropertyPercent*>(vp->getPropertyByName("Transparency"))) {
+                    tProp->setValue(snap.origTransparency);
+                }
+            }
+        }
+    }
+
+    m_isolateSnapshots.clear();
+    m_isolating = false;
+    if (m_isolateOverlayBar) {
+        m_isolateOverlayBar->dismiss();
+    }
+}
+
+bool ViewportOverlayController::hoverHideUnderCursor()
+{
+    if (!Application::Instance) {
+        return false;
+    }
+    const auto& pre = Selection().getPreselection();
+    App::DocumentObject* target = pre.Object.getObject();
+    if (!target) {
+        // Fallback to first selected object if nothing is actively preselected
+        auto sels = Selection().getSelectionEx();
+        if (!sels.empty()) {
+            target = sels.front().getObject();
+        }
+    }
+    target = resolveHideableOwner(target);
+    if (!target || !target->getDocument()) {
+        return false;
+    }
+
+    Gui::Document* guiDoc = Application::Instance->getDocument(target->getDocument());
+    auto* vp = guiDoc ? freecad_cast<ViewProviderDocumentObject*>(guiDoc->getViewProvider(target))
+                      : nullptr;
+    if (!vp || !vp->isShow()) {
+        return false;
+    }
+
+    vp->Visibility.setValue(false);
+    Selection().rmvPreselect();
+    m_hoverHiddenStack.emplace_back(target->getDocument()->getName(), target->getNameInDocument());
+    return true;
+}
+
+bool ViewportOverlayController::restoreLastHoverHidden()
+{
+    if (!Application::Instance) {
+        return false;
+    }
+    while (!m_hoverHiddenStack.empty()) {
+        auto [docName, objName] = m_hoverHiddenStack.back();
+        m_hoverHiddenStack.pop_back();
+        App::Document* appDoc = App::GetApplication().getDocument(docName.c_str());
+        if (!appDoc) {
+            continue;
+        }
+        App::DocumentObject* obj = appDoc->getObject(objName.c_str());
+        if (!obj) {
+            continue;
+        }
+        Gui::Document* guiDoc = Application::Instance->getDocument(appDoc);
+        auto* vp = guiDoc ? freecad_cast<ViewProviderDocumentObject*>(guiDoc->getViewProvider(obj))
+                          : nullptr;
+        if (vp) {
+            vp->Visibility.setValue(true);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
 {
     if (!event) {
         return false;
+    }
+
+    // Handle global Command Search shortcut (Alt+C / Ctrl+K / Cmd+K) even when focus is on docks/tree
+    if (event->type() == QEvent::KeyPress) {
+        auto* ke = static_cast<QKeyEvent*>(event);
+        const bool isAltC = (ke->key() == Qt::Key_C && ke->modifiers() == Qt::AltModifier);
+        const bool isCtrlK = (ke->key() == Qt::Key_K && ke->modifiers() == Qt::ControlModifier);
+        if ((isAltC || isCtrlK) && !ke->isAutoRepeat() && !isTextInputFocused()) {
+            triggerCommandSearch();
+            return true;
+        }
+    }
+
+    // Do not intercept non-shortcut MainWindow mouse/resize events
+    if (watched == m_mainWindow) {
+        return QObject::eventFilter(watched, event);
     }
 
     switch (event->type()) {
@@ -784,6 +1250,25 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
                 && m_enableShortcutBar && !isTextInputFocused()) {
                 triggerShortcutBarAtCursor();
                 return true;
+            }
+            if (ke->key() == Qt::Key_QuoteLeft && ke->modifiers() == Qt::NoModifier
+                && !ke->isAutoRepeat() && isView3D(m_activeView) && !isTextInputFocused()) {
+                if (Application::Instance) {
+                    Application::Instance->commandManager().runCommandByName("Std_ClarifySelection");
+                }
+                return true;
+            }
+            if (ke->key() == Qt::Key_Y && ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat()
+                && isView3D(m_activeView) && !m_inSketchEdit && !isTextInputFocused()) {
+                if (hoverHideUnderCursor()) {
+                    return true;
+                }
+            }
+            if (ke->key() == Qt::Key_Y && ke->modifiers() == Qt::ShiftModifier && !ke->isAutoRepeat()
+                && isView3D(m_activeView) && !m_inSketchEdit && !isTextInputFocused()) {
+                if (restoreLastHoverHidden()) {
+                    return true;
+                }
             }
             if (ke->key() == Qt::Key_D && ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat()
                 && m_showSelectionBreadcrumbs && m_selectionBreadcrumbs && !m_selectionBreadcrumbs->isHidden()

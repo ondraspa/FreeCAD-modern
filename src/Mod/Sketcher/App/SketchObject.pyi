@@ -680,7 +680,14 @@ class SketchObject(Part2DObject):
         Create a fillet between two edges or at a point
         """
 
-    def trim(self, geo_id: int, point: Vector, include_axes: bool = ..., /) -> None:
+    def trim(
+        self,
+        geo_id: int,
+        point: Vector,
+        include_axes: bool = ...,
+        to_construction: bool = ...,
+        /,
+    ) -> None:
         """
         Trim a curve with a given id at a given reference point
         """

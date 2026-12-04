@@ -1588,16 +1588,30 @@ PyObject* SketchObjectPy::trim(PyObject* args)
     PyObject* pcObj;
     int GeoId;
     PyObject* includeAxes = Py_False;
+    PyObject* toConstruction = Py_False;
 
-    if (
-        !PyArg_ParseTuple(args, "iO!|O!", &GeoId, &(Base::VectorPy::Type), &pcObj, &PyBool_Type, &includeAxes)
-    ) {
+    if (!PyArg_ParseTuple(
+            args,
+            "iO!|O!O!",
+            &GeoId,
+            &(Base::VectorPy::Type),
+            &pcObj,
+            &PyBool_Type,
+            &includeAxes,
+            &PyBool_Type,
+            &toConstruction
+        )) {
         return nullptr;
     }
 
     Base::Vector3d v1 = static_cast<Base::VectorPy*>(pcObj)->value();
 
-    if (this->getSketchObjectPtr()->trim(GeoId, v1, Base::asBoolean(includeAxes))
+    if (this->getSketchObjectPtr()->trim(
+            GeoId,
+            v1,
+            Base::asBoolean(includeAxes),
+            Base::asBoolean(toConstruction)
+        )
         != SketchSolveStatus::Success) {
         std::stringstream str;
         str << "Not able to trim curve with the given index: " << GeoId;

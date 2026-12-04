@@ -85,6 +85,9 @@ public:
     /// Populate the "+ More" workbenches menu.
     void rebuildMoreWorkbenchesMenu();
 
+    /// Compact search button in the top-right ribbon header (opens Command Search).
+    QToolButton* searchButton() const;
+
 public Q_SLOTS:
     void onWorkbenchActivated(const QString& workbenchName);
     void onWindowActivated(Gui::MDIView* view);
@@ -93,6 +96,7 @@ public Q_SLOTS:
 Q_SIGNALS:
     void tabActivated(const QString& tabId);
     void collapsedChanged(bool collapsed);
+    void searchRequested();
 
 protected:
     void changeEvent(QEvent* event) override;
@@ -117,6 +121,7 @@ private:
     QWidget* m_headerWidget {nullptr};
     QToolBar* m_quickAccessBar {nullptr};
     QTabBar* m_tabBar {nullptr};
+    QToolButton* m_searchButton {nullptr};
     QToolButton* m_moreButton {nullptr};
     QMenu* m_moreMenu {nullptr};
     QToolButton* m_collapseButton {nullptr};

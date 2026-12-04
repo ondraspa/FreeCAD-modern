@@ -39,11 +39,14 @@
 #include <Inventor/nodes/SoDrawStyle.h>
 #include <Inventor/nodes/SoFont.h>
 #include <Inventor/nodes/SoGroup.h>
+#include <Inventor/nodes/SoIndexedFaceSet.h>
+#include <Inventor/nodes/SoLightModel.h>
 #include <Inventor/nodes/SoLineSet.h>
 #include <Inventor/nodes/SoMarkerSet.h>
 #include <Inventor/nodes/SoMaterial.h>
 #include <Inventor/nodes/SoPickStyle.h>
 #include <Inventor/nodes/SoSeparator.h>
+#include <Inventor/nodes/SoShapeHints.h>
 #include <Inventor/nodes/SoText2.h>
 #include <Inventor/nodes/SoTranslation.h>
 
@@ -56,6 +59,7 @@
 #include <Mod/Sketcher/App/Constraint.h>
 #include <Mod/Sketcher/App/GeoList.h>
 
+#include "ClosedContourBuilder.h"
 #include "EditModeCoinManager.h"
 #include "EditModeConstraintCoinManager.h"
 #include "EditModeGeometryCoinConverter.h"
@@ -516,6 +520,14 @@ void EditModeCoinManager::ParameterObserver::initParameters()
                  param
              );
          }},
+        {"ShowShadedSketchContours",
+         [this](const std::string& param) {
+             updateOverlayVisibilityParameter<OverlayVisibilityParameter::ShowShadedSketchContours>(
+                 param
+             );
+         }},
+        {"SketchFaceColor",
+         [this](const std::string& param) { updateClosedContourColorParameter(param); }},
         {"TopRenderGeometryId",
          [this](const std::string& param) { updateLineRenderingOrderParameters(param); }},
         {"MidRenderGeometryId",
@@ -745,6 +757,26 @@ void EditModeCoinManager::ParameterObserver::updateOccludedAxisTransparencyParam
     Client.updateInventorColors();
 }
 
+void EditModeCoinManager::ParameterObserver::updateClosedContourColorParameter(
+    const std::string& parametername
+)
+{
+    ParameterGrp::handle hGrpp = App::GetApplication().GetParameterGroupByPath(
+        "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
+    );
+
+    // Default crisp sky-blue translucent fill (0x3B8FF538) matching SolidWorks/Onshape contours
+    const unsigned long packed = hGrpp->GetUnsigned(parametername.c_str(), 0x3B8FF538UL);
+    const float r = static_cast<float>((packed >> 24) & 0xFF) / 255.0f;
+    const float g = static_cast<float>((packed >> 16) & 0xFF) / 255.0f;
+    const float b = static_cast<float>((packed >> 8) & 0xFF) / 255.0f;
+    const float a = static_cast<float>(packed & 0xFF) / 255.0f;
+
+    Client.drawingParameters.closedContourColor.setValue(r, g, b);
+    Client.drawingParameters.closedContourTransparency = std::clamp(1.0f - a, 0.50f, 0.94f);
+    Client.updateInventorColors();
+}
+
 void EditModeCoinManager::ParameterObserver::updateLineRenderingOrderParameters(
     const std::string& parametername
 )
@@ -811,6 +843,9 @@ void EditModeCoinManager::ParameterObserver::updateOverlayVisibilityParameter(
     }
     else if constexpr (visibilityparameter == OverlayVisibilityParameter::ArcCircleHelperVisible) {
         Client.overlayParameters.arcCircleHelperVisible = hGrpsk->GetBool(parametername.c_str(), false);
+    }
+    else if constexpr (visibilityparameter == OverlayVisibilityParameter::ShowShadedSketchContours) {
+        Client.overlayParameters.showShadedContours = hGrpsk->GetBool(parametername.c_str(), true);
     }
 
     Client.overlayParameters.visibleInformationChanged = true;
@@ -1697,11 +1732,156 @@ void EditModeCoinManager::processGeometryConstraintsInformationOverlay(
 
     pEditModeGeometryCoinManager->processGeometry(geolistfacade);
 
+    rebuildClosedContours(geolistfacade);
+
     updateOverlayParameters();
 
     processGeometryInformationOverlay(geolistfacade);
 
     pEditModeConstraintCoinManager->processConstraints(geolistfacade);
+}
+
+void EditModeCoinManager::rebuildClosedContours(const GeoListFacade& geolistfacade)
+{
+    if (!editModeScenegraphNodes.ClosedContourOuterCoordinate
+        || !editModeScenegraphNodes.ClosedContourOuterFaceSet
+        || !editModeScenegraphNodes.ClosedContourInnerCoordinate
+        || !editModeScenegraphNodes.ClosedContourInnerFaceSet) {
+        return;
+    }
+
+    auto clearContours = [this]() {
+        editModeScenegraphNodes.ClosedContourOuterCoordinate->point.setNum(0);
+        editModeScenegraphNodes.ClosedContourOuterFaceSet->coordIndex.setNum(0);
+        editModeScenegraphNodes.ClosedContourInnerCoordinate->point.setNum(0);
+        editModeScenegraphNodes.ClosedContourInnerFaceSet->coordIndex.setNum(0);
+    };
+
+    if (!overlayParameters.showShadedContours) {
+        clearContours();
+        return;
+    }
+
+    ContourSceneInput input;
+    const int internalCount = geolistfacade.getInternalCount();
+    for (int geoId = 0; geoId < internalCount; ++geoId) {
+        const auto* facade = geolistfacade.getGeometryFacadeFromGeoId(geoId);
+        if (!facade || facade->getConstruction()
+            || facade->getInternalType() != InternalType::None) {
+            continue;
+        }
+        const Part::Geometry* geo = facade->getGeometry();
+        if (!geo) {
+            continue;
+        }
+
+        if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo)) {
+            const Base::Vector3d s = line->getStartPoint();
+            const Base::Vector3d e = line->getEndPoint();
+            input.lines.push_back(
+                ContourSegmentInput {Base::Vector2d(s.x, s.y), Base::Vector2d(e.x, e.y)}
+            );
+        }
+        else if (const auto* circle = dynamic_cast<const Part::GeomCircle*>(geo)) {
+            const Base::Vector3d c = circle->getCenter();
+            input.circles.push_back(
+                ContourCircleInput {Base::Vector2d(c.x, c.y), circle->getRadius()}
+            );
+        }
+        else if (const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(geo)) {
+            const Base::Vector3d c = arc->getCenter();
+            double u = 0.0;
+            double v = 0.0;
+            arc->getRange(u, v, /*emulateCCWXY=*/true);
+            input.arcs.push_back(ContourArcInput {Base::Vector2d(c.x, c.y), arc->getRadius(), u, v});
+        }
+        else if (const auto* curve = dynamic_cast<const Part::GeomCurve*>(geo)) {
+            const double first = curve->getFirstParameter();
+            const double last = curve->getLastParameter();
+            if (!std::isfinite(first) || !std::isfinite(last) || last <= first) {
+                continue;
+            }
+            constexpr int kCurveSteps = 32;
+            std::vector<Base::Vector2d> poly;
+            poly.reserve(static_cast<std::size_t>(kCurveSteps) + 1);
+            try {
+                for (int step = 0; step <= kCurveSteps; ++step) {
+                    const double u = first
+                        + (last - first) * static_cast<double>(step) / static_cast<double>(kCurveSteps);
+                    const Base::Vector3d pt = curve->value(u);
+                    poly.emplace_back(pt.x, pt.y);
+                }
+            }
+            catch (...) {
+                continue;
+            }
+            if (poly.size() >= 2) {
+                input.polylines.push_back(std::move(poly));
+            }
+        }
+    }
+
+    const auto regions = ClosedContourBuilder::build(input);
+    if (regions.empty()) {
+        clearContours();
+        return;
+    }
+
+    const float orient = static_cast<float>(
+        ViewProviderSketchCoinAttorney::getViewOrientationFactor(viewProvider)
+    );
+    const float zOuter = orient * drawingParameters.zContours;
+    const float zInner = orient * (drawingParameters.zContours + 0.0002f);
+
+    std::vector<SbVec3f> outerVerts;
+    std::vector<int32_t> outerIdx;
+    std::vector<SbVec3f> innerVerts;
+    std::vector<int32_t> innerIdx;
+
+    for (const auto& region : regions) {
+        auto& verts = (region.nestingDepth > 0) ? innerVerts : outerVerts;
+        auto& idx = (region.nestingDepth > 0) ? innerIdx : outerIdx;
+        const float z = (region.nestingDepth > 0) ? zInner : zOuter;
+
+        const auto baseVertex = static_cast<int32_t>(verts.size());
+        for (const auto& pt : region.polygon) {
+            verts.emplace_back(static_cast<float>(pt.x), static_cast<float>(pt.y), z);
+        }
+        for (const auto& tri : region.triangles) {
+            idx.push_back(baseVertex + tri[0]);
+            idx.push_back(baseVertex + tri[1]);
+            idx.push_back(baseVertex + tri[2]);
+            idx.push_back(SO_END_FACE_INDEX);
+        }
+    }
+
+    auto populateLayer = [](SoCoordinate3* coord,
+                            SoIndexedFaceSet* faceSet,
+                            const std::vector<SbVec3f>& verts,
+                            const std::vector<int32_t>& idx) {
+        if (verts.empty() || idx.empty()) {
+            coord->point.setNum(0);
+            faceSet->coordIndex.setNum(0);
+            return;
+        }
+        coord->point.setValues(0, static_cast<int>(verts.size()), verts.data());
+        coord->point.setNum(static_cast<int>(verts.size()));
+        faceSet->coordIndex.setValues(0, static_cast<int>(idx.size()), idx.data());
+        faceSet->coordIndex.setNum(static_cast<int>(idx.size()));
+    };
+
+    populateLayer(
+        editModeScenegraphNodes.ClosedContourOuterCoordinate,
+        editModeScenegraphNodes.ClosedContourOuterFaceSet,
+        outerVerts,
+        outerIdx
+    );
+    populateLayer(
+        editModeScenegraphNodes.ClosedContourInnerCoordinate,
+        editModeScenegraphNodes.ClosedContourInnerFaceSet,
+        innerVerts,
+        innerIdx
+    );
 }
 
 void EditModeCoinManager::updateOverlayParameters()
@@ -1825,6 +2005,80 @@ void EditModeCoinManager::createEditModeInventorNodes()
     editModeScenegraphNodes.EditRoot->setName("Sketch_EditRoot");
     ViewProviderSketchCoinAttorney::addNodeToRoot(viewProvider, editModeScenegraphNodes.EditRoot);
     editModeScenegraphNodes.EditRoot->renderCaching = SoSeparator::OFF;
+
+    // Live SolidWorks/Onshape-style Shaded Closed Sketch Contours ++++++++++++++++++++++
+    auto* closedContoursRoot = new SoSeparator;
+    closedContoursRoot->setName("ClosedContoursRoot");
+    closedContoursRoot->renderCaching = SoSeparator::OFF;
+    editModeScenegraphNodes.EditRoot->addChild(closedContoursRoot);
+
+    auto* contourPick = new SoPickStyle;
+    contourPick->style = SoPickStyle::UNPICKABLE;
+    closedContoursRoot->addChild(contourPick);
+
+    auto* contourLight = new SoLightModel;
+    contourLight->model = SoLightModel::BASE_COLOR;
+    closedContoursRoot->addChild(contourLight);
+
+    auto* contourDepth = new SoDepthBuffer;
+    contourDepth->write.setValue(false);
+    closedContoursRoot->addChild(contourDepth);
+
+    auto* contourHints = new SoShapeHints;
+    contourHints->vertexOrdering = SoShapeHints::COUNTERCLOCKWISE;
+    contourHints->shapeType = SoShapeHints::UNKNOWN_SHAPE_TYPE;
+    contourHints->faceType = SoShapeHints::CONVEX;
+    closedContoursRoot->addChild(contourHints);
+
+    auto* contourOuterSep = new SoSeparator;
+    contourOuterSep->setName("ClosedContourOuterSep");
+    closedContoursRoot->addChild(contourOuterSep);
+
+    editModeScenegraphNodes.ClosedContourOuterMaterial = new SoMaterial;
+    editModeScenegraphNodes.ClosedContourOuterMaterial->setName("ClosedContourOuterMaterial");
+    editModeScenegraphNodes.ClosedContourOuterMaterial->diffuseColor.setValue(
+        drawingParameters.closedContourColor
+    );
+    editModeScenegraphNodes.ClosedContourOuterMaterial->transparency.setValue(
+        drawingParameters.closedContourTransparency
+    );
+    contourOuterSep->addChild(editModeScenegraphNodes.ClosedContourOuterMaterial);
+
+    editModeScenegraphNodes.ClosedContourOuterCoordinate = new SoCoordinate3;
+    editModeScenegraphNodes.ClosedContourOuterCoordinate->setName("ClosedContourOuterCoordinate");
+    editModeScenegraphNodes.ClosedContourOuterCoordinate->point.setNum(0);
+    contourOuterSep->addChild(editModeScenegraphNodes.ClosedContourOuterCoordinate);
+
+    editModeScenegraphNodes.ClosedContourOuterFaceSet = new SoIndexedFaceSet;
+    editModeScenegraphNodes.ClosedContourOuterFaceSet->setName("ClosedContourOuterFaceSet");
+    editModeScenegraphNodes.ClosedContourOuterFaceSet->coordIndex.setNum(0);
+    contourOuterSep->addChild(editModeScenegraphNodes.ClosedContourOuterFaceSet);
+
+    auto* contourInnerSep = new SoSeparator;
+    contourInnerSep->setName("ClosedContourInnerSep");
+    closedContoursRoot->addChild(contourInnerSep);
+
+    editModeScenegraphNodes.ClosedContourInnerMaterial = new SoMaterial;
+    editModeScenegraphNodes.ClosedContourInnerMaterial->setName("ClosedContourInnerMaterial");
+    editModeScenegraphNodes.ClosedContourInnerMaterial->diffuseColor.setValue(
+        drawingParameters.closedContourColor[0] * 0.72f,
+        drawingParameters.closedContourColor[1] * 0.82f,
+        drawingParameters.closedContourColor[2]
+    );
+    editModeScenegraphNodes.ClosedContourInnerMaterial->transparency.setValue(
+        std::clamp(drawingParameters.closedContourTransparency - 0.10f, 0.45f, 0.88f)
+    );
+    contourInnerSep->addChild(editModeScenegraphNodes.ClosedContourInnerMaterial);
+
+    editModeScenegraphNodes.ClosedContourInnerCoordinate = new SoCoordinate3;
+    editModeScenegraphNodes.ClosedContourInnerCoordinate->setName("ClosedContourInnerCoordinate");
+    editModeScenegraphNodes.ClosedContourInnerCoordinate->point.setNum(0);
+    contourInnerSep->addChild(editModeScenegraphNodes.ClosedContourInnerCoordinate);
+
+    editModeScenegraphNodes.ClosedContourInnerFaceSet = new SoIndexedFaceSet;
+    editModeScenegraphNodes.ClosedContourInnerFaceSet->setName("ClosedContourInnerFaceSet");
+    editModeScenegraphNodes.ClosedContourInnerFaceSet->coordIndex.setNum(0);
+    contourInnerSep->addChild(editModeScenegraphNodes.ClosedContourInnerFaceSet);
 
     // Create Geometry Coin nodes ++++++++++++++++++++++++++++++++++++++
     pEditModeGeometryCoinManager->createEditModeInventorNodes();
@@ -2461,6 +2715,25 @@ void EditModeCoinManager::updateInventorColors()
         drawingParameters.occludedAxisTransparency
     );
     editModeScenegraphNodes.textMaterial->diffuseColor = drawingParameters.CursorTextColor;
+
+    if (editModeScenegraphNodes.ClosedContourOuterMaterial) {
+        editModeScenegraphNodes.ClosedContourOuterMaterial->diffuseColor.setValue(
+            drawingParameters.closedContourColor
+        );
+        editModeScenegraphNodes.ClosedContourOuterMaterial->transparency.setValue(
+            drawingParameters.closedContourTransparency
+        );
+    }
+    if (editModeScenegraphNodes.ClosedContourInnerMaterial) {
+        editModeScenegraphNodes.ClosedContourInnerMaterial->diffuseColor.setValue(
+            drawingParameters.closedContourColor[0] * 0.72f,
+            drawingParameters.closedContourColor[1] * 0.82f,
+            drawingParameters.closedContourColor[2]
+        );
+        editModeScenegraphNodes.ClosedContourInnerMaterial->transparency.setValue(
+            std::clamp(drawingParameters.closedContourTransparency - 0.10f, 0.45f, 0.88f)
+        );
+    }
 }
 
 /************************ Edit node access ************************/

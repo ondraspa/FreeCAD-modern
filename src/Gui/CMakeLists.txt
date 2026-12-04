@@ -1260,6 +1260,8 @@ SET(CommandRibbon_SRCS
     CommandRibbon/CommandRibbonRegistry.cpp
     CommandRibbon/CommandRibbonBar.h
     CommandRibbon/CommandRibbonBar.cpp
+    CommandRibbon/CommandSearchPopup.h
+    CommandRibbon/CommandSearchPopup.cpp
 )
 SOURCE_GROUP("CommandRibbon" FILES ${CommandRibbon_SRCS})
 
@@ -1272,8 +1274,12 @@ SET(ViewportOverlays_SRCS
     ViewportOverlays/ConfirmationCorner.cpp
     ViewportOverlays/ContextMiniToolbar.h
     ViewportOverlays/ContextMiniToolbar.cpp
+    ViewportOverlays/IsolateOverlayBar.h
+    ViewportOverlays/IsolateOverlayBar.cpp
     ViewportOverlays/MouseGestureWheel.h
     ViewportOverlays/MouseGestureWheel.cpp
+    ViewportOverlays/QuickMeasureHud.h
+    ViewportOverlays/QuickMeasureHud.cpp
     ViewportOverlays/SelectionBreadcrumbs.h
     ViewportOverlays/SelectionBreadcrumbs.cpp
     ViewportOverlays/ShortcutBarPopup.h
