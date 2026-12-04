@@ -101,6 +101,7 @@ namespace SketcherGui
 
 class EditModeCoinManager;
 class SnapManager;
+struct SnapResult;
 class DrawSketchHandler;
 class DrawSketchHandlerDragAutoConstraint;
 class ViewProviderSketchCommandConstraintsAttorney;
@@ -1010,6 +1011,15 @@ private:
     void drawLineExtensionAutoConstraintHint(const std::vector<Base::Vector2d>& HintCurve);
     bool isLineExtensionAutoConstraintHintVisible(const std::vector<Base::Vector2d>& HintCurve) const;
     void drawParallelPerpendicularHint(const std::vector<Base::Vector2d>& HintLines, int activeLineIndex);
+    void drawSnapFeedback(
+        const std::vector<Base::Vector2d>& guideSegments,
+        const std::optional<Base::Vector2d>& markerPos,
+        EditModeCoinManager::SnapMarkerStyle markerStyle
+    );
+    void clearSnapFeedback();
+    bool getActiveSegmentStartPoint(Base::Vector2d& out) const;
+    std::vector<Sketcher::GeoElementId> getDraggedElements() const;
+    const SnapResult* getLastSnapResult() const;
     /// draw the edit markers
     void drawEditMarkers(
         const std::vector<Base::Vector2d>& EditMarkers,

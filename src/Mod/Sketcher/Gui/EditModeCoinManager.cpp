@@ -1195,6 +1195,96 @@ void EditModeCoinManager::drawParallelPerpendicularHint(
     }
 }
 
+void EditModeCoinManager::drawSnapFeedback(
+    const std::vector<Base::Vector2d>& guideSegments,
+    const std::optional<Base::Vector2d>& markerPos,
+    SnapMarkerStyle markerStyle
+)
+{
+    if (!editModeScenegraphNodes.SnapGuideSet || !editModeScenegraphNodes.SnapTargetMarkerSet) {
+        return;
+    }
+
+    const float zLayer = static_cast<float>(
+        ViewProviderSketchCoinAttorney::getViewOrientationFactor(viewProvider)
+        * (drawingParameters.zEdit + 0.002f)
+    );
+
+    const int numGuideLines = static_cast<int>(guideSegments.size()) / 2;
+    if (numGuideLines <= 0) {
+        editModeScenegraphNodes.SnapGuideSet->numVertices.setNum(0);
+        editModeScenegraphNodes.SnapGuideCoordinate->point.setNum(0);
+    }
+    else {
+        editModeScenegraphNodes.SnapGuideSet->numVertices.setNum(numGuideLines);
+        for (int lineIndex = 0; lineIndex < numGuideLines; ++lineIndex) {
+            editModeScenegraphNodes.SnapGuideSet->numVertices.set1Value(lineIndex, 2);
+        }
+        editModeScenegraphNodes.SnapGuideCoordinate->point.setNum(numGuideLines * 2);
+        for (int i = 0; i < numGuideLines * 2; ++i) {
+            const auto& pt = guideSegments[static_cast<std::size_t>(i)];
+            editModeScenegraphNodes.SnapGuideCoordinate->point.set1Value(
+                i,
+                SbVec3f(static_cast<float>(pt.x), static_cast<float>(pt.y), zLayer)
+            );
+        }
+    }
+
+    if (!markerPos.has_value() || markerStyle == SnapMarkerStyle::None) {
+        editModeScenegraphNodes.SnapTargetMarkerSet->numPoints.setValue(0);
+        editModeScenegraphNodes.SnapTargetCoordinate->point.setNum(0);
+    }
+    else {
+        const char* markerName = "CIRCLE_FILLED";
+        SbColor markerColor(1.0f, 0.58f, 0.06f);
+        switch (markerStyle) {
+            case SnapMarkerStyle::Point:
+                markerName = "CIRCLE_FILLED";
+                markerColor.setValue(1.0f, 0.58f, 0.06f);  // SolidWorks warm orange
+                break;
+            case SnapMarkerStyle::Midpoint:
+                markerName = "SQUARE_FILLED";
+                markerColor.setValue(1.0f, 0.78f, 0.12f);  // SolidWorks golden-yellow midpoint
+                break;
+            case SnapMarkerStyle::Special:
+                markerName = "DIAMOND_FILLED";
+                markerColor.setValue(1.0f, 0.72f, 0.10f);  // Quadrant / intersection diamond
+                break;
+            case SnapMarkerStyle::Edge:
+                markerName = "CIRCLE_LINE";
+                markerColor.setValue(1.0f, 0.68f, 0.12f);  // Edge contact ring
+                break;
+            case SnapMarkerStyle::None:
+                break;
+        }
+
+        const auto supported = Gui::Inventor::MarkerBitmaps::getSupportedSizes(markerName);
+        int targetSize = drawingParameters.markerSize + 2;
+        if (!supported.empty()) {
+            auto it = std::ranges::lower_bound(supported, targetSize);
+            targetSize = (it != supported.end()) ? *it : supported.back();
+        }
+        editModeScenegraphNodes.SnapTargetMaterials->diffuseColor.setValue(markerColor);
+        editModeScenegraphNodes.SnapTargetMarkerSet->markerIndex
+            = Gui::Inventor::MarkerBitmaps::getMarkerIndex(markerName, targetSize);
+        editModeScenegraphNodes.SnapTargetCoordinate->point.setNum(1);
+        editModeScenegraphNodes.SnapTargetCoordinate->point.set1Value(
+            0,
+            SbVec3f(
+                static_cast<float>(markerPos->x),
+                static_cast<float>(markerPos->y),
+                zLayer + 0.001f
+            )
+        );
+        editModeScenegraphNodes.SnapTargetMarkerSet->numPoints.setValue(1);
+    }
+}
+
+void EditModeCoinManager::clearSnapFeedback()
+{
+    drawSnapFeedback({}, std::nullopt, SnapMarkerStyle::None);
+}
+
 void EditModeCoinManager::setPositionText(const Base::Vector2d& Pos, const SbString& text)
 {
     editModeScenegraphNodes.textX->string = text;
@@ -2084,6 +2174,73 @@ void EditModeCoinManager::createEditModeInventorNodes()
     editModeScenegraphNodes.ParallelPerpendicularHintSet = new SoLineSet;
     editModeScenegraphNodes.ParallelPerpendicularHintSet->setName("ParallelPerpendicularHintLineSet");
     parallelPerpendicularHintRoot->addChild(editModeScenegraphNodes.ParallelPerpendicularHintSet);
+
+    // SolidWorks-style magnetic snap guide lines & target marker ++++++++++++++++++++++++
+    auto* snapFeedbackRoot = new SoSeparator;
+    snapFeedbackRoot->setName("SnapFeedbackRoot");
+    snapFeedbackRoot->renderCaching = SoSeparator::OFF;
+    infoLayerRoot->addChild(snapFeedbackRoot);
+
+    auto* snapPickStyle = new SoPickStyle;
+    snapPickStyle->style = SoPickStyle::UNPICKABLE;
+    snapFeedbackRoot->addChild(snapPickStyle);
+
+    // Dashed golden-amber inference tracking guidelines
+    auto* snapGuideSep = new SoSeparator;
+    snapGuideSep->setName("SnapGuideSeparator");
+    snapFeedbackRoot->addChild(snapGuideSep);
+
+    editModeScenegraphNodes.SnapGuideDrawStyle = new SoDrawStyle;
+    editModeScenegraphNodes.SnapGuideDrawStyle->setName("SnapGuideDrawStyle");
+    editModeScenegraphNodes.SnapGuideDrawStyle->lineWidth = 1.5f * drawingParameters.pixelScalingFactor;
+    editModeScenegraphNodes.SnapGuideDrawStyle->linePattern = 0x3333;
+    editModeScenegraphNodes.SnapGuideDrawStyle->linePatternScaleFactor = 2;
+    snapGuideSep->addChild(editModeScenegraphNodes.SnapGuideDrawStyle);
+
+    auto* snapGuideBinding = new SoMaterialBinding;
+    snapGuideBinding->value = SoMaterialBinding::OVERALL;
+    snapGuideSep->addChild(snapGuideBinding);
+
+    editModeScenegraphNodes.SnapGuideMaterials = new SoMaterial;
+    editModeScenegraphNodes.SnapGuideMaterials->setName("SnapGuideMaterials");
+    editModeScenegraphNodes.SnapGuideMaterials->diffuseColor.setValue(0.98f, 0.78f, 0.16f);
+    snapGuideSep->addChild(editModeScenegraphNodes.SnapGuideMaterials);
+
+    editModeScenegraphNodes.SnapGuideCoordinate = new SoCoordinate3;
+    editModeScenegraphNodes.SnapGuideCoordinate->setName("SnapGuideCoordinate");
+    editModeScenegraphNodes.SnapGuideCoordinate->point.setNum(0);
+    snapGuideSep->addChild(editModeScenegraphNodes.SnapGuideCoordinate);
+
+    editModeScenegraphNodes.SnapGuideSet = new SoLineSet;
+    editModeScenegraphNodes.SnapGuideSet->setName("SnapGuideLineSet");
+    editModeScenegraphNodes.SnapGuideSet->numVertices.setNum(0);
+    snapGuideSep->addChild(editModeScenegraphNodes.SnapGuideSet);
+
+    // Glowing orange-gold snap target marker
+    auto* snapTargetSep = new SoSeparator;
+    snapTargetSep->setName("SnapTargetSeparator");
+    snapFeedbackRoot->addChild(snapTargetSep);
+
+    auto* snapTargetBinding = new SoMaterialBinding;
+    snapTargetBinding->value = SoMaterialBinding::OVERALL;
+    snapTargetSep->addChild(snapTargetBinding);
+
+    editModeScenegraphNodes.SnapTargetMaterials = new SoMaterial;
+    editModeScenegraphNodes.SnapTargetMaterials->setName("SnapTargetMaterials");
+    editModeScenegraphNodes.SnapTargetMaterials->diffuseColor.setValue(1.0f, 0.58f, 0.06f);
+    snapTargetSep->addChild(editModeScenegraphNodes.SnapTargetMaterials);
+
+    editModeScenegraphNodes.SnapTargetCoordinate = new SoCoordinate3;
+    editModeScenegraphNodes.SnapTargetCoordinate->setName("SnapTargetCoordinate");
+    editModeScenegraphNodes.SnapTargetCoordinate->point.setNum(0);
+    snapTargetSep->addChild(editModeScenegraphNodes.SnapTargetCoordinate);
+
+    editModeScenegraphNodes.SnapTargetMarkerSet = new SoMarkerSet;
+    editModeScenegraphNodes.SnapTargetMarkerSet->setName("SnapTargetMarkerSet");
+    editModeScenegraphNodes.SnapTargetMarkerSet->markerIndex
+        = Gui::Inventor::MarkerBitmaps::getMarkerIndex("CIRCLE_FILLED", drawingParameters.markerSize);
+    editModeScenegraphNodes.SnapTargetMarkerSet->numPoints.setValue(0);
+    snapTargetSep->addChild(editModeScenegraphNodes.SnapTargetMarkerSet);
 }
 
 void EditModeCoinManager::redrawViewProvider()
@@ -2238,6 +2395,10 @@ void EditModeCoinManager::updateInventorNodeSizes()
         * drawingParameters.pixelScalingFactor;
     editModeScenegraphNodes.EditMarkerSet->markerIndex
         = Gui::Inventor::MarkerBitmaps::getMarkerIndex("CIRCLE_LINE", drawingParameters.markerSize);
+    if (editModeScenegraphNodes.SnapGuideDrawStyle) {
+        editModeScenegraphNodes.SnapGuideDrawStyle->lineWidth = 1.5f
+            * drawingParameters.pixelScalingFactor;
+    }
     editModeScenegraphNodes.ConstraintDrawStyle->lineWidth = 1 * drawingParameters.pixelScalingFactor;
 
     editModeScenegraphNodes.textFont->size.setValue(drawingParameters.coinFontSize);

@@ -37,8 +37,8 @@ namespace Gui
 namespace
 {
 
-constexpr int kHeadsUpIconPx = 18;
-constexpr int kHeadsUpTopMargin = 8;
+constexpr int kHeadsUpIconPx = 16;
+constexpr int kHeadsUpTopMargin = 6;
 
 const std::vector<std::string>& default3DCommands()
 {
@@ -80,8 +80,8 @@ HeadsUpViewBar::HeadsUpViewBar(QWidget* parent)
     setAttribute(Qt::WA_StyledBackground, true);
 
     m_layout = new QHBoxLayout(this);
-    m_layout->setContentsMargins(6, 2, 6, 2);
-    m_layout->setSpacing(4);
+    m_layout->setContentsMargins(4, 1, 4, 1);
+    m_layout->setSpacing(2);
 
     m_toolBar = new QToolBar(this);
     m_toolBar->setObjectName(QStringLiteral("*headsUpToolBar"));

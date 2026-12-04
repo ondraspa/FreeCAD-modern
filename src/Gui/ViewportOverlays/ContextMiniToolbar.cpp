@@ -40,9 +40,9 @@ namespace Gui
 namespace
 {
 
-constexpr int kMiniBarIconPx = 20;
-constexpr int kCursorOffsetX = 16;
-constexpr int kCursorOffsetY = 14;
+constexpr int kMiniBarIconPx = 16;
+constexpr int kCursorOffsetX = 14;
+constexpr int kCursorOffsetY = 12;
 
 }  // namespace
 
@@ -58,8 +58,8 @@ ContextMiniToolbar::ContextMiniToolbar(QWidget* parent)
     setAttribute(Qt::WA_StyledBackground, true);
 
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(4, 3, 4, 3);
-    layout->setSpacing(2);
+    layout->setContentsMargins(3, 2, 3, 2);
+    layout->setSpacing(1);
 
     m_toolBar = new QToolBar(this);
     m_toolBar->setObjectName(QStringLiteral("*contextMiniToolBar"));

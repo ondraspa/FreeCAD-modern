@@ -42,8 +42,8 @@ namespace Gui
 namespace
 {
 
-constexpr int kShortcutIconPx = 22;
-constexpr int kItemsPerRow = 4;
+constexpr int kShortcutIconPx = 18;
+constexpr int kItemsPerRow = 5;
 
 }  // namespace
 
@@ -55,8 +55,8 @@ ShortcutBarPopup::ShortcutBarPopup(QWidget* parent)
     setAttribute(Qt::WA_StyledBackground, true);
 
     auto* rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(6, 5, 6, 6);
-    rootLayout->setSpacing(4);
+    rootLayout->setContentsMargins(4, 3, 4, 4);
+    rootLayout->setSpacing(2);
 
     m_headerLabel = new QLabel(this);
     m_headerLabel->setObjectName(QStringLiteral("shortcutBarHeader"));
@@ -64,7 +64,7 @@ ShortcutBarPopup::ShortcutBarPopup(QWidget* parent)
 
     m_rowsLayout = new QVBoxLayout();
     m_rowsLayout->setContentsMargins(0, 0, 0, 0);
-    m_rowsLayout->setSpacing(2);
+    m_rowsLayout->setSpacing(1);
     rootLayout->addLayout(m_rowsLayout);
 }
 

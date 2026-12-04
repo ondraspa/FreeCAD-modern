@@ -48,8 +48,8 @@ using namespace Sketcher;
 
 namespace
 {
-constexpr double DragAutoConstraintSnapDistanceFactor = 0.25;
-constexpr int DefaultDragAutoConstraintDelay = 400;
+constexpr double DragAutoConstraintSnapDistanceFactor = 0.30;
+constexpr int DefaultDragAutoConstraintDelay = 80;
 constexpr int MaximumDragAutoConstraintDelay = 5000;
 
 int getDragAutoConstraintDelay()

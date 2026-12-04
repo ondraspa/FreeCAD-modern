@@ -30,6 +30,8 @@
 #include <Base/Tools2D.h>
 #include <Base/Vector3D.h>
 
+#include "MagneticSnapEngine.h"
+
 namespace Part
 {
 class GeomLineSegment;
@@ -42,36 +44,29 @@ namespace SketcherGui
 
 class ViewProviderSketch;
 
-
 class ViewProviderSketchSnapAttorney
 {
 private:
     static inline int getPreselectPoint(const ViewProviderSketch& vp);
     static inline int getPreselectCross(const ViewProviderSketch& vp);
     static inline int getPreselectCurve(const ViewProviderSketch& vp);
+    static inline bool getActiveSegmentStartPoint(const ViewProviderSketch& vp, Base::Vector2d& out);
+    static inline std::vector<Sketcher::GeoElementId> getDraggedElements(const ViewProviderSketch& vp);
+    static inline void drawSnapFeedback(ViewProviderSketch& vp, const SnapResult& result);
+    static inline void clearSnapFeedback(ViewProviderSketch& vp);
 
     friend class SnapManager;
-};
-
-enum class SnapType
-{
-    None = 0x0,
-    Angle = 0x1,
-    Point = 0x2,
-    Edge = 0x4,
-    Grid = 0x8,
-
-    All = Angle | Point | Edge | Grid
 };
 
 /* This class is used to manage the overriding of mouse pointer coordinates in Sketcher
  *  (in Edit-Mode) depending on the situation. Those situations are in priority order :
  *  1 - Snap at angle: For tools like Slot, Arc, Line, Ellipse, this enables to constrain the angle
  * at steps of 5° (or customized angle). This is useful to make features at a certain angle (45° for
- * example) 2 - Snap to object: This snaps the mouse pointer onto objects. 3 - Snap to grid: This
- * snaps the mouse pointer on the grid.
+ * example) 2 - Snap to object: Magnetic 2D geometric snapping with sticky hysteresis onto endpoints,
+ * origin, centers, midpoints, quadrants, intersections, edges, axes, and dynamic H/V guidelines.
+ *  3 - Snap to grid: This snaps remaining unlocked coordinates on the grid.
  */
-class SnapManager
+class SketcherGuiExport SnapManager
 {
 
     /** @brief      Class for monitoring changes in parameters affecting Snapping
@@ -124,6 +119,23 @@ public:
 
     void setAngleSnapping(bool enable, Base::Vector2d referencepoint);
 
+    /// Returns the most recent snap evaluation (target geometry, guides, and marker).
+    const SnapResult& getLastSnapResult() const
+    {
+        return lastSnapResult;
+    }
+
+    /// Resets sticky snap lock and removes any active Coin3D snap guide/marker visuals.
+    void clearSnapFeedback();
+
+    /// Pure, deterministic 2D magnetic snapping solver with sticky hysteresis (unit-testable).
+    static SnapResult computeMagneticSnap(
+        Base::Vector2d inputPos,
+        SnapType mask,
+        const SnapSceneSnapshot& snapshot,
+        StickySnapState& stickyState
+    );
+
     struct SnapHandle
     {
         SnapManager* mgr = nullptr;
@@ -138,6 +150,8 @@ public:
     };
 
 private:
+    SnapSceneSnapshot buildSceneSnapshot() const;
+
     /// Reference to ViewProviderSketch in order to access the public and the Attorney Interface
     ViewProviderSketch& viewProvider;
 
@@ -150,6 +164,9 @@ private:
     double lastMouseAngle;
 
     double snapAngle;
+
+    StickySnapState stickyState;
+    SnapResult lastSnapResult;
 
     /// Observer to track all the needed parameters.
     std::unique_ptr<SnapManager::ParameterObserver> pObserver;

@@ -21,18 +21,76 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 #include <QApplication>
 
 #include <Base/Tools.h>
+#include <Mod/Part/App/Geometry.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 
+#include "EditModeCoinManager.h"
 #include "SnapManager.h"
 #include "ViewProviderSketch.h"
 
 
 using namespace SketcherGui;
 using namespace Sketcher;
+
+namespace
+{
+
+constexpr int kMaxScanCurves = 250;
+constexpr int kMaxScanExternal = 120;
+
+bool isExcludedPoint(
+    const std::vector<Sketcher::GeoElementId>& excluded,
+    int geoId,
+    Sketcher::PointPos posId
+)
+{
+    for (const auto& item : excluded) {
+        if (item.GeoId == geoId
+            && (item.Pos == Sketcher::PointPos::none || item.Pos == posId)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isExcludedCurve(const std::vector<Sketcher::GeoElementId>& excluded, int geoId)
+{
+    for (const auto& item : excluded) {
+        if (item.GeoId == geoId) {
+            return true;
+        }
+    }
+    return false;
+}
+
+EditModeCoinManager::SnapMarkerStyle markerStyleForKind(SnapKind kind)
+{
+    switch (kind) {
+        case SnapKind::Origin:
+        case SnapKind::Endpoint:
+        case SnapKind::Center:
+            return EditModeCoinManager::SnapMarkerStyle::Point;
+        case SnapKind::Midpoint:
+            return EditModeCoinManager::SnapMarkerStyle::Midpoint;
+        case SnapKind::Quadrant:
+        case SnapKind::Intersection:
+            return EditModeCoinManager::SnapMarkerStyle::Special;
+        case SnapKind::Edge:
+        case SnapKind::Axis:
+            return EditModeCoinManager::SnapMarkerStyle::Edge;
+        case SnapKind::Alignment:
+        case SnapKind::None:
+            return EditModeCoinManager::SnapMarkerStyle::None;
+    }
+    return EditModeCoinManager::SnapMarkerStyle::None;
+}
+
+}  // namespace
 
 /************************************ Attorney *******************************************/
 
@@ -49,6 +107,38 @@ inline int ViewProviderSketchSnapAttorney::getPreselectCross(const ViewProviderS
 inline int ViewProviderSketchSnapAttorney::getPreselectCurve(const ViewProviderSketch& vp)
 {
     return vp.getPreselectCurve();
+}
+
+inline bool ViewProviderSketchSnapAttorney::getActiveSegmentStartPoint(
+    const ViewProviderSketch& vp,
+    Base::Vector2d& out
+)
+{
+    return vp.getActiveSegmentStartPoint(out);
+}
+
+inline std::vector<Sketcher::GeoElementId> ViewProviderSketchSnapAttorney::getDraggedElements(
+    const ViewProviderSketch& vp
+)
+{
+    return vp.getDraggedElements();
+}
+
+inline void ViewProviderSketchSnapAttorney::drawSnapFeedback(
+    ViewProviderSketch& vp,
+    const SnapResult& result
+)
+{
+    auto style = markerStyleForKind(result.kind);
+    if (result.kind == SnapKind::Alignment && result.snappedX && result.snappedY) {
+        style = EditModeCoinManager::SnapMarkerStyle::Special;
+    }
+    vp.drawSnapFeedback(result.guideSegments, result.markerPos, style);
+}
+
+inline void ViewProviderSketchSnapAttorney::clearSnapFeedback(ViewProviderSketch& vp)
+{
+    vp.clearSnapFeedback();
 }
 
 /**************************** ParameterObserver nested class *****************************/
@@ -174,51 +264,198 @@ SnapManager::SnapManager(ViewProviderSketch& vp)
 SnapManager::~SnapManager()
 {}
 
+void SnapManager::clearSnapFeedback()
+{
+    stickyState.reset();
+    lastSnapResult = SnapResult {};
+    ViewProviderSketchSnapAttorney::clearSnapFeedback(viewProvider);
+}
+
+SnapSceneSnapshot SnapManager::buildSceneSnapshot() const
+{
+    SnapSceneSnapshot snapshot;
+    snapshot.scaleFactor = std::max(static_cast<double>(viewProvider.getScaleFactor()), 1e-6);
+    snapshot.excludedDragged = ViewProviderSketchSnapAttorney::getDraggedElements(viewProvider);
+
+    Base::Vector2d segStart;
+    if (ViewProviderSketchSnapAttorney::getActiveSegmentStartPoint(viewProvider, segStart)) {
+        snapshot.activeSegmentStart = segStart;
+    }
+
+    Sketcher::SketchObject* obj = viewProvider.getSketchObject();
+    if (!obj) {
+        return snapshot;
+    }
+
+    auto collectGeometry = [&](int geoId, const Part::Geometry* geo) {
+        if (!geo) {
+            return;
+        }
+        if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo)) {
+            const Base::Vector3d s = line->getStartPoint();
+            const Base::Vector3d e = line->getEndPoint();
+            snapshot.lines.push_back(SnapLineSegment {
+                .geoId = geoId,
+                .start = Base::Vector2d(s.x, s.y),
+                .end = Base::Vector2d(e.x, e.y),
+            });
+        }
+        else if (const auto* circle = dynamic_cast<const Part::GeomCircle*>(geo)) {
+            const Base::Vector3d c = circle->getCenter();
+            snapshot.circles.push_back(SnapCircle {
+                .geoId = geoId,
+                .center = Base::Vector2d(c.x, c.y),
+                .radius = circle->getRadius(),
+                .isArc = false,
+            });
+        }
+        else if (const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(geo)) {
+            const Base::Vector3d c = arc->getCenter();
+            const Base::Vector3d s = arc->getStartPoint();
+            const Base::Vector3d e = arc->getEndPoint();
+            double u = 0.0;
+            double v = 0.0;
+            arc->getRange(u, v, /*emulateCCW=*/true);
+            snapshot.circles.push_back(SnapCircle {
+                .geoId = geoId,
+                .center = Base::Vector2d(c.x, c.y),
+                .radius = arc->getRadius(),
+                .isArc = true,
+                .startAngle = u,
+                .endAngle = v,
+                .startPoint = Base::Vector2d(s.x, s.y),
+                .endPoint = Base::Vector2d(e.x, e.y),
+            });
+        }
+        else if (const auto* pt = dynamic_cast<const Part::GeomPoint*>(geo)) {
+            const Base::Vector3d p = pt->getPoint();
+            snapshot.extraPoints.push_back(SnapExtraPoint {
+                .geoId = geoId,
+                .posId = Sketcher::PointPos::start,
+                .pos = Base::Vector2d(p.x, p.y),
+                .kind = SnapKind::Endpoint,
+            });
+        }
+        else if (const auto* conic = dynamic_cast<const Part::GeomConic*>(geo)) {
+            const Base::Vector3d c = conic->getCenter();
+            snapshot.extraPoints.push_back(SnapExtraPoint {
+                .geoId = geoId,
+                .posId = Sketcher::PointPos::mid,
+                .pos = Base::Vector2d(c.x, c.y),
+                .kind = SnapKind::Center,
+            });
+            if (const auto* bounded = dynamic_cast<const Part::GeomArcOfConic*>(geo)) {
+                const Base::Vector3d s = bounded->getStartPoint();
+                const Base::Vector3d e = bounded->getEndPoint();
+                snapshot.extraPoints.push_back(SnapExtraPoint {
+                    .geoId = geoId,
+                    .posId = Sketcher::PointPos::start,
+                    .pos = Base::Vector2d(s.x, s.y),
+                    .kind = SnapKind::Endpoint,
+                });
+                snapshot.extraPoints.push_back(SnapExtraPoint {
+                    .geoId = geoId,
+                    .posId = Sketcher::PointPos::end,
+                    .pos = Base::Vector2d(e.x, e.y),
+                    .kind = SnapKind::Endpoint,
+                });
+            }
+        }
+        else if (const auto* bsp = dynamic_cast<const Part::GeomBSplineCurve*>(geo)) {
+            const Base::Vector3d s = bsp->getStartPoint();
+            const Base::Vector3d e = bsp->getEndPoint();
+            snapshot.extraPoints.push_back(SnapExtraPoint {
+                .geoId = geoId,
+                .posId = Sketcher::PointPos::start,
+                .pos = Base::Vector2d(s.x, s.y),
+                .kind = SnapKind::Endpoint,
+            });
+            snapshot.extraPoints.push_back(SnapExtraPoint {
+                .geoId = geoId,
+                .posId = Sketcher::PointPos::end,
+                .pos = Base::Vector2d(e.x, e.y),
+                .kind = SnapKind::Endpoint,
+            });
+        }
+    };
+
+    const int highestGeo = std::min(obj->getHighestCurveIndex(), kMaxScanCurves - 1);
+    for (int geoId = 0; geoId <= highestGeo; ++geoId) {
+        collectGeometry(geoId, obj->getGeometry(geoId));
+    }
+
+    const int extCount = std::min(obj->getExternalGeometryCount(), kMaxScanExternal);
+    for (int extIdx = 0; extIdx < extCount; ++extIdx) {
+        const int extGeoId = Sketcher::GeoEnum::RefExt - extIdx;
+        collectGeometry(extGeoId, obj->getGeometry(extGeoId));
+    }
+
+    return snapshot;
+}
+
+SnapResult SnapManager::computeMagneticSnap(
+    Base::Vector2d inputPos,
+    SnapType mask,
+    const SnapSceneSnapshot& snapshot,
+    StickySnapState& sticky
+)
+{
+    return MagneticSnapEngine::compute(inputPos, mask, snapshot, sticky);
+}
+
 Base::Vector2d SnapManager::snap(Base::Vector2d inputPos, SnapType mask)
 {
     if (!snapRequested || QApplication::keyboardModifiers() == Qt::AltModifier) {
+        clearSnapFeedback();
         return inputPos;
     }
 
     Base::Vector2d snapPos = inputPos;
 
-    // In order of priority:
-
-    // 1 - Snap at an angle
+    // 1 - Snap at an angle (Ctrl modifier)
     if ((static_cast<int>(mask) & static_cast<int>(SnapType::Angle)) && angleSnapRequested
         && QApplication::keyboardModifiers() == Qt::ControlModifier
         && snapAtAngle(inputPos, snapPos)) {
+        stickyState.reset();
+        lastSnapResult = SnapResult {};
+        lastSnapResult.position = snapPos;
+        ViewProviderSketchSnapAttorney::clearSnapFeedback(viewProvider);
         return snapPos;
     }
     else {
         lastMouseAngle = 0.0;
     }
 
-    // 2 - Snap to objects (may partially snap to axis, leaving other coordinate for grid)
-    bool snappedToObject = false;
+    // 2 - Direct 2D Magnetic Object & Inference Guideline Snapping (with sticky hysteresis)
+    lastSnapResult = SnapResult {};
+    lastSnapResult.position = inputPos;
+
     if ((static_cast<int>(mask)
          & (static_cast<int>(SnapType::Point) | static_cast<int>(SnapType::Edge)))
         && snapToObjectsRequested) {
-        snappedToObject = snapToObject(inputPos, snapPos, mask);
-        if (snappedToObject) {
-            return snapPos;  // Full snap (point or curve) - done
+        const bool fullLock = snapToObject(inputPos, snapPos, mask);
+        ViewProviderSketchSnapAttorney::drawSnapFeedback(viewProvider, lastSnapResult);
+        if (fullLock) {
+            return snapPos;
         }
-        // if false was returned but snapPos was modified (axis case), continue to grid snap
+    }
+    else {
+        stickyState.reset();
+        ViewProviderSketchSnapAttorney::clearSnapFeedback(viewProvider);
     }
 
-    // 3 - Snap to grid (will work on coordinates not already locked by axis snap)
-    if ((static_cast<int>(mask) & static_cast<int>(SnapType::Grid)) && snapToGridRequested
-        /*&& viewProvider.ShowGrid.getValue() */) {  // Snap to grid is enabled
-                                                     // even if the grid is not visible.
-
-        // use snapPos as input (which may have one coordinate locked by axis)
+    // 3 - Snap remaining unlocked coordinates to grid (never clobbering snapped X or Y!)
+    if ((static_cast<int>(mask) & static_cast<int>(SnapType::Grid)) && snapToGridRequested) {
         Base::Vector2d gridSnapResult = snapPos;
         if (snapToGrid(snapPos, gridSnapResult)) {
-            return gridSnapResult;
+            if (!lastSnapResult.snappedX) {
+                snapPos.x = gridSnapResult.x;
+            }
+            if (!lastSnapResult.snappedY) {
+                snapPos.y = gridSnapResult.y;
+            }
+            lastSnapResult.position = snapPos;
         }
-        // if grid snap happened, return the result which combines axis + grid
-        // if axis locked a coordinate, snapPos already had it, and grid snap respected it
-        return snapPos;
     }
 
     return snapPos;
@@ -244,14 +481,25 @@ bool SnapManager::snapToObject(Base::Vector2d inputPos, Base::Vector2d& snapPos,
     if (!Obj) {
         return false;
     }
-    int geoId = GeoEnum::GeoUndef;
-    Sketcher::PointPos posId = Sketcher::PointPos::none;
 
+    // First run our direct 2D magnetic snapping engine with sticky hysteresis
+    const SnapSceneSnapshot snapshot = buildSceneSnapshot();
+    SnapResult magnetic = computeMagneticSnap(inputPos, mask, snapshot, stickyState);
+
+    if (magnetic.hasSnap()) {
+        lastSnapResult = magnetic;
+        snapPos = magnetic.position;
+        return magnetic.snappedX && magnetic.snappedY;
+    }
+
+    // Fallback to Coin3D preselection for exotic curve types (e.g. BSplines, hyperbolas, parabolas)
     int VtId = ViewProviderSketchSnapAttorney::getPreselectPoint(viewProvider);
     int CrsId = ViewProviderSketchSnapAttorney::getPreselectCross(viewProvider);
     int CrvId = ViewProviderSketchSnapAttorney::getPreselectCurve(viewProvider);
 
     if ((static_cast<int>(mask) & static_cast<int>(SnapType::Point)) && (CrsId == 0 || VtId >= 0)) {
+        int geoId = GeoEnum::GeoUndef;
+        Sketcher::PointPos posId = Sketcher::PointPos::none;
         if (CrsId == 0) {
             geoId = Sketcher::GeoEnum::RtPnt;
             posId = Sketcher::PointPos::start;
@@ -260,75 +508,55 @@ bool SnapManager::snapToObject(Base::Vector2d inputPos, Base::Vector2d& snapPos,
             Obj->getGeoVertexIndex(VtId, geoId, posId);
         }
 
-        snapPos.x = Obj->getPoint(geoId, posId).x;
-        snapPos.y = Obj->getPoint(geoId, posId).y;
-        return true;
+        if (!isExcludedPoint(snapshot.excludedDragged, geoId, posId)) {
+            const Base::Vector3d pt = Obj->getPoint(geoId, posId);
+            snapPos.x = pt.x;
+            snapPos.y = pt.y;
+            lastSnapResult.kind = (CrsId == 0) ? SnapKind::Origin : SnapKind::Endpoint;
+            lastSnapResult.geoId = geoId;
+            lastSnapResult.posId = posId;
+            lastSnapResult.position = snapPos;
+            lastSnapResult.snappedX = true;
+            lastSnapResult.snappedY = true;
+            lastSnapResult.markerPos = snapPos;
+            return true;
+        }
     }
-    else if (static_cast<int>(mask) & static_cast<int>(SnapType::Edge)) {
-        if (CrsId == 1) {  // H_Axis
-            snapPos.y = 0;
-            // dont return true, allow grid snap to handle X coordinate
-            return false;
-        }
-        else if (CrsId == 2) {  // V_Axis
-            snapPos.x = 0;
-            // dont return true, allow grid snap to handle Y coordinate
-            return false;
-        }
-        else if (CrvId >= 0 || CrvId <= Sketcher::GeoEnum::RefExt) {  // Curves
-
-            const Part::Geometry* geo = Obj->getGeometry(CrvId);
-
+    else if ((static_cast<int>(mask) & static_cast<int>(SnapType::Edge))
+             && (CrvId >= 0 || CrvId <= Sketcher::GeoEnum::RefExt)
+             && !isExcludedCurve(snapshot.excludedDragged, CrvId)) {
+        const Part::Geometry* geo = Obj->getGeometry(CrvId);
+        auto curve = dynamic_cast<const Part::GeomCurve*>(geo);
+        if (curve) {
             Base::Vector3d pointToOverride(inputPos.x, inputPos.y, 0.);
-
             double pointParam = 0.0;
-            auto curve = dynamic_cast<const Part::GeomCurve*>(geo);
-            if (curve) {
-                try {
-                    curve->closestParameter(pointToOverride, pointParam);
-                    pointToOverride = curve->pointAtParameter(pointParam);
-                }
-                catch (Base::CADKernelError& e) {
-                    e.reportException();
-                    return false;
-                }
-
-                // If it is a line, then we check if we need to snap to the middle.
-                if (geo->is<Part::GeomLineSegment>()) {
-                    const Part::GeomLineSegment* line = static_cast<const Part::GeomLineSegment*>(geo);
-                    snapToLineMiddle(pointToOverride, line);
-                }
-
-                // If it is an arc, then we check if we need to snap to the middle (not the center).
-                if (geo->is<Part::GeomArcOfCircle>()) {
-                    const Part::GeomArcOfCircle* arc = static_cast<const Part::GeomArcOfCircle*>(geo);
-                    snapToArcMiddle(pointToOverride, arc);
-                }
-
-                // If it is a circle, snap cleanly to its 0/90/180/270 degree quadrant points.
-                if (geo->is<Part::GeomCircle>()) {
-                    const Part::GeomCircle* circle = static_cast<const Part::GeomCircle*>(geo);
-                    snapToCircleQuadrant(pointToOverride, circle);
-                }
-
-                snapPos.x = pointToOverride.x;
-                snapPos.y = pointToOverride.y;
-
-                return true;
+            try {
+                curve->closestParameter(pointToOverride, pointParam);
+                pointToOverride = curve->pointAtParameter(pointParam);
             }
+            catch (Base::CADKernelError& e) {
+                e.reportException();
+                return false;
+            }
+            snapPos.x = pointToOverride.x;
+            snapPos.y = pointToOverride.y;
+            lastSnapResult.kind = SnapKind::Edge;
+            lastSnapResult.geoId = CrvId;
+            lastSnapResult.posId = Sketcher::PointPos::none;
+            lastSnapResult.position = snapPos;
+            lastSnapResult.snappedX = true;
+            lastSnapResult.snappedY = true;
+            lastSnapResult.markerPos = snapPos;
+            return true;
         }
     }
 
-    // SolidWorks-style horizontal/vertical alignment inference against existing sketch vertices & midpoints.
-    if (static_cast<int>(mask) & static_cast<int>(SnapType::Point)) {
-        snapToVertexAlignment(inputPos, snapPos);
-    }
     return false;
 }
 
 bool SnapManager::snapToGrid(Base::Vector2d inputPos, Base::Vector2d& snapPos)
 {
-    // Snap Tolerance in pixels
+    // Snap Tolerance in sketch units
     const double snapTol = viewProvider.getGridSize() / 5;
 
     snapPos = inputPos;
@@ -339,15 +567,13 @@ bool SnapManager::snapToGrid(Base::Vector2d inputPos, Base::Vector2d& snapPos)
 
     bool snapped = false;
 
-    // Check if x within snap tolerance
     if (inputPos.x < tmpX + snapTol && inputPos.x > tmpX - snapTol) {
-        snapPos.x = tmpX;  // Snap X Mouse Position
+        snapPos.x = tmpX;
         snapped = true;
     }
 
-    // Check if y within snap tolerance
     if (inputPos.y < tmpY + snapTol && inputPos.y > tmpY - snapTol) {
-        snapPos.y = tmpY;  // Snap Y Mouse Position
+        snapPos.y = tmpY;
         snapped = true;
     }
 
@@ -365,10 +591,8 @@ bool SnapManager::snapToLineMiddle(Base::Vector3d& pointToOverride, const Part::
         return false;
     }
 
-    // Use a zoom-aware tolerance clamped to a sensible fraction of the segment length
-    // so both tiny edges and very long edges snap predictably to their midpoint.
-    const double scaleTol = std::max(0.0, static_cast<double>(viewProvider.getScaleFactor()) * 0.08);
-    const double snapRadius = std::clamp(scaleTol, lineLen * 0.03, lineLen * 0.16);
+    const double scaleTol = std::max(0.0, static_cast<double>(viewProvider.getScaleFactor()) * MagneticSnapEngine::kSpecialCaptureFactor);
+    const double snapRadius = std::clamp(scaleTol, lineLen * 0.04, lineLen * 0.22);
     if ((pointToOverride - midPoint).Length() < snapRadius) {
         pointToOverride = midPoint;
         return true;
@@ -379,37 +603,29 @@ bool SnapManager::snapToLineMiddle(Base::Vector3d& pointToOverride, const Part::
 
 bool SnapManager::snapToArcMiddle(Base::Vector3d& pointToOverride, const Part::GeomArcOfCircle* arc)
 {
-    Base::Vector3d centerPoint = arc->getCenter();
-    Base::Vector3d startVec = (arc->getStartPoint() - centerPoint);
-    Base::Vector3d middleVec = startVec + (arc->getEndPoint() - centerPoint);
-
-    /* Handle the case of arc angle = 180 */
-    if (middleVec.Length() < Precision::Confusion()) {
-        middleVec.x = startVec.y;
-        middleVec.y = -startVec.x;
+    if (!arc) {
+        return false;
     }
-    else {
-        middleVec = middleVec / middleVec.Length() * arc->getRadius();
-    }
-
-    Base::Vector2d mVec = Base::Vector2d(middleVec.x, middleVec.y);
-    Base::Vector3d pointVec = pointToOverride - centerPoint;
-    Base::Vector2d pVec = Base::Vector2d(pointVec.x, pointVec.y);
-
-    double u, v;
+    double u = 0.0;
+    double v = 0.0;
     arc->getRange(u, v, true);
     if (v < u) {
         v += 2 * std::numbers::pi;
     }
-    double angle = v - u;
-    int revert = angle < std::numbers::pi ? 1 : -1;
+    const double midAngle = 0.5 * (u + v);
+    const Base::Vector3d centerPoint = arc->getCenter();
+    const double radius = arc->getRadius();
+    const Base::Vector3d midPoint(
+        centerPoint.x + radius * std::cos(midAngle),
+        centerPoint.y + radius * std::sin(midAngle),
+        centerPoint.z
+    );
 
-    /*To know if we are close to the middle of the arc, we are going to compare the angle of the
-     * (mouse cursor - center) to the angle of the middle of the arc. If it's less than 10% of the
-     * arc angle, then we snap.
-     */
-    if (fabs(pVec.Angle() - (revert * mVec).Angle()) < 0.10 * angle) {
-        pointToOverride = centerPoint + middleVec * revert;
+    const double arcLen = radius * (v - u);
+    const double scaleTol = std::max(0.0, static_cast<double>(viewProvider.getScaleFactor()) * MagneticSnapEngine::kSpecialCaptureFactor);
+    const double snapRadius = std::clamp(scaleTol, arcLen * 0.04, arcLen * 0.22);
+    if ((pointToOverride - midPoint).Length() < snapRadius) {
+        pointToOverride = midPoint;
         return true;
     }
 
@@ -429,7 +645,7 @@ bool SnapManager::snapToCircleQuadrant(Base::Vector3d& pointToOverride, const Pa
     const Base::Vector3d center = circle->getCenter();
     const double angle = std::atan2(pointToOverride.y - center.y, pointToOverride.x - center.x);
     constexpr double kQuadStep = std::numbers::pi * 0.5;
-    constexpr double kQuadTolRad = 6.0 * std::numbers::pi / 180.0;
+    constexpr double kQuadTolRad = 8.0 * std::numbers::pi / 180.0;
 
     const double nearestQuad = std::round(angle / kQuadStep) * kQuadStep;
     if (std::abs(angle - nearestQuad) <= kQuadTolRad) {
@@ -445,97 +661,14 @@ bool SnapManager::snapToCircleQuadrant(Base::Vector3d& pointToOverride, const Pa
 
 bool SnapManager::snapToVertexAlignment(Base::Vector2d inputPos, Base::Vector2d& snapPos) const
 {
-    Sketcher::SketchObject* obj = viewProvider.getSketchObject();
-    if (!obj) {
-        return false;
+    SnapSceneSnapshot snapshot = buildSceneSnapshot();
+    StickySnapState tempSticky;
+    SnapResult res = computeMagneticSnap(inputPos, SnapType::Point, snapshot, tempSticky);
+    if (res.kind == SnapKind::Alignment) {
+        snapPos = res.position;
+        return true;
     }
-
-    const double scale = static_cast<double>(viewProvider.getScaleFactor());
-    if (scale <= 0.0) {
-        return false;
-    }
-    const double alignTol = scale * 0.04;
-
-    double bestDx = alignTol;
-    double bestDy = alignTol;
-    bool snappedX = false;
-    bool snappedY = false;
-    double targetX = snapPos.x;
-    double targetY = snapPos.y;
-
-    auto considerPoint = [&](double px, double py) {
-        const double dx = std::abs(inputPos.x - px);
-        if (dx < bestDx) {
-            bestDx = dx;
-            targetX = px;
-            snappedX = true;
-        }
-        const double dy = std::abs(inputPos.y - py);
-        if (dy < bestDy) {
-            bestDy = dy;
-            targetY = py;
-            snappedY = true;
-        }
-    };
-
-    // Origin axes alignment
-    considerPoint(0.0, 0.0);
-
-    // Existing sketch geometry endpoints, centers, and midpoints (capped for very large sketches).
-    const int highestGeo = std::min(obj->getHighestCurveIndex(), 199);
-    for (int geoId = 0; geoId <= highestGeo; ++geoId) {
-        const Part::Geometry* geo = obj->getGeometry(geoId);
-        if (!geo) {
-            continue;
-        }
-        if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo)) {
-            const Base::Vector3d s = line->getStartPoint();
-            const Base::Vector3d e = line->getEndPoint();
-            considerPoint(s.x, s.y);
-            considerPoint(e.x, e.y);
-            considerPoint((s.x + e.x) * 0.5, (s.y + e.y) * 0.5);
-        }
-        else if (const auto* circle = dynamic_cast<const Part::GeomCircle*>(geo)) {
-            const Base::Vector3d c = circle->getCenter();
-            considerPoint(c.x, c.y);
-        }
-        else if (const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(geo)) {
-            const Base::Vector3d c = arc->getCenter();
-            const Base::Vector3d s = arc->getStartPoint();
-            const Base::Vector3d e = arc->getEndPoint();
-            considerPoint(c.x, c.y);
-            considerPoint(s.x, s.y);
-            considerPoint(e.x, e.y);
-        }
-    }
-
-    // External reference geometry endpoints & midpoints (e.g., 3D part borders)
-    const int extCount = std::min(obj->getExternalGeometryCount(), 100);
-    for (int extIdx = 0; extIdx < extCount; ++extIdx) {
-        const Part::Geometry* geo = obj->getGeometry(Sketcher::GeoEnum::RefExt - extIdx);
-        if (!geo) {
-            continue;
-        }
-        if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo)) {
-            const Base::Vector3d s = line->getStartPoint();
-            const Base::Vector3d e = line->getEndPoint();
-            considerPoint(s.x, s.y);
-            considerPoint(e.x, e.y);
-            considerPoint((s.x + e.x) * 0.5, (s.y + e.y) * 0.5);
-        }
-        else if (const auto* circle = dynamic_cast<const Part::GeomCircle*>(geo)) {
-            const Base::Vector3d c = circle->getCenter();
-            considerPoint(c.x, c.y);
-        }
-    }
-
-    if (snappedX) {
-        snapPos.x = targetX;
-    }
-    if (snappedY) {
-        snapPos.y = targetY;
-    }
-    return snappedX || snappedY;
+    return false;
 }
 
 void SnapManager::setAngleSnapping(bool enable, Base::Vector2d referencepoint)

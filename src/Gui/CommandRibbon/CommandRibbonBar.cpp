@@ -57,11 +57,11 @@ namespace Gui
 namespace
 {
 
-constexpr int kQuickAccessIconPx = 18;
-constexpr int kLargeRibbonIconPx = 28;
-constexpr int kCompactRibbonIconPx = 18;
-constexpr int kCompactRowsPerColumn = 2;
-constexpr int kRibbonContentHeightPx = 94;
+constexpr int kQuickAccessIconPx = 16;
+constexpr int kLargeRibbonIconPx = 22;
+constexpr int kCompactRibbonIconPx = 16;
+constexpr int kCompactRowsPerColumn = 3;
+constexpr int kRibbonContentHeightPx = 84;
 
 bool isStandardUtilityToolbar(const std::string& name)
 {
@@ -77,7 +77,7 @@ void lockToolBarToNaturalSize(QToolBar* bar)
     }
     if (auto* layout = bar->layout()) {
         layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(2);
+        layout->setSpacing(1);
     }
     bar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     bar->ensurePolished();
@@ -87,7 +87,7 @@ void lockToolBarToNaturalSize(QToolBar* bar)
     }
     const QSize hint = bar->sizeHint();
     if (hint.isValid()) {
-        bar->setMinimumWidth(hint.width() + 4);
+        bar->setMinimumWidth(hint.width() + 2);
     }
 }
 
@@ -122,11 +122,12 @@ void CommandRibbonBar::setupUi()
     m_headerWidget = new QWidget(this);
     m_headerWidget->setObjectName(QStringLiteral("commandRibbonHeader"));
     auto* headerLayout = new QHBoxLayout(m_headerWidget);
-    headerLayout->setContentsMargins(6, 2, 6, 0);
-    headerLayout->setSpacing(6);
+    headerLayout->setContentsMargins(4, 1, 4, 0);
+    headerLayout->setSpacing(4);
 
     m_quickAccessBar = new QToolBar(m_headerWidget);
     m_quickAccessBar->setObjectName(QStringLiteral("*commandRibbonQuickAccess"));
+    m_quickAccessBar->setProperty("ribbonDensity", QStringLiteral("qat"));
     m_quickAccessBar->setMovable(false);
     m_quickAccessBar->setFloatable(false);
     m_quickAccessBar->setIconSize(QSize(kQuickAccessIconPx, kQuickAccessIconPx));
@@ -179,8 +180,8 @@ void CommandRibbonBar::setupUi()
     m_stripContainer = new QWidget(m_contentScroll);
     m_stripContainer->setObjectName(QStringLiteral("commandRibbonStrip"));
     m_stripLayout = new QHBoxLayout(m_stripContainer);
-    m_stripLayout->setContentsMargins(6, 4, 6, 2);
-    m_stripLayout->setSpacing(6);
+    m_stripLayout->setContentsMargins(4, 2, 4, 1);
+    m_stripLayout->setSpacing(4);
     m_stripLayout->addStretch(1);
 
     m_contentScroll->setWidget(m_stripContainer);
@@ -537,12 +538,12 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
     frame->setObjectName(QStringLiteral("commandRibbonGroup"));
     frame->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     auto* outerLayout = new QVBoxLayout(frame);
-    outerLayout->setContentsMargins(4, 1, 4, 1);
-    outerLayout->setSpacing(1);
+    outerLayout->setContentsMargins(3, 0, 3, 1);
+    outerLayout->setSpacing(0);
 
     auto* controlsRow = new QHBoxLayout();
     controlsRow->setContentsMargins(0, 0, 0, 0);
-    controlsRow->setSpacing(2);
+    controlsRow->setSpacing(1);
 
     QToolBar* largeBar = nullptr;
     std::vector<std::string> compactBatch;
@@ -563,12 +564,13 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
         colWidget->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
         auto* colLayout = new QVBoxLayout(colWidget);
         colLayout->setContentsMargins(0, 0, 0, 0);
-        colLayout->setSpacing(1);
+        colLayout->setSpacing(0);
 
         int maxRowWidth = 0;
         for (const auto& cmdName : compactBatch) {
             auto* rowBar = new QToolBar(colWidget);
             rowBar->setObjectName(QStringLiteral("*ribbonCompactRow"));
+            rowBar->setProperty("ribbonDensity", QStringLiteral("compact"));
             rowBar->setMovable(false);
             rowBar->setFloatable(false);
             rowBar->setIconSize(QSize(kCompactRibbonIconPx, kCompactRibbonIconPx));
@@ -600,6 +602,7 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
             if (!largeBar) {
                 largeBar = new QToolBar(frame);
                 largeBar->setObjectName(QStringLiteral("*ribbonLargeBar"));
+                largeBar->setProperty("ribbonDensity", QStringLiteral("large"));
                 largeBar->setMovable(false);
                 largeBar->setFloatable(false);
                 largeBar->setIconSize(QSize(kLargeRibbonIconPx, kLargeRibbonIconPx));

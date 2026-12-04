@@ -49,8 +49,8 @@ SelectionBreadcrumbs::SelectionBreadcrumbs(QWidget* parent)
     setFocusPolicy(Qt::NoFocus);
 
     m_layout = new QHBoxLayout(this);
-    m_layout->setContentsMargins(6, 3, 6, 3);
-    m_layout->setSpacing(2);
+    m_layout->setContentsMargins(4, 2, 4, 2);
+    m_layout->setSpacing(1);
 
     hide();
 }

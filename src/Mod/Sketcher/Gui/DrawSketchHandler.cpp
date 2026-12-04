@@ -208,6 +208,13 @@ inline int ViewProviderSketchDrawSketchHandlerAttorney::getPreselectCross(const 
     return vp.getPreselectCross();
 }
 
+inline const SnapResult* ViewProviderSketchDrawSketchHandlerAttorney::getLastSnapResult(
+    const ViewProviderSketch& vp
+)
+{
+    return vp.getLastSnapResult();
+}
+
 inline void ViewProviderSketchDrawSketchHandlerAttorney::setAngleSnapping(
     ViewProviderSketch& vp,
     bool enable,
@@ -530,7 +537,9 @@ std::vector<QPixmap> DrawSketchHandler::suggestedConstraintsPixmaps(
     return pixmaps;
 }
 
-DrawSketchHandler::PreselectionData DrawSketchHandler::getPreselectionData() const
+DrawSketchHandler::PreselectionData DrawSketchHandler::getPreselectionData(
+    const Base::Vector2d* queryPos
+) const
 {
     SketchObject* obj = sketchgui->getSketchObject();
 
@@ -539,6 +548,52 @@ DrawSketchHandler::PreselectionData DrawSketchHandler::getPreselectionData() con
     int preSelPnt = getPreselectPoint();
     int preSelCrv = getPreselectCurve();
     int preSelCrs = getPreselectCross();
+
+    // Prioritize magnetic SnapManager locks (endpoint/origin/center/midpoint/quadrant/edge/axis)
+    // so SolidWorks-style magnetic snapping always produces matching auto-constraints even when
+    // the raw cursor is outside Coin3D's narrow ray-pick radius. Ignore stale locks if Pos was
+    // overridden (e.g., via On-View Parameter keyboard entry).
+    if (const SnapResult* snap = getLastSnapResult();
+        snap && snap->hasGeometricTarget() && obj
+        && (!queryPos || (*queryPos - snap->position).Length() <= 1e-3)) {
+        if (snap->kind == SnapKind::Origin) {
+            preSelData.geoId = Sketcher::GeoEnum::RtPnt;
+            preSelData.posId = PointPos::start;
+            return preSelData;
+        }
+        if ((snap->kind == SnapKind::Endpoint || snap->kind == SnapKind::Center)
+            && obj->getGeometry(snap->geoId)) {
+            preSelData.geoId = snap->geoId;
+            preSelData.posId = snap->posId;
+            return preSelData;
+        }
+        if (snap->kind == SnapKind::Axis) {
+            preSelData.geoId = snap->geoId;
+            if (snap->geoId == Sketcher::GeoEnum::HAxis) {
+                preSelData.hitShapeDir = Base::Vector3d(1, 0, 0);
+                preSelData.isLine = true;
+            }
+            else if (snap->geoId == Sketcher::GeoEnum::VAxis) {
+                preSelData.hitShapeDir = Base::Vector3d(0, 1, 0);
+                preSelData.isLine = true;
+            }
+            return preSelData;
+        }
+        if (snap->kind == SnapKind::Midpoint || snap->kind == SnapKind::Quadrant
+            || snap->kind == SnapKind::Edge) {
+            const Part::Geometry* geom = obj->getGeometry(snap->geoId);
+            if (geom) {
+                preSelData.geoId = snap->geoId;
+                preSelData.posId = PointPos::none;
+                if (geom->is<Part::GeomLineSegment>()) {
+                    auto* line = static_cast<const Part::GeomLineSegment*>(geom);
+                    preSelData.hitShapeDir = line->getEndPoint() - line->getStartPoint();
+                    preSelData.isLine = true;
+                }
+                return preSelData;
+            }
+        }
+    }
 
     if (preSelPnt != -1) {
         obj->getGeoVertexIndex(preSelPnt, preSelData.geoId, preSelData.posId);
@@ -576,7 +631,13 @@ bool DrawSketchHandler::isLineCenterAutoConstraint(int GeoId, const Base::Vector
     SketchObject* obj = sketchgui->getSketchObject();
 
     auto* geo = obj->getGeometry(GeoId);
-    if (geo->isDerivedFrom<Part::GeomLineSegment>()) {
+    if (geo && geo->isDerivedFrom<Part::GeomLineSegment>()) {
+        if (const SnapResult* snap = getLastSnapResult();
+            snap && snap->kind == SnapKind::Midpoint && snap->geoId == GeoId
+            && (Pos - snap->position).Length() <= 1e-3) {
+            return true;
+        }
+
         auto* line = static_cast<const Part::GeomLineSegment*>(geo);
 
         Base::Vector2d startPoint = toVector2d(line->getStartPoint());
@@ -598,7 +659,7 @@ void DrawSketchHandler::seekPreselectionAutoConstraint(
     AutoConstraint::TargetType type
 )
 {
-    PreselectionData preSel = getPreselectionData();
+    PreselectionData preSel = getPreselectionData(&Pos);
 
     if (preSel.geoId != GeoEnum::GeoUndef) {
         // Currently only considers objects in current Sketcher
@@ -933,7 +994,7 @@ bool DrawSketchHandler::seekAlignmentAutoConstraint(
 )
 {
     using std::numbers::pi;
-    constexpr double angleDevRad = Base::toRadians<double>(2);
+    constexpr double angleDevRad = Base::toRadians<double>(3.5);
 
     AutoConstraint constr;
     constr.Type = Sketcher::None;
@@ -1258,7 +1319,7 @@ int DrawSketchHandler::seekAutoConstraint(
     updateParallelPerpendicularEndpointHint();
 
     // Reference line hover-selection detection
-    PreselectionData preselection = getPreselectionData();
+    PreselectionData preselection = getPreselectionData(&Pos);
     bool horOrVert = fabs(preselection.hitShapeDir.x) < Precision::Confusion()
         || fabs(preselection.hitShapeDir.y) < Precision::Confusion();
     if (preselection.isLine && !horOrVert && preselection.geoId != GeoEnum::GeoUndef) {
@@ -2196,6 +2257,12 @@ int DrawSketchHandler::getPreselectCurve() const
 int DrawSketchHandler::getPreselectCross() const
 {
     return ViewProviderSketchDrawSketchHandlerAttorney::getPreselectCross(*sketchgui);
+}
+
+const SnapResult* DrawSketchHandler::getLastSnapResult() const
+{
+    return sketchgui ? ViewProviderSketchDrawSketchHandlerAttorney::getLastSnapResult(*sketchgui)
+                     : nullptr;
 }
 
 Sketcher::SketchObject* DrawSketchHandler::getSketchObject()

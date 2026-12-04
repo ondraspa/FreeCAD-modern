@@ -486,6 +486,17 @@ struct EditModeScenegraphNodes
     SoLineSet* ParallelPerpendicularHintSet;
     //@}
 
+    /** @name SolidWorks-style magnetic snap guide lines and target marker nodes */
+    //@{
+    SoDrawStyle* SnapGuideDrawStyle;
+    SoMaterial* SnapGuideMaterials;
+    SoCoordinate3* SnapGuideCoordinate;
+    SoLineSet* SnapGuideSet;
+    SoMaterial* SnapTargetMaterials;
+    SoCoordinate3* SnapTargetCoordinate;
+    SoMarkerSet* SnapTargetMarkerSet;
+    //@}
+
     /** @name Temporal edit markers nodes- For operation rendering, such as trimming green circles*/
     //@{
     SoMaterial* EditMarkersMaterials;

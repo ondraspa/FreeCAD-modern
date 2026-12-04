@@ -50,20 +50,20 @@ ConfirmationCorner::ConfirmationCorner(QWidget* parent)
     setAttribute(Qt::WA_StyledBackground, true);
 
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(6, 4, 6, 4);
-    layout->setSpacing(6);
+    layout->setContentsMargins(4, 3, 4, 3);
+    layout->setSpacing(4);
 
     m_acceptButton = new QToolButton(this);
     m_acceptButton->setObjectName(QStringLiteral("confirmationCornerAccept"));
     m_acceptButton->setText(QStringLiteral("✓"));
-    m_acceptButton->setMinimumSize(32, 32);
+    m_acceptButton->setMinimumSize(26, 26);
     connect(m_acceptButton, &QToolButton::clicked, this, &ConfirmationCorner::accepted);
     layout->addWidget(m_acceptButton);
 
     m_rejectButton = new QToolButton(this);
     m_rejectButton->setObjectName(QStringLiteral("confirmationCornerReject"));
     m_rejectButton->setText(QStringLiteral("✕"));
-    m_rejectButton->setMinimumSize(32, 32);
+    m_rejectButton->setMinimumSize(26, 26);
     connect(m_rejectButton, &QToolButton::clicked, this, &ConfirmationCorner::rejected);
     layout->addWidget(m_rejectButton);
 

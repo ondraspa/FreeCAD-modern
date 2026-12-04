@@ -2821,8 +2821,9 @@ Gui--CommandRibbonBar QWidget#commandRibbonHeader {
 Gui--CommandRibbonBar QTabBar#commandRibbonTabBar::tab {
   background-color: transparent;
   color: @TextForegroundColor;
-  padding: 4px 12px;
-  margin-right: 2px;
+  padding: 2px 9px;
+  margin-right: 1px;
+  font-size: 11px;
   border-top-left-radius: @InputFieldBorderRadius;
   border-top-right-radius: @InputFieldBorderRadius;
 }
@@ -2843,7 +2844,8 @@ Gui--CommandRibbonBar QToolButton#commandRibbonCollapseButton {
   background-color: transparent;
   border: 1px solid transparent;
   border-radius: @InputFieldBorderRadius;
-  padding: 2px 8px;
+  padding: 1px 6px;
+  font-size: 11px;
 }
 
 Gui--CommandRibbonBar QToolButton#commandRibbonMoreButton:hover,
@@ -2858,7 +2860,7 @@ Gui--CommandRibbonBar QWidget#commandRibbonStrip {
 }
 
 Gui--CommandRibbonBar QScrollArea#commandRibbonScroll QScrollBar:horizontal {
-  height: 6px;
+  height: 5px;
   background: transparent;
 }
 
@@ -2869,16 +2871,31 @@ Gui--CommandRibbonBar QFrame#commandRibbonGroup {
 Gui--CommandRibbonBar QToolBar {
   background-color: transparent;
   border: none;
-  spacing: 2px;
+  spacing: 1px;
   padding: 0px;
 }
 
 Gui--CommandRibbonBar QToolBar QToolButton {
   background-color: transparent;
   border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 2px 5px;
+  border-radius: 3px;
+  padding: 1px 4px;
   margin: 0px;
+  font-size: 10.5px;
+}
+
+Gui--CommandRibbonBar QToolBar[ribbonDensity="large"] QToolButton {
+  padding: 2px 4px 1px 4px;
+  font-size: 10.5px;
+}
+
+Gui--CommandRibbonBar QToolBar[ribbonDensity="compact"] QToolButton {
+  padding: 0px 4px;
+  font-size: 10.5px;
+}
+
+Gui--CommandRibbonBar QToolBar[ribbonDensity="qat"] QToolButton {
+  padding: 1px 2px;
 }
 
 Gui--CommandRibbonBar QToolBar QToolButton:hover {
@@ -2894,9 +2911,9 @@ Gui--CommandRibbonBar QToolBar QToolButton:checked {
 
 Gui--CommandRibbonBar QLabel#commandRibbonGroupTitle {
   color: @TextDisabledColor;
-  font-size: 10px;
-  padding: 0px 4px;
-  margin-top: 1px;
+  font-size: 9.5px;
+  padding: 0px 3px;
+  margin-top: 0px;
 }
 
 Gui--CommandRibbonBar QFrame#commandRibbonSeparator,
@@ -2914,16 +2931,24 @@ Gui--SelectionBreadcrumbs,
 QFrame#DimensionPalettePopup {
   background-color: @GeneralBackgroundColor;
   border: 1px solid @GeneralBorderColor;
-  border-radius: 6px;
+  border-radius: 5px;
+}
+
+Gui--HeadsUpViewBar QToolBar QToolButton,
+Gui--ContextMiniToolbar QToolBar QToolButton,
+Gui--ShortcutBarPopup QToolBar QToolButton {
+  padding: 2px;
+  margin: 0px;
+  border-radius: 3px;
 }
 
 Gui--SelectionBreadcrumbs QToolButton#breadcrumbNode {
   background-color: transparent;
   color: @TextForegroundColor;
   border: 1px solid transparent;
-  border-radius: 4px;
-  padding: 2px 7px;
-  font-size: 11px;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 10.5px;
 }
 
 Gui--SelectionBreadcrumbs QToolButton#breadcrumbNode:hover {
@@ -2940,21 +2965,21 @@ Gui--SelectionBreadcrumbs QToolButton#breadcrumbNode[activeNode="true"] {
 
 Gui--SelectionBreadcrumbs QLabel#breadcrumbChevron {
   color: @TextDisabledColor;
-  padding: 0px 2px;
-  font-size: 12px;
+  padding: 0px 1px;
+  font-size: 11px;
   font-weight: bold;
 }
 
 /* SolidWorks-inspired Left Manager Pane (FeatureManager Tree + Auto-Collapsing Property Table) */
 Gui--TreePanel QTreeView {
-  qproperty-indentation: 14;
-  padding: 2px 0px;
+  qproperty-indentation: 13;
+  padding: 1px 0px;
 }
 
 Gui--TreePanel QTreeView::item {
-  padding: 2px 4px;
-  min-height: 20px;
-  border-radius: 3px;
+  padding: 1px 3px;
+  min-height: 18px;
+  border-radius: 2px;
 }
 
 QSplitter#comboViewSplitter::handle:vertical {

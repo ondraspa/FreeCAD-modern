@@ -267,6 +267,22 @@ public:
     void updateEditCurveAppearance(GeometryCreationMode mode);
     void drawLineExtensionAutoConstraintHint(const std::vector<Base::Vector2d>& HintCurve);
     void drawParallelPerpendicularHint(const std::vector<Base::Vector2d>& HintLines, int activeLineIndex);
+
+    enum class SnapMarkerStyle : std::uint8_t
+    {
+        None,
+        Point,     // Origin, endpoint, center
+        Midpoint,  // Line / arc midpoint
+        Special,   // Quadrant / intersection
+        Edge       // Nearest point on curve / axis
+    };
+    void drawSnapFeedback(
+        const std::vector<Base::Vector2d>& guideSegments,
+        const std::optional<Base::Vector2d>& markerPos,
+        SnapMarkerStyle markerStyle
+    );
+    void clearSnapFeedback();
+
     void setPositionText(const Base::Vector2d& Pos, const SbString& txt);
     void setPositionText(const Base::Vector2d& Pos);
     void resetPositionText();

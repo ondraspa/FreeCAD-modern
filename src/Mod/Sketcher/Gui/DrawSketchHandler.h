@@ -139,6 +139,7 @@ private:
     static inline int getPreselectPoint(const ViewProviderSketch& vp);
     static inline int getPreselectCurve(const ViewProviderSketch& vp);
     static inline int getPreselectCross(const ViewProviderSketch& vp);
+    static inline const SnapResult* getLastSnapResult(const ViewProviderSketch& vp);
 
     static inline void moveConstraint(
         ViewProviderSketch& vp,
@@ -281,6 +282,11 @@ protected:  // NVI requiring base implementation
     virtual QPixmap getToolIcon() const;
     virtual QString getToolWidgetText() const;
 
+    bool currentSegmentStartPoint(Base::Vector2d& point) const
+    {
+        return getStartPointOfCurrentSegment(point);
+    }
+
 protected:
     void drawEdit(const std::vector<Base::Vector2d>& EditCurve) const;
     void drawEdit(const std::list<std::vector<Base::Vector2d>>& list) const;
@@ -329,6 +335,7 @@ protected:
     int getPreselectPoint() const;
     int getPreselectCurve() const;
     int getPreselectCross() const;
+    const SnapResult* getLastSnapResult() const;
 
     Sketcher::SketchObject* getSketchObject();
 
@@ -381,7 +388,7 @@ protected:
         double radius = 0.0;
     };
 
-    PreselectionData getPreselectionData() const;
+    PreselectionData getPreselectionData(const Base::Vector2d* queryPos = nullptr) const;
 
     double getAutoConstraintSearchDistance() const;
 

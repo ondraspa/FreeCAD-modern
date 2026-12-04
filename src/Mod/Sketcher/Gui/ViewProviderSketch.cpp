@@ -880,6 +880,9 @@ void ViewProviderSketch::preselectAtPoint(Base::Vector2d point)
 void ViewProviderSketch::setSketchMode(SketchMode mode)
 {
     Mode = mode;
+    if (Mode == STATUS_NONE && snapManager) {
+        snapManager->clearSnapFeedback();
+    }
     Gui::Application::Instance->commandManager().testActive();
 }
 
@@ -3815,6 +3818,45 @@ void ViewProviderSketch::drawParallelPerpendicularHint(
 )
 {
     editCoinManager->drawParallelPerpendicularHint(HintLines, activeLineIndex);
+}
+
+void ViewProviderSketch::drawSnapFeedback(
+    const std::vector<Base::Vector2d>& guideSegments,
+    const std::optional<Base::Vector2d>& markerPos,
+    EditModeCoinManager::SnapMarkerStyle markerStyle
+)
+{
+    if (editCoinManager) {
+        editCoinManager->drawSnapFeedback(guideSegments, markerPos, markerStyle);
+    }
+}
+
+void ViewProviderSketch::clearSnapFeedback()
+{
+    if (editCoinManager) {
+        editCoinManager->clearSnapFeedback();
+    }
+}
+
+bool ViewProviderSketch::getActiveSegmentStartPoint(Base::Vector2d& out) const
+{
+    if (Mode == STATUS_SKETCH_UseHandler && sketchHandler) {
+        return sketchHandler->currentSegmentStartPoint(out);
+    }
+    return false;
+}
+
+std::vector<Sketcher::GeoElementId> ViewProviderSketch::getDraggedElements() const
+{
+    if (Mode == STATUS_SKETCH_Drag) {
+        return drag.Dragged;
+    }
+    return {};
+}
+
+const SnapResult* ViewProviderSketch::getLastSnapResult() const
+{
+    return snapManager ? &snapManager->getLastSnapResult() : nullptr;
 }
 
 bool ViewProviderSketch::isLineExtensionAutoConstraintHintVisible(
