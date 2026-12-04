@@ -257,6 +257,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Assembly_Insert", Large},
                     {"Assembly_ToggleGrounded", Compact},
                     {"Assembly_SolveAssembly", Compact},
+                    {"Assembly_Replicate", Compact},
                 },
             },
             RibbonGroupDef {

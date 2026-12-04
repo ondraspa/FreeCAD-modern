@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="repPlate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e2e8f0"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </linearGradient>
+    <linearGradient id="repBolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="repGhost" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <!-- Host flange plate -->
+  <rect x="6" y="30" width="52" height="24" rx="5" fill="url(#repPlate)" stroke="#1e293b" stroke-width="2.4"/>
+  <!-- Circular holes -->
+  <ellipse cx="18" cy="42" rx="6" ry="3.6" fill="#334155" stroke="#0f172a" stroke-width="1.5"/>
+  <ellipse cx="34" cy="42" rx="6" ry="3.6" fill="#334155" stroke="#0f172a" stroke-width="1.5"/>
+  <ellipse cx="49" cy="42" rx="6" ry="3.6" fill="#334155" stroke="#0f172a" stroke-width="1.5"/>
+  <!-- Seed fastener (left, solid blue) -->
+  <rect x="14.5" y="18" width="7" height="23" rx="1.8" fill="url(#repBolt)" stroke="#1e3a8a" stroke-width="2"/>
+  <rect x="11" y="12" width="14" height="7" rx="2.2" fill="url(#repBolt)" stroke="#1e3a8a" stroke-width="2"/>
+  <!-- Replicated fasteners (middle & right, emerald green) -->
+  <rect x="30.5" y="21" width="7" height="20" rx="1.8" fill="url(#repGhost)" stroke="#065f46" stroke-width="2"/>
+  <rect x="27" y="15" width="14" height="7" rx="2.2" fill="url(#repGhost)" stroke="#065f46" stroke-width="2"/>
+  <rect x="45.5" y="21" width="7" height="20" rx="1.8" fill="url(#repGhost)" stroke="#065f46" stroke-width="2"/>
+  <rect x="42" y="15" width="14" height="7" rx="2.2" fill="url(#repGhost)" stroke="#065f46" stroke-width="2"/>
+  <!-- Replication arc arrows -->
+  <path d="M 19 9 Q 26 2 33 11" fill="none" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M 35 10 Q 42 3 48 11" fill="none" stroke="#f59e0b" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

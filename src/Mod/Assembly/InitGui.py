@@ -65,6 +65,7 @@ class AssemblyWorkbench(Workbench):
         import CommandInsertNewPart
         import CommandCreateJoint
         import CommandCreateSmartMate
+        import CommandReplicate
         import CommandInterference
         import CommandSolveAssembly
         import CommandExportASMT
@@ -85,6 +86,7 @@ class AssemblyWorkbench(Workbench):
         cmdList = [
             "Assembly_CreateAssembly",
             "Assembly_Insert",
+            "Assembly_Replicate",
             "Part_LinkArrays",
             "Assembly_SolveAssembly",
             "Assembly_InterferenceDetection",
@@ -134,7 +136,7 @@ class AssemblyWorkbench(Workbench):
         # update the translation engine
         FreeCADGui.updateLocale()
 
-        # Enable SolidWorks-style floating Quick Mate toolbar on 2-component selection
+        # Enable floating Quick Mate toolbar on 2-component selection
         import CommandCreateSmartMate
 
         CommandCreateSmartMate.install_quick_mate_observer()
@@ -167,6 +169,7 @@ class AssemblyWorkbench(Workbench):
                         "",
                         [
                             "Assembly_SmartMate",
+                            "Assembly_Replicate",
                             "Assembly_ViewMates",
                             "Assembly_ToggleGrounded",
                             "Assembly_SelectJointsOfComponent",

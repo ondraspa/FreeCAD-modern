@@ -68,7 +68,7 @@ class TestSmartMateAndInterference(unittest.TestCase):
 
         default, compat = CommandCreateSmartMate.infer_mate_modes("point", "plane")
         self.assertEqual(default, "Coincident")
-        self.assertEqual(compat, ["Coincident", "Distance"])
+        self.assertEqual(compat, ["Coincident", "Fastened", "Distance"])
 
         jtype, props = CommandCreateSmartMate.mate_mode_to_joint_spec(
             "Concentric", lock_rotation=False

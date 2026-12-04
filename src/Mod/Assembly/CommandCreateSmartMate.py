@@ -23,6 +23,8 @@
 
 """SolidWorks-style unified Smart Mate PropertyManager and Quick Mate floating popup."""
 
+import math
+
 import FreeCAD as App
 import Part
 
@@ -31,6 +33,7 @@ from PySide.QtCore import QT_TRANSLATE_NOOP
 if App.GuiUp:
     import FreeCADGui as Gui
     from PySide import QtCore, QtGui, QtWidgets
+    from pivy import coin
 
 import JointObject
 import UtilsAssembly
@@ -40,6 +43,7 @@ translate = App.Qt.translate
 SMART_MATE_MODES = [
     "Coincident",
     "Concentric",
+    "Fastened",
     "Parallel",
     "Perpendicular",
     "Tangent",
@@ -50,6 +54,7 @@ SMART_MATE_MODES = [
 MATE_MODE_ICONS = {
     "Coincident": "Assembly_CreateJointPlanar",
     "Concentric": "Assembly_CreateJointCylindrical",
+    "Fastened": "Assembly_CreateJointFixed",
     "Parallel": "Assembly_CreateJointParallel",
     "Perpendicular": "Assembly_CreateJointPerpendicular",
     "Tangent": "Assembly_CreateJointTangent",
@@ -134,37 +139,62 @@ def infer_mate_modes(kind1, kind2):
     pair = tuple(sorted((kind1 or "unknown", kind2 or "unknown")))
 
     if pair == ("plane", "plane"):
-        return ("Coincident", ["Coincident", "Parallel", "Perpendicular", "Distance", "Angle"])
+        return (
+            "Coincident",
+            ["Coincident", "Fastened", "Parallel", "Perpendicular", "Distance", "Angle"],
+        )
 
     if pair == ("cylinder", "cylinder"):
         return (
             "Concentric",
-            ["Concentric", "Tangent", "Parallel", "Perpendicular", "Distance", "Angle"],
+            [
+                "Concentric",
+                "Fastened",
+                "Tangent",
+                "Parallel",
+                "Perpendicular",
+                "Distance",
+                "Angle",
+            ],
         )
 
     if pair == ("cylinder", "plane"):
-        return ("Tangent", ["Tangent", "Parallel", "Perpendicular", "Distance", "Angle"])
+        return (
+            "Tangent",
+            ["Tangent", "Fastened", "Parallel", "Perpendicular", "Distance", "Angle"],
+        )
 
     if pair in {("cylinder", "line"), ("line", "line")}:
-        return ("Concentric", ["Concentric", "Parallel", "Perpendicular", "Distance", "Angle"])
+        return (
+            "Concentric",
+            ["Concentric", "Fastened", "Parallel", "Perpendicular", "Distance", "Angle"],
+        )
 
     if pair == ("line", "plane"):
-        return ("Coincident", ["Coincident", "Parallel", "Perpendicular", "Distance", "Angle"])
+        return (
+            "Coincident",
+            ["Coincident", "Fastened", "Parallel", "Perpendicular", "Distance", "Angle"],
+        )
 
     if pair == ("point", "point"):
-        return ("Coincident", ["Coincident", "Distance"])
+        return ("Coincident", ["Coincident", "Fastened", "Distance"])
 
     if "point" in pair:
-        return ("Coincident", ["Coincident", "Distance"])
+        return ("Coincident", ["Coincident", "Fastened", "Distance"])
 
     if "sphere" in pair:
-        return ("Tangent", ["Tangent", "Concentric", "Distance"])
+        return ("Tangent", ["Tangent", "Concentric", "Fastened", "Distance"])
 
-    return ("Coincident", ["Coincident", "Parallel", "Perpendicular", "Distance", "Angle"])
+    return (
+        "Coincident",
+        ["Coincident", "Fastened", "Parallel", "Perpendicular", "Distance", "Angle"],
+    )
 
 
 def mate_mode_to_joint_spec(mode, lock_rotation=False, distance=0.0, angle=0.0):
-    """Translate a SolidWorks-style mate mode into native Assembly JointType and properties."""
+    """Translate a Smart Mate mode into native Assembly JointType and properties."""
+    if mode == "Fastened":
+        return ("Fixed", {})
     if mode == "Coincident":
         return ("Distance", {"Distance": 0.0})
     if mode == "Tangent":
@@ -180,6 +210,100 @@ def mate_mode_to_joint_spec(mode, lock_rotation=False, distance=0.0, angle=0.0):
     if mode == "Angle":
         return ("Angle", {"Angle": float(angle)})
     return ("Distance", {"Distance": 0.0})
+
+
+def compute_mate_connector_world_placement(assembly, ref):
+    """Compute the world-space App.Placement for a Mate Connector triad at ``ref``.
+
+    Works headlessly for planar faces, circular edges, cylindrical faces, linear
+    edges, vertices, and component origins.
+    """
+    if not ref or len(ref) < 2 or ref[0] is None:
+        return None
+    subs = list(ref[1]) if ref[1] else []
+    if not subs:
+        return None
+    norm_ref = [ref[0], [subs[0], subs[1] if len(subs) >= 2 else subs[0]]]
+    try:
+        local_plc = UtilsAssembly.findPlacement(norm_ref, ignoreVertex=False)
+        world_plc = UtilsAssembly.getJcsGlobalPlc(local_plc, norm_ref)
+        return world_plc
+    except Exception:
+        return None
+
+
+def _is_assembly_object(obj):
+    return obj is not None and obj.isDerivedFrom("Assembly::AssemblyObject")
+
+
+def flip_mate_z(joint, assembly=None):
+    """Flip the Z-axis alignment of a mate joint and re-solve the assembly."""
+    if joint is None or not hasattr(joint, "Proxy") or joint.Proxy is None:
+        return False
+
+    asm = assembly if assembly is not None else joint.Proxy.getAssembly(joint)
+    joint.Proxy.flipOnePart(joint)
+    if _is_assembly_object(asm):
+        asm.solve()
+    if hasattr(joint.Proxy, "redrawJointPlacements"):
+        joint.Proxy.redrawJointPlacements(joint)
+    return True
+
+
+def rotate_mate_90(joint, assembly=None, degrees=90.0):
+    """Rotate a mate around its connector Z-axis by ``degrees`` (default +90°) and solve."""
+    if joint is None or not hasattr(joint, "Proxy") or joint.Proxy is None:
+        return False
+
+    asm = assembly if assembly is not None else joint.Proxy.getAssembly(joint)
+    step = float(degrees)
+
+    if hasattr(joint, "Offset2"):
+        off2 = App.Placement(joint.Offset2)
+        UtilsAssembly.applyRotationToPlacement(off2, step)
+        joint.Offset2 = off2
+
+    # For joint types outside JointUsingPreSolve (e.g., Distance/Parallel where
+    # Z-rotation is free), also rotate the movable component around the global
+    # mate Z-axis so the user gets immediate visual + geometric 90° feedback.
+    if getattr(joint, "JointType", "") not in JointObject.JointUsingPreSolve:
+        part1 = UtilsAssembly.getMovingPart(joint.Reference1)
+        part2 = UtilsAssembly.getMovingPart(joint.Reference2)
+        is_asm = _is_assembly_object(asm)
+        moving_part = None
+        if is_asm and part1 and part2:
+            joint.Suppressed = True
+            p1_conn = asm.isPartConnected(part1)
+            p2_conn = asm.isPartConnected(part2)
+            joint.Suppressed = False
+            if not p2_conn:
+                moving_part = part2
+            elif not p1_conn:
+                moving_part = part1
+        elif part2:
+            moving_part = part2
+
+        if moving_part is not None and hasattr(moving_part, "Placement"):
+            jcs1_world = UtilsAssembly.getJcsGlobalPlc(joint.Placement1, joint.Reference1)
+            origin = jcs1_world.Base
+            z_axis = jcs1_world.Rotation.multVec(App.Vector(0, 0, 1))
+            if z_axis.Length > 1e-9:
+                t_to_origin = App.Placement(-origin, App.Rotation())
+                t_rot = App.Placement(App.Vector(), App.Rotation(z_axis, step))
+                t_back = App.Placement(origin, App.Rotation())
+                delta = t_back * t_rot * t_to_origin
+                parts_to_move = [moving_part]
+                if is_asm:
+                    parts_to_move = parts_to_move + asm.getDownstreamParts(moving_part, joint)
+                for part in parts_to_move:
+                    if hasattr(part, "Placement"):
+                        part.Placement = delta * part.Placement
+
+    if _is_assembly_object(asm):
+        asm.solve()
+    if hasattr(joint.Proxy, "redrawJointPlacements"):
+        joint.Proxy.redrawJointPlacements(joint)
+    return True
 
 
 def _friendly_ref_label(ref):
@@ -202,7 +326,7 @@ def create_smart_mate(
     flip=False,
     solve=True,
 ):
-    """Create a native FreeCAD Assembly Joint from a SolidWorks-style Smart Mate specification.
+    """Create a native FreeCAD Assembly Joint from a Smart Mate specification.
 
     Callable headlessly without GUI for scripting and unit tests.
     """
@@ -237,7 +361,7 @@ def create_smart_mate(
     if flip:
         joint.Proxy.flipOnePart(joint)
 
-    if solve and assembly.Type == "Assembly":
+    if solve and _is_assembly_object(assembly):
         assembly.solve()
 
     return joint
@@ -269,8 +393,209 @@ def _extract_two_component_refs(assembly, selection):
 
 if App.GuiUp:
 
+    class _MateConnectorTriadOverlay:
+        """Unpickable Coin3D RGB Mate Connector triad following hovered geometry."""
+
+        def __init__(self, view):
+            self._view = view
+            self._scene_graph = None
+            self._switch = None
+            self._transform = None
+            self._disk_material = None
+            self._ring_color = None
+            self._visible = False
+            self._locked = False
+            self._last_placement = None
+            self._attach()
+
+        def _make_axis(self, start, end, rgb, line_width=3.5, cone_tip=False):
+            sep = coin.SoSeparator()
+
+            style = coin.SoDrawStyle()
+            style.style = coin.SoDrawStyle.LINES
+            style.lineWidth = line_width
+            sep.addChild(style)
+
+            color = coin.SoBaseColor()
+            color.rgb.setValue(rgb[0], rgb[1], rgb[2])
+            sep.addChild(color)
+
+            coords = coin.SoCoordinate3()
+            coords.point.setValues(0, [start, end])
+            sep.addChild(coords)
+
+            line = coin.SoLineSet()
+            line.numVertices.setValue(2)
+            sep.addChild(line)
+
+            if cone_tip:
+                tip_sep = coin.SoSeparator()
+                tip_style = coin.SoDrawStyle()
+                tip_style.style = coin.SoDrawStyle.FILLED
+                tip_sep.addChild(tip_style)
+
+                tip_mat = coin.SoMaterial()
+                tip_mat.diffuseColor.setValue(rgb[0], rgb[1], rgb[2])
+                tip_mat.emissiveColor.setValue(rgb[0] * 0.45, rgb[1] * 0.45, rgb[2] * 0.45)
+                tip_sep.addChild(tip_mat)
+
+                tip_xf = coin.SoTransform()
+                tip_xf.translation.setValue(end[0], end[1], end[2])
+                # SoCone points along +Y by default -> rotate +90° around +X to point along +Z
+                tip_xf.rotation.setValue(coin.SbVec3f(1.0, 0.0, 0.0), math.pi * 0.5)
+                tip_sep.addChild(tip_xf)
+
+                cone = coin.SoCone()
+                cone.bottomRadius.setValue(0.11)
+                cone.height.setValue(0.28)
+                tip_sep.addChild(cone)
+                sep.addChild(tip_sep)
+
+            return sep
+
+        def _make_base_disk(self, radius=0.42, segments=28):
+            disk_sep = coin.SoSeparator()
+
+            pts = []
+            for idx in range(segments):
+                ang = (float(idx) / segments) * 2.0 * math.pi
+                pts.append((math.cos(ang) * radius, math.sin(ang) * radius, 0.0))
+
+            # Translucent fill disc
+            fill_sep = coin.SoSeparator()
+            fill_style = coin.SoDrawStyle()
+            fill_style.style = coin.SoDrawStyle.FILLED
+            fill_sep.addChild(fill_style)
+
+            self._disk_material = coin.SoMaterial()
+            self._disk_material.diffuseColor.setValue(0.22, 0.74, 0.97)
+            self._disk_material.emissiveColor.setValue(0.10, 0.38, 0.55)
+            self._disk_material.transparency.setValue(0.45)
+            fill_sep.addChild(self._disk_material)
+
+            fill_coords = coin.SoCoordinate3()
+            fill_coords.point.setValues(0, pts)
+            fill_sep.addChild(fill_coords)
+
+            face = coin.SoFaceSet()
+            face.numVertices.setValue(segments)
+            fill_sep.addChild(face)
+            disk_sep.addChild(fill_sep)
+
+            # Crisp circular perimeter ring
+            ring_sep = coin.SoSeparator()
+            ring_style = coin.SoDrawStyle()
+            ring_style.style = coin.SoDrawStyle.LINES
+            ring_style.lineWidth = 2.0
+            ring_sep.addChild(ring_style)
+
+            self._ring_color = coin.SoBaseColor()
+            self._ring_color.rgb.setValue(0.22, 0.74, 0.97)
+            ring_sep.addChild(self._ring_color)
+
+            ring_coords = coin.SoCoordinate3()
+            ring_coords.point.setValues(0, pts + [pts[0]])
+            ring_sep.addChild(ring_coords)
+
+            ring_line = coin.SoLineSet()
+            ring_line.numVertices.setValue(segments + 1)
+            ring_sep.addChild(ring_line)
+            disk_sep.addChild(ring_sep)
+
+            return disk_sep
+
+        def _attach(self):
+            if self._view is None:
+                return
+            try:
+                sg = self._view.getSceneGraph()
+            except Exception:
+                return
+            if sg is None:
+                return
+
+            self._scene_graph = sg
+            self._switch = coin.SoSwitch()
+            self._switch.whichChild = coin.SO_SWITCH_NONE
+
+            anno = coin.SoAnnotation()
+            pick = coin.SoPickStyle()
+            pick.style.setValue(coin.SoPickStyle.UNPICKABLE)
+            anno.addChild(pick)
+
+            self._transform = coin.SoTransform()
+            anno.addChild(self._transform)
+
+            shape_sep = coin.SoSeparator()
+            shape_sep.addChild(self._make_base_disk())
+            # X = red, Y = green, Z = blue (with directional cone tip)
+            shape_sep.addChild(self._make_axis((0.0, 0.0, 0.0), (0.95, 0.0, 0.0), (0.94, 0.27, 0.27)))
+            shape_sep.addChild(self._make_axis((0.0, 0.0, 0.0), (0.0, 0.95, 0.0), (0.13, 0.77, 0.37)))
+            shape_sep.addChild(
+                self._make_axis(
+                    (0.0, 0.0, 0.0), (0.0, 0.0, 1.25), (0.23, 0.51, 0.96), line_width=4.0, cone_tip=True
+                )
+            )
+
+            scale = coin.SoType.fromName("SoShapeScale").createInstance()
+            scale.setPart("shape", shape_sep)
+            scale.scaleFactor = 46.0
+            anno.addChild(scale)
+
+            self._switch.addChild(anno)
+            sg.addChild(self._switch)
+
+        def show(self, placement, locked=False):
+            if self._switch is None or placement is None:
+                return
+            t = placement.Base
+            q = placement.Rotation.Q
+            self._transform.translation.setValue(t.x, t.y, t.z)
+            self._transform.rotation.setValue(q[0], q[1], q[2], q[3])
+            if locked:
+                self._disk_material.diffuseColor.setValue(0.96, 0.62, 0.04)
+                self._disk_material.emissiveColor.setValue(0.45, 0.28, 0.02)
+                self._ring_color.rgb.setValue(0.98, 0.75, 0.14)
+            else:
+                self._disk_material.diffuseColor.setValue(0.22, 0.74, 0.97)
+                self._disk_material.emissiveColor.setValue(0.10, 0.38, 0.55)
+                self._ring_color.rgb.setValue(0.22, 0.74, 0.97)
+            self._switch.whichChild = coin.SO_SWITCH_ALL
+            self._visible = True
+            self._locked = bool(locked)
+            self._last_placement = App.Placement(placement)
+
+        def hide(self):
+            if self._switch is not None:
+                self._switch.whichChild = coin.SO_SWITCH_NONE
+            self._visible = False
+            self._locked = False
+
+        @property
+        def visible(self):
+            return self._visible
+
+        @property
+        def locked(self):
+            return self._locked
+
+        @property
+        def last_placement(self):
+            return self._last_placement
+
+        def detach(self):
+            if self._scene_graph is not None and self._switch is not None:
+                try:
+                    self._scene_graph.removeChild(self._switch)
+                except Exception:
+                    pass
+            self._scene_graph = None
+            self._switch = None
+            self._visible = False
+            self._locked = False
+
     class TaskAssemblySmartMate(QtCore.QObject):
-        """SolidWorks-style continuous Mate PropertyManager."""
+        """Continuous Smart Mate task panel with live Hover Mate Connector triad."""
 
         def __init__(self, initial_refs=None, initial_mode=None):
             super().__init__()
@@ -304,6 +629,16 @@ if App.GuiUp:
             self.transaction_open = False
             self._updating_ui = False
 
+            # Live Hover Mate Connector Triad + Shift-to-Lock state
+            self._presel_ref = None
+            self._snapped_presel_ref = None
+            self._locked_face_ref = None
+            self._locked_plane_origin = None
+            self._locked_plane_normal = None
+            self._triad_overlay = _MateConnectorTriadOverlay(self.view)
+            self._cb_move = None
+            self._cb_key = None
+
             self._build_ui()
 
             UtilsAssembly.setJointsPickableState(self.doc, False)
@@ -314,6 +649,14 @@ if App.GuiUp:
             Gui.Selection.addObserver(self, Gui.Selection.ResolveMode.NoResolve)
             Gui.Selection.setSelectionStyle(Gui.Selection.SelectionStyle.GreedySelection)
 
+            if self.view is not None:
+                try:
+                    self._cb_move = self.view.addEventCallback("SoLocation2Event", self._on_mouse_move)
+                    self._cb_key = self.view.addEventCallback("SoKeyboardEvent", self._on_key_event)
+                except Exception:
+                    self._cb_move = None
+                    self._cb_key = None
+
             if initial_refs and len(initial_refs) == 2:
                 self.refs = list(initial_refs)
                 self._sync_from_refs(preferred_mode=initial_mode)
@@ -322,6 +665,7 @@ if App.GuiUp:
 
         def _build_ui(self):
             self.form = QtWidgets.QWidget()
+            self.form.setObjectName("AssemblySmartMateForm")
             self.form.setWindowTitle(translate("Assembly", "Mate"))
             root = QtWidgets.QVBoxLayout(self.form)
             root.setContentsMargins(6, 6, 6, 6)
@@ -332,15 +676,15 @@ if App.GuiUp:
             sel_layout = QtWidgets.QVBoxLayout(sel_group)
             sel_layout.setSpacing(4)
 
-            hint = QtWidgets.QLabel(
+            self.hint_label = QtWidgets.QLabel(
                 translate(
                     "Assembly",
-                    "Click two faces, edges, or vertices on separate components.",
+                    "Hover geometry for Mate Connector triad. Hold Shift to lock onto a face.",
                 ),
                 sel_group,
             )
-            hint.setWordWrap(True)
-            sel_layout.addWidget(hint)
+            self.hint_label.setWordWrap(True)
+            sel_layout.addWidget(self.hint_label)
 
             self.ref_list = QtWidgets.QListWidget(sel_group)
             self.ref_list.setMaximumHeight(68)
@@ -354,7 +698,7 @@ if App.GuiUp:
             sel_layout.addLayout(sel_btn_row)
             root.addWidget(sel_group)
 
-            # 2. Standard Mates grid
+            # 2. Standard Mates grid (4x2 including 1-click Fastened)
             mates_group = QtWidgets.QGroupBox(translate("Assembly", "Standard Mates"), self.form)
             mates_grid = QtWidgets.QGridLayout(mates_group)
             mates_grid.setSpacing(4)
@@ -365,12 +709,17 @@ if App.GuiUp:
 
             for idx, mode in enumerate(SMART_MATE_MODES):
                 btn = QtWidgets.QToolButton(mates_group)
+                btn.setObjectName(f"SmartMateMode_{mode}")
                 btn.setCheckable(True)
                 btn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
                 btn.setSizePolicy(
                     QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Preferred
                 )
                 btn.setText(translate("Assembly", mode))
+                if mode == "Fastened":
+                    btn.setToolTip(translate("Assembly", "Fastened (Lock All 6 DoFs)"))
+                else:
+                    btn.setToolTip(translate("Assembly", "%1 Mate").replace("%1", mode))
                 icon_name = MATE_MODE_ICONS.get(mode, "Assembly_SmartMate")
                 btn.setIcon(Gui.getIcon(icon_name))
                 btn.setIconSize(QtCore.QSize(20, 20))
@@ -381,7 +730,7 @@ if App.GuiUp:
 
             root.addWidget(mates_group)
 
-            # 3. Options (Distance / Angle / Lock Rotation / Flip Alignment)
+            # 3. Options (Distance / Angle / Lock Rotation / Flip Z / Rotate 90°)
             opts_group = QtWidgets.QGroupBox(translate("Assembly", "Mate Options"), self.form)
             opts_form = QtWidgets.QFormLayout(opts_group)
             opts_form.setSpacing(6)
@@ -410,15 +759,28 @@ if App.GuiUp:
             self.lock_rot_check.toggled.connect(self.onLockRotationToggled)
             opts_form.addRow(self.lock_rot_check)
 
-            self.flip_btn = QtWidgets.QPushButton(
-                translate("Assembly", "Flip Mate Alignment"), opts_group
-            )
+            orient_row = QtWidgets.QHBoxLayout()
+            orient_row.setSpacing(6)
+            self.flip_btn = QtWidgets.QPushButton(translate("Assembly", "Flip Z"), opts_group)
+            self.flip_btn.setObjectName("SmartMateFlipZButton")
+            self.flip_btn.setToolTip(translate("Assembly", "Flip Mate Z-Axis Alignment"))
             self.flip_btn.clicked.connect(self.onFlipClicked)
-            opts_form.addRow(self.flip_btn)
+            orient_row.addWidget(self.flip_btn)
+
+            self.rotate90_btn = QtWidgets.QPushButton(
+                translate("Assembly", "Rotate 90°"), opts_group
+            )
+            self.rotate90_btn.setObjectName("SmartMateRotate90Button")
+            self.rotate90_btn.setToolTip(
+                translate("Assembly", "Rotate mate +90° around the connector Z-axis")
+            )
+            self.rotate90_btn.clicked.connect(self.onRotate90Clicked)
+            orient_row.addWidget(self.rotate90_btn)
+            opts_form.addRow(orient_row)
 
             root.addWidget(opts_group)
 
-            # 4. Continuous Add & Next button (SolidWorks green checkmark workflow)
+            # 4. Continuous Add & Continue button
             self.add_next_btn = QtWidgets.QPushButton(
                 translate("Assembly", "Add Mate && Continue"), self.form
             )
@@ -442,9 +804,114 @@ if App.GuiUp:
                 self.refs = refs
                 self._sync_from_refs(preferred_mode=preferred_mode)
 
-        def addSelection(self, doc_name, obj_name, sub_name, pnt):
-            if not sub_name or doc_name != self.doc.Name:
+        def _is_shift_held(self):
+            return bool(QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.ShiftModifier)
+
+        def _lock_current_planar_face(self):
+            if self._presel_ref is None:
+                return False
+            if classify_mate_entity(self._presel_ref) != "plane":
+                return False
+            world_plc = compute_mate_connector_world_placement(self.assembly, self._presel_ref)
+            if world_plc is None:
+                return False
+            self._locked_face_ref = [
+                self._presel_ref[0],
+                [self._presel_ref[1][0], self._presel_ref[1][0]],
+            ]
+            self._locked_plane_origin = App.Vector(world_plc.Base)
+            self._locked_plane_normal = world_plc.Rotation.multVec(App.Vector(0, 0, 1))
+            if self._locked_plane_normal.Length > 1e-9:
+                self._locked_plane_normal.normalize()
+            self.hint_label.setText(
+                translate("Assembly", "Face locked (Shift) — snapping connector to points on face.")
+            )
+            return True
+
+        def _unlock_face(self):
+            if self._locked_face_ref is not None:
+                self._locked_face_ref = None
+                self._locked_plane_origin = None
+                self._locked_plane_normal = None
+                self.hint_label.setText(
+                    translate(
+                        "Assembly",
+                        "Hover geometry for Mate Connector triad. Hold Shift to lock onto a face.",
+                    )
+                )
+
+        def _project_cursor_to_locked_plane(self, cursor_pos):
+            if (
+                self.view is None
+                or self._locked_plane_origin is None
+                or self._locked_plane_normal is None
+            ):
+                return None
+            try:
+                p_focal = self.view.getPoint(*cursor_pos)
+                cam = self.view.getCameraNode()
+                if cam is not None and cam.getTypeId().getName() == "PerspectiveCamera":
+                    cam_v = cam.position.getValue()
+                    cam_pos = App.Vector(cam_v[0], cam_v[1], cam_v[2])
+                    ray_dir = p_focal - cam_pos
+                else:
+                    ray_dir = self.view.getViewDirection()
+                denom = ray_dir.dot(self._locked_plane_normal)
+                if abs(denom) < 1e-7:
+                    return None
+                t = (self._locked_plane_origin - p_focal).dot(self._locked_plane_normal) / denom
+                return p_focal + ray_dir * t
+            except Exception:
+                return None
+
+        def _update_hover_triad(self, world_pt=None):
+            if self._triad_overlay is None:
                 return
+
+            active_ref = self._locked_face_ref or self._presel_ref
+            if active_ref is None:
+                self._snapped_presel_ref = None
+                self._triad_overlay.hide()
+                return
+
+            # Hide triad when hovering the same component as the first already-picked entity
+            if len(self.refs) == 1 and UtilsAssembly.getMovingPart(
+                active_ref
+            ) == UtilsAssembly.getMovingPart(self.refs[0]):
+                self._snapped_presel_ref = None
+                self._triad_overlay.hide()
+                return
+
+            snapped_ref = [active_ref[0], [active_ref[1][0], active_ref[1][0]]]
+            if world_pt is not None:
+                try:
+                    vtx_name = UtilsAssembly.findElementClosestVertex(snapped_ref, world_pt)
+                    if vtx_name:
+                        snapped_ref = UtilsAssembly.addVertexToReference(
+                            [active_ref[0], [active_ref[1][0]]], vtx_name
+                        )
+                except Exception:
+                    pass
+
+            world_plc = compute_mate_connector_world_placement(self.assembly, snapped_ref)
+            if world_plc is None:
+                self._snapped_presel_ref = None
+                self._triad_overlay.hide()
+                return
+
+            self._snapped_presel_ref = snapped_ref
+            self._triad_overlay.show(world_plc, locked=self._locked_face_ref is not None)
+
+        def setPreselection(self, doc_name, obj_name, sub_name):
+            if doc_name != self.doc.Name or not sub_name:
+                if not self._locked_face_ref:
+                    self._presel_ref = None
+                    self._update_hover_triad()
+                return
+
+            if self._locked_face_ref is not None and self._is_shift_held():
+                return
+
             obj = self.doc.getObject(obj_name)
             if obj is None:
                 return
@@ -452,23 +919,121 @@ if App.GuiUp:
                 self.assembly, obj, sub_name
             )
             if moving_part is None:
+                if not self._locked_face_ref:
+                    self._presel_ref = None
+                    self._update_hover_triad()
                 return
+
+            self._presel_ref = [moving_part, [new_sub, new_sub]]
+            self._update_hover_triad()
+
+        def removePreselection(self, doc_name, obj_name, sub_name):
+            if self._locked_face_ref is not None and self._is_shift_held():
+                return
+            self._presel_ref = None
+            self._update_hover_triad()
+
+        def _on_key_event(self, info):
+            key = info.get("Key", "")
+            state = info.get("State", "")
+            if key in ("SHIFT", "LEFT_SHIFT", "RIGHT_SHIFT"):
+                if state == "DOWN":
+                    if self._locked_face_ref is None and self._presel_ref is not None:
+                        if self._lock_current_planar_face():
+                            self._update_hover_triad()
+                elif state == "UP":
+                    self._unlock_face()
+                    self._update_hover_triad()
+
+        def _on_mouse_move(self, info):
+            if self.view is None:
+                return
+            shift_down = self._is_shift_held()
+            if shift_down:
+                if self._locked_face_ref is None and self._presel_ref is not None:
+                    self._lock_current_planar_face()
+            else:
+                if self._locked_face_ref is not None:
+                    self._unlock_face()
+
+            if self._locked_face_ref is not None:
+                cursor_pos = self.view.getCursorPos()
+                world_pt = self._project_cursor_to_locked_plane(cursor_pos)
+                self._update_hover_triad(world_pt)
+                return
+
+            if self._presel_ref is None:
+                if self._triad_overlay is not None:
+                    self._triad_overlay.hide()
+                return
+
+            cursor_pos = self.view.getCursorPos()
+            cursor_info = self.view.getObjectInfo(cursor_pos)
+            world_pt = None
+            if cursor_info and "x" in cursor_info:
+                world_pt = App.Vector(cursor_info["x"], cursor_info["y"], cursor_info["z"])
+            self._update_hover_triad(world_pt)
+
+        def addSelection(self, doc_name, obj_name, sub_name, pnt):
+            if not sub_name or doc_name != self.doc.Name:
+                return
+
+            if self._locked_face_ref is not None and self._snapped_presel_ref is not None:
+                ref = [
+                    self._snapped_presel_ref[0],
+                    list(self._snapped_presel_ref[1]),
+                ]
+                moving_part = UtilsAssembly.getMovingPart(ref)
+            else:
+                obj = self.doc.getObject(obj_name)
+                if obj is None:
+                    return
+                moving_part, new_sub = UtilsAssembly.getComponentReference(
+                    self.assembly, obj, sub_name
+                )
+                if moving_part is None:
+                    return
+                ref = [moving_part, [new_sub, new_sub]]
+                if (
+                    self._snapped_presel_ref is not None
+                    and self._snapped_presel_ref[0] == moving_part
+                    and self._snapped_presel_ref[1]
+                    and self._snapped_presel_ref[1][0] == new_sub
+                ):
+                    ref = [
+                        self._snapped_presel_ref[0],
+                        list(self._snapped_presel_ref[1]),
+                    ]
+                elif pnt and (abs(pnt[0]) > 1e-9 or abs(pnt[1]) > 1e-9 or abs(pnt[2]) > 1e-9):
+                    try:
+                        vtx_name = UtilsAssembly.findElementClosestVertex(
+                            ref, App.Vector(pnt[0], pnt[1], pnt[2])
+                        )
+                        if vtx_name:
+                            ref = UtilsAssembly.addVertexToReference(
+                                [moving_part, [new_sub]], vtx_name
+                            )
+                    except Exception:
+                        pass
 
             if len(self.refs) >= 2:
                 # Replace second selection if user keeps picking
                 if moving_part == UtilsAssembly.getMovingPart(self.refs[0]):
                     return
-                self.refs[1] = [moving_part, [new_sub, new_sub]]
+                self.refs[1] = ref
             elif len(self.refs) == 1:
                 if moving_part == UtilsAssembly.getMovingPart(self.refs[0]):
                     self.status_label.setText(
                         translate("Assembly", "Pick a second entity on a different component.")
                     )
                     return
-                self.refs.append([moving_part, [new_sub, new_sub]])
+                self.refs.append(ref)
             else:
-                self.refs.append([moving_part, [new_sub, new_sub]])
+                self.refs.append(ref)
 
+            self._unlock_face()
+            if len(self.refs) >= 2 and self._triad_overlay is not None:
+                self._triad_overlay.hide()
             self._sync_from_refs()
 
         def _refresh_ref_list(self):
@@ -481,14 +1046,16 @@ if App.GuiUp:
             is_angle = self.current_mode == "Angle"
             is_conc = self.current_mode == "Concentric"
             has_pair = len(self.refs) == 2
+            has_joint = has_pair and self.joint is not None
 
             self.distance_label.setVisible(is_dist)
             self.distance_spin.setVisible(is_dist)
             self.angle_label.setVisible(is_angle)
             self.angle_spin.setVisible(is_angle)
             self.lock_rot_check.setVisible(is_conc)
-            self.flip_btn.setEnabled(has_pair and self.joint is not None)
-            self.add_next_btn.setEnabled(has_pair and self.joint is not None)
+            self.flip_btn.setEnabled(has_joint)
+            self.rotate90_btn.setEnabled(has_joint)
+            self.add_next_btn.setEnabled(has_joint)
 
             for mode, btn in self.mode_buttons.items():
                 btn.setEnabled(not has_pair or mode in self.compatible_modes)
@@ -615,10 +1182,16 @@ if App.GuiUp:
         def onFlipClicked(self):
             if self.joint is None:
                 return
-            self.joint.Proxy.flipOnePart(self.joint)
+            flip_mate_z(self.joint, self.assembly)
+
+        def onRotate90Clicked(self):
+            if self.joint is None:
+                return
+            rotate_mate_90(self.joint, self.assembly, degrees=90.0)
 
         def onClearSelection(self):
             self._abort_pending_joint()
+            self._unlock_face()
             self.refs.clear()
             self.current_mode = None
             Gui.Selection.clearSelection()
@@ -630,7 +1203,8 @@ if App.GuiUp:
                 return False
             self.joint.Visibility = False
             if self.activeType == "Assembly":
-                self.assembly.recompute(True)
+                self.doc.recompute()
+                self.assembly.solve()
             else:
                 self.doc.removeObject(self.joint.Name)
             gdoc = self._gui_doc()
@@ -668,6 +1242,23 @@ if App.GuiUp:
         def deactivate(self):
             global _active_smart_mate_task
             _active_smart_mate_task = None
+            self._unlock_face()
+            if self._triad_overlay is not None:
+                self._triad_overlay.detach()
+                self._triad_overlay = None
+            if self.view is not None:
+                if self._cb_move is not None:
+                    try:
+                        self.view.removeEventCallback("SoLocation2Event", self._cb_move)
+                    except Exception:
+                        pass
+                    self._cb_move = None
+                if self._cb_key is not None:
+                    try:
+                        self.view.removeEventCallback("SoKeyboardEvent", self._cb_key)
+                    except Exception:
+                        pass
+                    self._cb_key = None
             if self.activeType == "Assembly" and self.assembly:
                 self.assembly.clearUndo()
                 self.assembly.ViewObject.MoveOnlyPreselected = False
@@ -681,7 +1272,7 @@ if App.GuiUp:
                 Gui.Control.closeDialog()
 
     class QuickMatePopup(QtWidgets.QFrame):
-        """Floating SolidWorks-style Quick Mate pill toolbar shown when 2 component entities are selected."""
+        """Floating Quick Mate pill toolbar shown when 2 component entities are selected."""
 
         def __init__(self, parent=None):
             super().__init__(
@@ -707,15 +1298,27 @@ if App.GuiUp:
             self._layout.setSpacing(3)
             self._assembly = None
             self._refs = None
+            self._last_joint = None
+            self._adjust_mode = False
+            self._suppress_clear_hide = False
+
+        def _clear_widgets(self):
+            while self._layout.count():
+                item = self._layout.takeAt(0)
+                w = item.widget()
+                if w is not None:
+                    w.setObjectName("")
+                    w.setParent(None)
+                    w.deleteLater()
 
         def show_for_pair(self, assembly, refs):
             self._assembly = assembly
             self._refs = refs
+            self._last_joint = None
+            self._adjust_mode = False
+            self._suppress_clear_hide = False
 
-            while self._layout.count():
-                item = self._layout.takeAt(0)
-                if item.widget():
-                    item.widget().deleteLater()
+            self._clear_widgets()
 
             kind1 = classify_mate_entity(refs[0])
             kind2 = classify_mate_entity(refs[1])
@@ -727,12 +1330,16 @@ if App.GuiUp:
 
             for mode in compatible:
                 btn = QtWidgets.QToolButton(self)
+                btn.setObjectName(f"QuickMateBtn_{mode}")
                 btn.setAutoRaise(True)
                 btn.setIcon(Gui.getIcon(MATE_MODE_ICONS.get(mode, "Assembly_SmartMate")))
                 btn.setIconSize(QtCore.QSize(20, 20))
-                btn.setToolTip(
-                    translate("Assembly", "%1 Mate (click to apply)").replace("%1", mode)
-                )
+                if mode == "Fastened":
+                    btn.setToolTip(translate("Assembly", "Fastened — Lock All 6 DoFs (click to apply)"))
+                else:
+                    btn.setToolTip(
+                        translate("Assembly", "%1 Mate (click to apply)").replace("%1", mode)
+                    )
                 if mode == default_mode:
                     btn.setProperty("defaultMate", True)
                 btn.clicked.connect(lambda _c=False, m=mode: self._apply_quick_mate(m))
@@ -750,32 +1357,120 @@ if App.GuiUp:
             self.move(cursor_pos.x() + 18, cursor_pos.y() - self.height() - 16)
             self.show()
 
+        def _show_post_mate_adjust_bar(self, mode, joint):
+            self._last_joint = joint
+            self._adjust_mode = True
+            self._clear_widgets()
+
+            badge = QtWidgets.QLabel(f"✓ {translate('Assembly', mode)}", self)
+            badge.setStyleSheet("font-weight: 600; padding: 0 4px;")
+            self._layout.addWidget(badge)
+
+            flip_btn = QtWidgets.QToolButton(self)
+            flip_btn.setObjectName("QuickMateFlipZButton")
+            flip_btn.setAutoRaise(True)
+            flip_btn.setText(translate("Assembly", "Flip Z"))
+            flip_btn.setToolTip(translate("Assembly", "Flip mate Z-axis alignment"))
+            flip_btn.clicked.connect(self._on_quick_flip_z)
+            self._layout.addWidget(flip_btn)
+
+            rot_btn = QtWidgets.QToolButton(self)
+            rot_btn.setObjectName("QuickMateRotate90Button")
+            rot_btn.setAutoRaise(True)
+            rot_btn.setText(translate("Assembly", "Rotate 90°"))
+            rot_btn.setToolTip(translate("Assembly", "Rotate mate +90° around Z-axis"))
+            rot_btn.clicked.connect(self._on_quick_rotate_90)
+            self._layout.addWidget(rot_btn)
+
+            done_btn = QtWidgets.QToolButton(self)
+            done_btn.setObjectName("QuickMateDoneButton")
+            done_btn.setAutoRaise(True)
+            done_btn.setText("✓")
+            done_btn.setToolTip(translate("Assembly", "Done"))
+            done_btn.clicked.connect(self.dismiss_adjust_bar)
+            self._layout.addWidget(done_btn)
+
+            self.adjustSize()
+            self.show()
+
+        def dismiss_adjust_bar(self):
+            self._adjust_mode = False
+            self._last_joint = None
+            self._suppress_clear_hide = False
+            self.hide()
+
+        def _on_quick_flip_z(self):
+            if self._last_joint is None or self._assembly is None:
+                return
+            gdoc = Gui.getDocument(self._assembly.Document.Name)
+            if gdoc is not None:
+                gdoc.openCommand("Flip Mate Z")
+            try:
+                flip_mate_z(self._last_joint, self._assembly)
+                self._assembly.recompute(True)
+                if gdoc is not None:
+                    gdoc.commitCommand()
+            except Exception as exc:
+                if gdoc is not None:
+                    gdoc.abortCommand()
+                App.Console.PrintError(f"Flip Mate Z failed: {exc}\n")
+
+        def _on_quick_rotate_90(self):
+            if self._last_joint is None or self._assembly is None:
+                return
+            gdoc = Gui.getDocument(self._assembly.Document.Name)
+            if gdoc is not None:
+                gdoc.openCommand("Rotate Mate 90°")
+            try:
+                rotate_mate_90(self._last_joint, self._assembly, degrees=90.0)
+                self._assembly.recompute(True)
+                if gdoc is not None:
+                    gdoc.commitCommand()
+            except Exception as exc:
+                if gdoc is not None:
+                    gdoc.abortCommand()
+                App.Console.PrintError(f"Rotate Mate 90° failed: {exc}\n")
+
         def _apply_quick_mate(self, mode):
             assembly = self._assembly
             refs = self._refs
-            self.hide()
             if assembly is None or not refs:
+                self.hide()
                 return
             if mode in ("Distance", "Angle"):
+                self.hide()
                 panel = TaskAssemblySmartMate(initial_refs=refs, initial_mode=mode)
                 Gui.Control.showDialog(panel)
                 return
             gdoc = Gui.getDocument(assembly.Document.Name)
             if gdoc is None:
+                self.hide()
                 return
             gdoc.openCommand(f"Quick Mate ({mode})")
+            created_joint = None
             try:
-                create_smart_mate(assembly, refs[0], refs[1], mode=mode, solve=True)
-                assembly.recompute(True)
+                created_joint = create_smart_mate(assembly, refs[0], refs[1], mode=mode, solve=True)
+                if assembly.Document is not None:
+                    assembly.Document.recompute()
+                assembly.solve()
                 gdoc.commitCommand()
             except Exception as exc:
                 gdoc.abortCommand()
                 App.Console.PrintError(f"Quick Mate failed: {exc}\n")
+                self.hide()
+                Gui.Selection.clearSelection()
+                return
+
+            self._suppress_clear_hide = True
             Gui.Selection.clearSelection()
+            if created_joint is not None:
+                self._show_post_mate_adjust_bar(mode, created_joint)
+            else:
+                self.hide()
 
         def _open_full_panel(self):
             refs = self._refs
-            self.hide()
+            self.dismiss_adjust_bar()
             panel = TaskAssemblySmartMate(initial_refs=refs)
             Gui.Control.showDialog(panel)
 
@@ -790,21 +1485,23 @@ if App.GuiUp:
                 if self.popup is None:
                     return
                 if _active_smart_mate_task is not None or JointObject.activeTask is not None:
-                    self.popup.hide()
+                    self.popup.dismiss_adjust_bar()
                     return
                 if Gui.Control.activeDialog():
-                    self.popup.hide()
+                    self.popup.dismiss_adjust_bar()
                     return
                 assembly = UtilsAssembly.activeAssembly()
                 if assembly is None:
-                    self.popup.hide()
+                    self.popup.dismiss_adjust_bar()
                     return
                 sel = Gui.Selection.getSelectionEx("*", 0)
                 refs = _extract_two_component_refs(assembly, sel) if sel else None
                 if refs:
                     self.popup.show_for_pair(assembly, refs)
+                elif self.popup._adjust_mode and not sel:
+                    return
                 else:
-                    self.popup.hide()
+                    self.popup.dismiss_adjust_bar()
             except RuntimeError:
                 self.popup = None
 
@@ -818,7 +1515,12 @@ if App.GuiUp:
             QtCore.QTimer.singleShot(0, self._refresh)
 
         def clearSelection(self, doc):
-            self.popup.hide()
+            if self.popup is None:
+                return
+            if self.popup._suppress_clear_hide:
+                self.popup._suppress_clear_hide = False
+                return
+            self.popup.dismiss_adjust_bar()
 
     def install_quick_mate_observer():
         global _quick_mate_observer
@@ -829,7 +1531,7 @@ if App.GuiUp:
     def remove_quick_mate_observer():
         global _quick_mate_observer
         if _quick_mate_observer is not None:
-            _quick_mate_observer.popup.hide()
+            _quick_mate_observer.popup.dismiss_adjust_bar()
             Gui.Selection.removeObserver(_quick_mate_observer)
             _quick_mate_observer.popup.deleteLater()
             _quick_mate_observer = None
@@ -842,9 +1544,11 @@ if App.GuiUp:
                 "Accel": "M",
                 "ToolTip": QT_TRANSLATE_NOOP(
                     "Assembly_SmartMate",
-                    "<p>Creates SolidWorks-style smart mates between two faces, edges, or vertices.</p>"
-                    "<p>Automatically infers Coincident, Concentric, Tangent, Parallel, Perpendicular, "
-                    "Distance, or Angle mates with live preview, alignment flip, and continuous chaining.</p>",
+                    "<p>Creates smart mates between two faces, edges, or vertices with a live "
+                    "hover Mate Connector triad.</p>"
+                    "<p>Automatically infers Coincident, Concentric, Fastened (Lock All), "
+                    "Tangent, Parallel, Perpendicular, Distance, or Angle mates with Flip Z, "
+                    "Rotate 90°, Shift-to-lock face snapping, and continuous chaining.</p>",
                 ),
                 "CmdType": "ForEdit",
             }
