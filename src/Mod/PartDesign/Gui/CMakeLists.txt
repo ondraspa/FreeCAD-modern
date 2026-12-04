@@ -222,8 +222,14 @@ SET(PartDesignGuiModule_SRCS
     CommandPrimitive.cpp
     CommandBody.cpp
     EnumFlags.h
+    Instant3DController.cpp
+    Instant3DController.h
+    Instant3DHelper.cpp
+    Instant3DHelper.h
     Resources/PartDesign.qrc
     PreCompiled.h
+    ShowFinalPreviewController.cpp
+    ShowFinalPreviewController.h
     SketchWorkflow.cpp
     SketchWorkflow.h
     StyleParameters.h

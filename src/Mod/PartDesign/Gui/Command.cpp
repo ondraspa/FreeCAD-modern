@@ -39,6 +39,7 @@
 #include <App/Origin.h>
 #include <App/Part.h>
 #include <Base/Tools.h>
+#include <Gui/Action.h>
 #include <Gui/Application.h>
 #include <Gui/Command.h>
 #include <Gui/CommandT.h>
@@ -62,7 +63,9 @@
 #include <Mod/PartDesign/App/PartDesignParameter.h>
 
 #include "DlgActiveBody.h"
+#include "Instant3DController.h"
 #include "ReferenceSelection.h"
+#include "ShowFinalPreviewController.h"
 #include "SketchWorkflow.h"
 #include "TaskFeaturePick.h"
 #include "Utils.h"
@@ -3037,6 +3040,98 @@ public:
 };
 
 //===========================================================================
+//===========================================================================
+// PartDesign_ToggleInstant3D
+//===========================================================================
+DEF_STD_CMD_AC(CmdPartDesignToggleInstant3D)
+
+CmdPartDesignToggleInstant3D::CmdPartDesignToggleInstant3D()
+    : Command("PartDesign_ToggleInstant3D")
+{
+    sAppModule = "PartDesign";
+    sGroup = "PartDesign";
+    sMenuText = QT_TR_NOOP("Instant3D");
+    sToolTipText = QT_TR_NOOP(
+        "Toggles direct 3D drag handles and clickable dimension callouts when selecting features"
+    );
+    sWhatsThis = "PartDesign_ToggleInstant3D";
+    sStatusTip = sToolTipText;
+    sPixmap = "PartDesign_Instant3D";
+}
+
+void CmdPartDesignToggleInstant3D::activated(int iMsg)
+{
+    PartDesignGui::Instant3DController::setEnabled(iMsg != 0);
+}
+
+Gui::Action* CmdPartDesignToggleInstant3D::createAction()
+{
+    Gui::Action* pcAction = Command::createAction();
+    pcAction->setCheckable(true);
+    pcAction->setChecked(PartDesignGui::Instant3DController::isEnabled());
+    return pcAction;
+}
+
+bool CmdPartDesignToggleInstant3D::isActive()
+{
+    if (_pcAction) {
+        const bool enabled = PartDesignGui::Instant3DController::isEnabled();
+        if (_pcAction->isChecked() != enabled) {
+            _pcAction->setChecked(enabled);
+        }
+    }
+    return hasActiveDocument();
+}
+
+//===========================================================================
+// PartDesign_ToggleShowFinal
+//===========================================================================
+DEF_STD_CMD_AC(CmdPartDesignToggleShowFinal)
+
+CmdPartDesignToggleShowFinal::CmdPartDesignToggleShowFinal()
+    : Command("PartDesign_ToggleShowFinal")
+{
+    sAppModule = "PartDesign";
+    sGroup = "PartDesign";
+    sMenuText = QT_TR_NOOP("Show Final");
+    sToolTipText = QT_TR_NOOP(
+        "Toggles a translucent ghost preview of the Body's final Tip shape while editing an earlier feature"
+    );
+    sWhatsThis = "PartDesign_ToggleShowFinal";
+    sStatusTip = sToolTipText;
+    sPixmap = "PartDesign_Body";
+    eType = ForEdit;
+}
+
+void CmdPartDesignToggleShowFinal::activated(int iMsg)
+{
+    if (auto* ctrl = PartDesignGui::ShowFinalPreviewController::instance()) {
+        ctrl->setGhostVisible(iMsg != 0);
+    }
+}
+
+Gui::Action* CmdPartDesignToggleShowFinal::createAction()
+{
+    Gui::Action* pcAction = Command::createAction();
+    pcAction->setCheckable(true);
+    pcAction->setChecked(false);
+    return pcAction;
+}
+
+bool CmdPartDesignToggleShowFinal::isActive()
+{
+    auto* ctrl = PartDesignGui::ShowFinalPreviewController::instance();
+    const bool active = ctrl && ctrl->isMidTreeEditActive();
+    if (_pcAction) {
+        const bool shown = active && ctrl->isGhostVisible();
+        if (_pcAction->isChecked() != shown) {
+            _pcAction->setChecked(shown);
+        }
+    }
+    return active;
+}
+
+//===========================================================================
 // Initialization
 //===========================================================================
 
@@ -3047,6 +3142,8 @@ void CreatePartDesignCommands()
     rcCmdMgr.addCommand(new CmdPartDesignShapeBinder());
     rcCmdMgr.addCommand(new CmdPartDesignSubShapeBinder());
     rcCmdMgr.addCommand(new CmdPartDesignClone());
+    rcCmdMgr.addCommand(new CmdPartDesignToggleInstant3D());
+    rcCmdMgr.addCommand(new CmdPartDesignToggleShowFinal());
     rcCmdMgr.addCommand(new CmdPartDesignPlane());
     rcCmdMgr.addCommand(new CmdPartDesignLine());
     rcCmdMgr.addCommand(new CmdPartDesignPoint());

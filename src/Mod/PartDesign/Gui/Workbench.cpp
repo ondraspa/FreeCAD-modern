@@ -464,6 +464,7 @@ Gui::MenuItem* Workbench::setupMenuBar() const
           << "PartDesign_ShapeBinder"
           << "PartDesign_SubShapeBinder"
           << "PartDesign_Clone"
+          << "PartDesign_ToggleInstant3D"
           << "Separator" << additives << "PartDesign_CompPrimitiveAdditive"
           << "Separator" << subtractives << "PartDesign_CompPrimitiveSubtractive"
           << "Separator" << dressups << "Separator" << transformations << "Separator"
@@ -512,7 +513,8 @@ Gui::ToolBarItem* Workbench::setupToolBars() const
           << "Sketcher_ValidateSketch"
           << "Part_CheckGeometry"
           << "PartDesign_SubShapeBinder"
-          << "PartDesign_Clone";
+          << "PartDesign_Clone"
+          << "PartDesign_ToggleInstant3D";
 
     part = new Gui::ToolBarItem(root);
     part->setCommand("Part Design Modeling Features");

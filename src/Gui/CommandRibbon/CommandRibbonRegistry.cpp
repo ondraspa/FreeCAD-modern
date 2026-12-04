@@ -152,6 +152,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"PartDesign_Body", Large},
                     {"PartDesign_SubShapeBinder", Compact},
                     {"PartDesign_Clone", Compact},
+                    {"PartDesign_ToggleInstant3D", Compact},
                 },
             },
         },

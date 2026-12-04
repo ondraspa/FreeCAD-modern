@@ -3274,4 +3274,63 @@ Gui--ConfirmationCorner QToolButton#confirmationCornerReject:hover {
   background-color: #d32f2f;
 }
 
+/* Phase 3: Instant3D Direct Dimension Callout & Show Final Ghost Toggle */
+QFrame#Instant3DCallout {
+  background-color: @GeneralBackgroundColor;
+  border: 1.5px solid @AccentColor;
+  border-radius: 6px;
+}
+
+QFrame#Instant3DCallout QLabel#instant3DCalloutTitle {
+  color: @TextDisabledColor;
+  font-size: 11px;
+  font-weight: bold;
+}
+
+QFrame#Instant3DCallout QPushButton#instant3DCalloutValue {
+  background-color: @ButtonBottomBackgroundColor;
+  color: @TextForegroundColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+QFrame#Instant3DCallout QPushButton#instant3DCalloutValue:hover {
+  border: 1px solid @AccentColor;
+  background-color: @AccentColor;
+  color: #ffffff;
+}
+
+QFrame#Instant3DCallout QDoubleSpinBox#instant3DCalloutSpinBox {
+  min-width: 96px;
+  padding: 1px 4px;
+  border: 1px solid @AccentColor;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+QToolButton#ShowFinalToggle {
+  background-color: @GeneralBackgroundColor;
+  color: @TextForegroundColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: bold;
+}
+
+QToolButton#ShowFinalToggle:hover {
+  border: 1px solid @AccentColor;
+}
+
+QToolButton#ShowFinalToggle:checked {
+  background-color: @AccentColor;
+  color: #ffffff;
+  border: 1px solid @AccentColor;
+}
+
+
 

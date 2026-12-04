@@ -65,6 +65,8 @@
 #include "ViewProviderShapeBinder.h"
 #include "ViewProviderSketchBased.h"
 #include "ViewProviderThickness.h"
+#include "Instant3DController.h"
+#include "ShowFinalPreviewController.h"
 #include "ViewProviderTransformed.h"
 
 
@@ -173,6 +175,9 @@ PyMOD_INIT_FUNC(PartDesignGui)
 
     // add resources and reloads the translators
     loadPartDesignResource();
+
+    PartDesignGui::Instant3DController::init();
+    PartDesignGui::ShowFinalPreviewController::init();
 
     PyMOD_Return(mod);
 }
