@@ -87,7 +87,18 @@ To launch with a clean isolated profile without touching your existing FreeCAD s
 HOME=/tmp/freecad-modern-profile pixi run freecad
 ```
 
-### 4. Run Automated Tests (Optional)
+### 4. Build a Debian Package for Ubuntu / Linux Mint (`.deb`)
+
+On Ubuntu 22.04/24.04+ or Linux Mint 21/22+, after running `pixi run build`, you can generate a self-contained `.deb` installer that installs under `/opt/freecad-modern` (coexisting cleanly alongside upstream FreeCAD):
+
+```bash
+pixi run package-deb
+sudo apt install ./dist/freecad-modern_*.deb
+```
+
+Then launch **FreeCAD-modern** from your application menu or run `freecad-modern` in a terminal.
+
+### 5. Run Automated Tests (Optional)
 
 ```bash
 pixi run test

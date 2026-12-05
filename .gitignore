@@ -74,3 +74,8 @@ tsupdate_stdout.log
 # pixi environments
 *.egg-info
 .pixi
+
+# local Debian / distribution packages
+/dist/
+*.deb
+
