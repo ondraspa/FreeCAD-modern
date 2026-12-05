@@ -2724,6 +2724,7 @@ void Application::shutdown()
 void Application::init3DMouse(MainWindow* mainWindow, QApplication* qtApp)
 {
     Instance->pNavlibInterface = nullptr;
+    bool navlibFallback = false;
 #ifdef USE_3DCONNEXION_NAVLIB
     if (NlErrorCode) {
         Base::Console().log("Init: 3Dconnexion driver not installed\n");
@@ -2736,7 +2737,11 @@ void Application::init3DMouse(MainWindow* mainWindow, QApplication* qtApp)
             // Instantiate the 3Dconnexion controller
             Instance->pNavlibInterface = new NavlibInterface();
             Base::Console().log("Init: Enabling 3Dconnexion Navigation Framework\n");
-            Instance->pNavlibInterface->enableNavigation();
+            if (!Instance->pNavlibInterface->enableNavigation()) {
+                delete Instance->pNavlibInterface;
+                Instance->pNavlibInterface = nullptr;
+                navlibFallback = true;
+            }
         }
     }
     else {
@@ -2747,7 +2752,7 @@ void Application::init3DMouse(MainWindow* mainWindow, QApplication* qtApp)
         // initialize spaceball.
         if (auto fcApp = qobject_cast<GUIApplicationNativeEventAware*>(qtApp)) {
             Base::Console().log("Init: Initializing 3D mouse event handling\n");
-            fcApp->initSpaceball(mainWindow);
+            fcApp->initSpaceball(mainWindow, navlibFallback);
         }
     }
 }

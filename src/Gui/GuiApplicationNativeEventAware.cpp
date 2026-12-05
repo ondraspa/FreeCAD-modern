@@ -69,23 +69,26 @@ Gui::GUIApplicationNativeEventAware::~GUIApplicationNativeEventAware() = default
  * However, because the new framework dropped support for legacy devices, we
  * revert to native device events if the user has enabled legacy support.
  */
-void Gui::GUIApplicationNativeEventAware::initSpaceball(QMainWindow* window)
+void Gui::GUIApplicationNativeEventAware::initSpaceball(QMainWindow* window, bool fallbackFromNavlib)
 {
 #if defined(_USE_3DCONNEXION_SDK) || defined(SPNAV_FOUND)
 # if defined(USE_3DCONNEXION_NAVLIB)
-    if (nativeEvent && SpaceMouseParameter::instance()->getLegacySpaceMouseDevices()) {
-        // Even though Navlib is enabled, process native events to support legacy devices.
+    if (nativeEvent
+        && (fallbackFromNavlib || SpaceMouseParameter::instance()->getLegacySpaceMouseDevices())) {
+        // Process native events for legacy devices or when Navlib could not attach (e.g. bare binary).
         nativeEvent->initSpaceball(window);
     }
     else {
         Base::Console().log("Legacy device support not enabled\n");
     }
 # else
+    Q_UNUSED(fallbackFromNavlib);
     nativeEvent->initSpaceball(window);
 # endif
 #else
     Base::Console().log("3D mouse support not enabled in this build\n");
     Q_UNUSED(window);
+    Q_UNUSED(fallbackFromNavlib);
 #endif
     Spaceball::MotionEvent::MotionEventType = QEvent::registerEventType();
     Spaceball::ButtonEvent::ButtonEventType = QEvent::registerEventType();

@@ -14,7 +14,7 @@
 
 * **Compact Modern Desktop Interface**
   * Context-aware **Command Ribbon** (Features, Sketch, Reference, Evaluate, Assembly, Drawing) sized for compact desktop viewports, paired with curated **Modern CAD** (Dark) and **Modern CAD Light** preference packs and vector icon styling.
-  * Viewport overlays inspired by workflows in other top CAD software: **Heads-Up View Bar**, **Confirmation Corner**, **Context Mini-Toolbar**, **Selection Breadcrumbs**, **`S` Shortcut Bar**, and **Mouse Gestures**.
+  * Viewport overlays inspired by workflows in other top CAD software: **Heads-Up View Bar**, **Confirmation Corner**, **Context Mini-Toolbar**, **Selection Breadcrumbs**, **`S` Shortcut Bar**, **`Shift+Space` View Orientation Popover** (3×3 orthographic/axonometric grid plus Normal To, Fit All, and Section Cut, while keeping `Space` for Hide/Show), and **Mouse Gestures**.
 * **Everyday Speed & Viewport Navigation**
   * **Command Search (`Alt+C` / `Ctrl+K` / `Cmd+K` or top-right `⌕`)**: fuzzy search across commands, tooltips, and common CAD terminology.
   * **Floating Quick Measure HUD**: live bottom-right measurement pill for selected faces, edges, vertices, and bodies, expanding to show `ΔX / ΔY / ΔZ` with click-to-copy.
@@ -24,10 +24,18 @@
   * **Sticky Magnetic Snapping**: persistent inference guides, endpoint/midpoint/quadrant/intersection capture, and drag hysteresis so snaps stay locked cleanly.
   * **Shaded Closed Sketch Contours**: live translucent shading of closed sketch profiles (darker for nested loops, 1-click toggle) with clickable multi-contour sub-regions so one master sketch can drive multiple Pads and Pockets.
   * **Trim to Construction**: keep trimmed curve segments as dashed construction geometry (`J`) instead of deleting them, preserving downstream constraints.
+  * **Light Translucent Dimension & Expression Editors**: frameless, draggable, semi-transparent inline pills with icon-only actions (`✓`, `✕`, `R/Ø`, Reference, optional Name) instead of bulky `OK`/`Cancel` dialogs.
   * **Single-Key Sketcher Hotkeys** (scoped to `Modern CAD` / `Modern CAD Light`): `L` Line, `C` Circle, `R` Rectangle, `Q` Construction, `T` Trim, `I` Coincident, `M` Symmetric, alongside `D` Dimension, `H`, `V`, and `E`.
+* **Direct 3D Editing & Feature Previews**
+  * **Instant3D Direct Drag Handles & Inline Callout**: enabled by default on the Features ribbon so you can drag Pad, Pocket, Revolution, Hole, Fillet, and Chamfer dimensions directly in 3D or click the floating translucent callout for exact input.
+  * **Show Final Ghost Preview**: display a translucent ghost of the final body while editing earlier features in the history tree.
 * **Assembly & Topology Ergonomics**
-  * **Smart Mate**, component degree-of-freedom status indicators in the Model Tree, and **Interference Detection**.
+  * **Smart Mate Accelerators**: live hover mate-connector coordinate triads with `Shift`-to-Lock, 1-click **Fastened (Lock All)**, **Flip Z**, and **Rotate 90°** quick-mate controls, plus **Assembly Replicate** to auto-mate repeated hardware into matching holes and circular edges in one step.
+  * Component degree-of-freedom status indicators in the Model Tree and **Interference Detection**.
   * **Rollback Bar** and missing-reference diagnostics with ghost visualization to inspect and recover from topology changes cleanly.
+* **Parametrics & Model Tree Clarity**
+  * **Collapsible `Variables` Drawer (`App::VarSet`) & `#name` Autocomplete**: create, inline-edit, and delete native document variables directly in the Model pane with live recompute, and type `#` in any expression box to autocomplete `#name = value (VarSet.name)`.
+  * **Dynamic Parent/Child Reference Arrows**: hover any feature in the Model Tree to highlight upstream parents (blue) and downstream children (violet) with curved gutter arrows (toggleable via `Tree Settings`).
 * **Full Upstream Compatibility**
   * Opens and saves standard `.FCStd` documents.
   * Switch between **Modern CAD**, **Modern CAD Light**, and **FreeCAD Classic** anytime via `Edit → Preferences → General → Preference Packs`.
@@ -66,6 +74,8 @@ pixi run build
 ```bash
 pixi run freecad
 ```
+
+On **macOS**, `pixi run freecad` automatically prepares and opens `build/relWithDebInfo/FreeCAD.app` via macOS LaunchServices so macOS bundle integrations (including 3Dconnexion Navigation Framework) work out of the box.
 
 On first launch with a fresh profile, `FreeCAD-modern` automatically enables the **Modern CAD** preference pack. If you already have an existing FreeCAD configuration on your machine, apply the pack manually via:
 

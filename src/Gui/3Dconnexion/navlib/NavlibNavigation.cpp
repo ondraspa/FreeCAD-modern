@@ -217,7 +217,7 @@ static bool NavlibCanRecognizeApp()
     if (!inBundle) {
         Base::Console().log("3Dconnexion: executable path is {}\n", path.toStdString());
         Base::Console().log("3Dconnexion Navigation Framework requires the executable path to be inside an .app bundle.\n");
-        Base::Console().error("3Dconnexion Navigation Framework cannot recognize this build of FreeCAD.\n");
+        Base::Console().warning("3Dconnexion Navigation Framework cannot recognize this bare binary build of FreeCAD.\n");
         ok = false;
     }
 
@@ -250,7 +250,10 @@ static bool NavlibCanRecognizeApp()
     }
     if (!hasLaunchServicesId) {
         Base::Console().log("3Dconnexion: no LaunchServices bundle identity.\n");
-        Base::Console().error("3Dconnexion Navigation Framework requires FreeCAD to be launched by opening the .app.\n");
+        Base::Console().warning(
+            "3Dconnexion Navigation Framework requires launching FreeCAD via FreeCAD.app "
+            "(e.g. 'pixi run freecad' or 'open build/relWithDebInfo/FreeCAD.app').\n"
+        );
         ok = false;
     }
 
@@ -258,16 +261,17 @@ static bool NavlibCanRecognizeApp()
 }
 #endif
 
-void NavlibInterface::enableNavigation()
+bool NavlibInterface::enableNavigation()
 {
 #if defined(Q_OS_MAC)
     if (!NavlibCanRecognizeApp()) {
         // As of 3DxWare version 10.8.11, EnableNavigation will silently fail if these
         // tests fail. This primarily happens when executing the binary directly rather
-        // than opening the .app. If future versions of the driver report the error,
-        // this special case can be removed.
-        Base::Console().error("3Dconnexion Navigation Framework disabled.\n");
-        return;
+        // than opening the .app. Fall back to legacy SpaceMouse support if available.
+        Base::Console().warning(
+            "3Dconnexion Navigation Framework disabled; falling back to legacy SpaceMouse driver if available.\n"
+        );
+        return false;
     }
 #endif
 
@@ -275,7 +279,7 @@ void NavlibInterface::enableNavigation()
     CNav3D::EnableNavigation(true, errorCode);
     if (errorCode) {
         Base::Console().error("NavlibInterface::EnableNavigation error {}\n", errorCode.value());
-        return;
+        return false;
     }
 
     PutFrameTimingSource(TimingSource::SpaceMouse);
@@ -292,6 +296,7 @@ void NavlibInterface::enableNavigation()
 
     initializePivot();
     connectActiveTab();
+    return true;
 }
 
 void NavlibInterface::connectActiveTab()

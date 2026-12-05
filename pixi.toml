@@ -227,11 +227,17 @@ configure-release = { cmd = [ "cmake", "--preset", "conda-linux-release" ], depe
 configure-rel-with-deb-info = { cmd = [ "cmake", "--preset", "conda-macos-rel-with-deb-info", "{{ extra_args }}" ], args = [{ "arg" = "extra_args", "default" = "" }], depends-on = ["initialize"], env={ CFLAGS="", CXXFLAGS="", DEBUG_CFLAGS="", DEBUG_CXXFLAGS="" }}
 configure-debug = { cmd = [ "cmake", "--preset", "conda-macos-debug", "{{ extra_args }}" ], args = [{ "arg" = "extra_args", "default" = "" }], depends-on = ["initialize"], env={ CFLAGS="", CXXFLAGS="", DEBUG_CFLAGS="", DEBUG_CXXFLAGS="" }}
 configure-release = { cmd = [ "cmake", "--preset", "conda-macos-release" ], depends-on = ["initialize"], env={ CFLAGS="", CXXFLAGS="", DEBUG_CFLAGS="", DEBUG_CXXFLAGS="" }}
+freecad-rel-with-deb-info = "bash src/Tools/launch_macos_app.sh build/relWithDebInfo"
+freecad-debug = "bash src/Tools/launch_macos_app.sh build/debug"
+freecad-release = "bash src/Tools/launch_macos_app.sh build/release"
 
 [target.osx-arm64.tasks]
 configure-rel-with-deb-info = { cmd = [ "cmake", "--preset", "conda-macos-rel-with-deb-info", "{{ extra_args }}" ], args = [{ "arg" = "extra_args", "default" = "" }], depends-on = ["initialize"], env={ CFLAGS="", CXXFLAGS="", DEBUG_CFLAGS="", DEBUG_CXXFLAGS="" }}
 configure-debug = { cmd = [ "cmake", "--preset", "conda-macos-debug", "{{ extra_args }}" ], args = [{ "arg" = "extra_args", "default" = "" }], depends-on = ["initialize"], env={ CFLAGS="", CXXFLAGS="", DEBUG_CFLAGS="", DEBUG_CXXFLAGS="" }}
 configure-release = { cmd = [ "cmake", "--preset", "conda-macos-release" ], depends-on = ["initialize"], env={ CFLAGS="", CXXFLAGS="", DEBUG_CFLAGS="", DEBUG_CXXFLAGS="" }}
+freecad-rel-with-deb-info = "bash src/Tools/launch_macos_app.sh build/relWithDebInfo"
+freecad-debug = "bash src/Tools/launch_macos_app.sh build/debug"
+freecad-release = "bash src/Tools/launch_macos_app.sh build/release"
 
 [target.win-64.tasks]
 configure-rel-with-deb-info = { cmd = [ "cmake", "--preset", "conda-windows-rel-with-deb-info", "-DCMAKE_GENERATOR_PLATFORM=", "-DCMAKE_GENERATOR_TOOLSET=", "{{ extra_args }}" ], args = [{ "arg" = "extra_args", "default" = "" }], depends-on = ["initialize"], env={ CFLAGS="", CXXFLAGS="", DEBUG_CFLAGS="", DEBUG_CXXFLAGS="" }}

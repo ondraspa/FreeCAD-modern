@@ -39,7 +39,7 @@ class GUIApplicationNativeEventAware: public QApplication
 public:
     GUIApplicationNativeEventAware(int& argc, char* argv[]);
     ~GUIApplicationNativeEventAware() override;
-    void initSpaceball(QMainWindow* window);
+    void initSpaceball(QMainWindow* window, bool fallbackFromNavlib = false);
     bool isSpaceballPresent() const
     {
         return spaceballPresent;
