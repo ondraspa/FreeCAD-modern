@@ -1,0 +1,281 @@
+name: Package Ubuntu / Linux Mint (.deb)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to create or update (default: deb-latest)"
+        required: false
+        default: "deb-latest"
+        type: string
+      publish_release:
+        description: "Publish the .deb and SHA-256 checksum to GitHub Releases"
+        required: false
+        default: true
+        type: boolean
+      build_profile:
+        description: "Workbench set to compile into the .deb"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - full
+          - core-cad
+  push:
+    tags:
+      - "v*-deb"
+
+concurrency:
+  group: package-deb-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    name: Build & Verify amd64 .deb (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    env:
+      CCACHE_COMPRESS: true
+      CCACHE_COMPRESSLEVEL: 5
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_NODIRECT: true
+      CCACHE_NOHASHDIR: true
+      CCACHE_NOINODECACHE: true
+      CCACHE_SLOPPINESS: "include_file_ctime,include_file_mtime,pch_defines,time_macros"
+
+    steps:
+      - name: Maximize disk space on Ubuntu runner
+        uses: AdityaGarg8/remove-unwanted-software@90e01b21170618765a73370fcc3abbd1684a7793 # v5
+        with:
+          verbose: "false"
+          remove-android: "true"
+          remove-cached-tools: "true"
+          remove-dotnet: "true"
+          remove-haskell: "true"
+          remove-docker-images: "true"
+
+      - name: Install patchelf and xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patchelf xvfb
+
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          fetch-tags: true
+          submodules: "recursive"
+
+      - name: Setup Pixi environment
+        uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
+        with:
+          pixi-version: v0.82.1
+          cache: false
+          locked: true
+
+      - name: Restore ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: freecad-modern-deb-ccache-${{ inputs.build_profile || 'full' }}-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: |
+            freecad-modern-deb-ccache-${{ inputs.build_profile || 'full' }}-${{ github.sha }}-
+            freecad-modern-deb-ccache-${{ inputs.build_profile || 'full' }}-
+            freecad-modern-deb-ccache-
+
+      - name: Configure CMake (Release)
+        env:
+          CFLAGS: ""
+          CXXFLAGS: ""
+          DEBUG_CFLAGS: ""
+          DEBUG_CXXFLAGS: ""
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=(
+            -DBUILD_TESTING=OFF
+            -DFREECAD_WARN_ERROR=OFF
+            -DBUILD_DYNAMIC_LINK_PYTHON=OFF
+          )
+          if [ "${{ inputs.build_profile || 'full' }}" = "core-cad" ]; then
+            EXTRA_ARGS+=(
+              -DBUILD_ADDONMGR=OFF
+              -DBUILD_BIM=OFF
+              -DBUILD_CAM=OFF
+              -DBUILD_FEM=OFF
+              -DBUILD_INSPECTION=OFF
+              -DBUILD_MESH=OFF
+              -DBUILD_MESH_PART=OFF
+              -DBUILD_OPENSCAD=OFF
+              -DBUILD_PLOT=OFF
+              -DBUILD_POINTS=OFF
+              -DBUILD_REVERSEENGINEERING=OFF
+              -DBUILD_ROBOT=OFF
+              -DBUILD_SURFACE=OFF
+              -DBUILD_WEB=OFF
+            )
+          fi
+          pixi run --locked cmake --preset conda-linux-release "${EXTRA_ARGS[@]}"
+
+      - name: Build FreeCAD-modern
+        run: |
+          set -euo pipefail
+          pixi run --locked ccache -z || true
+          pixi run --locked cmake --build build/release
+          pixi run --locked ccache -s || true
+
+      - name: Save ccache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: freecad-modern-deb-ccache-${{ inputs.build_profile || 'full' }}-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Package Debian (.deb) installer
+        id: pack
+        run: |
+          set -euo pipefail
+          pixi run --locked bash package/debian/build_deb.sh \
+            --build-dir build/release \
+            --output-dir dist
+
+          DEB_PATH="$(ls -1 dist/freecad-modern_*_amd64.deb | head -n 1)"
+          DEB_NAME="$(basename "$DEB_PATH")"
+          (cd dist && sha256sum "$DEB_NAME" > "${DEB_NAME}.sha256")
+          DEB_SHA256="$(awk '{print $1}' "${DEB_PATH}.sha256")"
+
+          echo "deb_path=${DEB_PATH}" >> "$GITHUB_OUTPUT"
+          echo "deb_name=${DEB_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha256_path=${DEB_PATH}.sha256" >> "$GITHUB_OUTPUT"
+          echo "deb_sha256=${DEB_SHA256}" >> "$GITHUB_OUTPUT"
+
+          # Free build tree before installing the .deb onto the runner
+          rm -rf build/release
+
+      - name: Verify real apt install, GUI startup, and clean uninstall on Ubuntu 24.04
+        run: |
+          set -euo pipefail
+          DEB_PATH="${{ steps.pack.outputs.deb_path }}"
+
+          sudo apt-get install -y "./${DEB_PATH}"
+          freecad-modern-cmd --version
+
+          cat > /tmp/ci_deb_gui_smoke.py <<'PYEOF'
+          import FreeCAD
+          import FreeCADGui
+          import Part
+          from PySide6 import QtCore, QtWidgets
+
+          def check():
+              try:
+                  mw = FreeCADGui.getMainWindow()
+                  assert mw is not None, "MainWindow is None"
+                  for wb in ["PartDesignWorkbench", "SketcherWorkbench", "AssemblyWorkbench", "DrawingWorkbench", "TechDrawWorkbench"]:
+                      FreeCADGui.activateWorkbench(wb)
+                      QtWidgets.QApplication.processEvents()
+                  FreeCADGui.activateWorkbench("PartDesignWorkbench")
+                  QtWidgets.QApplication.processEvents()
+                  ribbon = mw.findChild(QtWidgets.QWidget, "CommandRibbonBar")
+                  var_panel = mw.findChild(QtWidgets.QWidget, "QuickVariablePanel")
+                  assert ribbon is not None, "CommandRibbonBar missing"
+                  assert var_panel is not None, "QuickVariablePanel missing"
+
+                  doc = FreeCAD.newDocument("CIDebSmoke")
+                  body = doc.addObject("PartDesign::Body", "Body")
+                  sk = body.newObject("Sketcher::SketchObject", "Sketch")
+                  sk.addGeometry(Part.Circle(FreeCAD.Vector(0, 0, 0), FreeCAD.Vector(0, 0, 1), 10.0), False)
+                  pad = body.newObject("PartDesign::Pad", "Pad")
+                  pad.Profile = (sk, [""])
+                  pad.Length = 15.0
+                  doc.recompute()
+                  assert abs(pad.Shape.Volume - 4712.39) < 5.0, f"Unexpected volume: {pad.Shape.Volume}"
+                  print("CI_INSTALLED_DEB_GUI_SMOKE_OK")
+                  QtWidgets.QApplication.exit(0)
+              except Exception:
+                  import traceback
+                  traceback.print_exc()
+                  QtWidgets.QApplication.exit(2)
+
+          QtCore.QTimer.singleShot(1500, check)
+          PYEOF
+
+          mkdir -p /tmp/ci_deb_home
+          xvfb-run -a -s "-screen 0 1280x800x24" bash -c \
+            'env -i HOME="/tmp/ci_deb_home" PATH="/usr/bin:/bin" DISPLAY="$DISPLAY" XAUTHORITY="${XAUTHORITY:-}" /usr/bin/freecad-modern /tmp/ci_deb_gui_smoke.py'
+
+          sudo apt-get remove -y freecad-modern
+          test ! -e /usr/bin/freecad-modern
+
+      - name: Upload .deb workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.pack.outputs.deb_name }}
+          path: |
+            ${{ steps.pack.outputs.deb_path }}
+            ${{ steps.pack.outputs.sha256_path }}
+          retention-days: 30
+
+      - name: Publish GitHub Release with .deb asset
+        if: ${{ github.event_name == 'push' || inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ inputs.release_tag || 'deb-latest' }}"
+          fi
+
+          DEB_PATH="${{ steps.pack.outputs.deb_path }}"
+          DEB_NAME="${{ steps.pack.outputs.deb_name }}"
+          SHA_PATH="${{ steps.pack.outputs.sha256_path }}"
+          DEB_SHA256="${{ steps.pack.outputs.deb_sha256 }}"
+          SHORT_SHA="${GITHUB_SHA::8}"
+
+          NOTES_FILE="$(mktemp)"
+          cat > "$NOTES_FILE" <<EOF
+          Self-contained Debian (\`.deb\`) installer of **FreeCAD-modern** for **Ubuntu 22.04 / 24.04+** and **Linux Mint 21 / 22+** (\`amd64\`).
+
+          Installs under \`/opt/freecad-modern\` with desktop menu entry, icons, MIME associations, and \`/usr/bin/freecad-modern\` so it coexists cleanly alongside upstream FreeCAD.
+
+          ### Install
+          \`\`\`bash
+          sudo apt install ./${DEB_NAME}
+          \`\`\`
+          Then launch **FreeCAD-modern** from your application menu or run \`freecad-modern\` in a terminal.
+
+          ### Uninstall
+          \`\`\`bash
+          sudo apt remove freecad-modern
+          \`\`\`
+
+          ### Build Info
+          - **Commit**: \`${SHORT_SHA}\`
+          - **Profile**: \`${{ inputs.build_profile || 'full' }}\`
+          - **SHA-256**: \`${DEB_SHA256}\`
+          EOF
+
+          if gh release view "$TAG" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # Replace any older .deb / .sha256 assets on rolling tags like deb-latest
+            for old_asset in $(gh release view "$TAG" -R "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' | grep -E '\.deb(\.sha256)?$' || true); do
+              if [ "$old_asset" != "$DEB_NAME" ] && [ "$old_asset" != "${DEB_NAME}.sha256" ]; then
+                gh release delete-asset "$TAG" "$old_asset" -R "${GITHUB_REPOSITORY}" --yes || true
+              fi
+            done
+            gh release upload "$TAG" "$DEB_PATH" "$SHA_PATH" -R "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "$TAG" -R "${GITHUB_REPOSITORY}" \
+              --title "FreeCAD-modern Ubuntu / Linux Mint (.deb) — ${SHORT_SHA}" \
+              --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" "$DEB_PATH" "$SHA_PATH" \
+              -R "${GITHUB_REPOSITORY}" \
+              --target "${GITHUB_SHA}" \
+              --title "FreeCAD-modern Ubuntu / Linux Mint (.deb) — ${SHORT_SHA}" \
+              --notes-file "$NOTES_FILE"
+          fi
