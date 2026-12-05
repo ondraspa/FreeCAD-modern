@@ -99,7 +99,9 @@ public Q_SLOTS:
     void accept() override;
 
 protected:
+    void paintEvent(QPaintEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
@@ -151,8 +153,13 @@ private:
     std::string message;
 
     bool varSetsVisible;
+    bool m_usePerPixelAlpha {false};
+    bool m_noSystemBackground {false};
+    bool m_dragging {false};
+    QPoint m_dragOffset;
     QPushButton* okBtn = nullptr;
     QPushButton* discardBtn = nullptr;
+    QPushButton* cancelBtn = nullptr;
 
     EditFinishedComboBox comboBoxGroup;
 };

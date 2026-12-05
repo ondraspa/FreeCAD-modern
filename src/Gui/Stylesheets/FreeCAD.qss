@@ -2926,6 +2926,7 @@ Gui--CommandRibbonBar QFrame#commandRibbonHeaderDivider {
 Gui--HeadsUpViewBar,
 Gui--ContextMiniToolbar,
 Gui--ShortcutBarPopup,
+Gui--ViewOrientationPopover,
 Gui--ConfirmationCorner,
 Gui--SelectionBreadcrumbs,
 Gui--QuickMeasureHud,
@@ -2935,6 +2936,114 @@ QFrame#DimensionPalettePopup {
   background-color: @GeneralBackgroundColor;
   border: 1px solid @GeneralBorderColor;
   border-radius: 5px;
+}
+
+Gui--ViewOrientationPopover QLabel#viewOrientationHeader {
+  color: @TextForegroundColor;
+  font-weight: bold;
+  font-size: 11px;
+}
+
+Gui--ViewOrientationPopover QLabel#viewOrientationShortcutBadge {
+  color: @TextDisabledColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 3px;
+  padding: 0px 4px;
+  font-size: 9.5px;
+}
+
+Gui--ViewOrientationPopover QFrame#viewOrientationSeparator {
+  background-color: @GeneralBorderColor;
+}
+
+Gui--ViewOrientationPopover QToolButton {
+  background-color: transparent;
+  color: @TextForegroundColor;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 10.5px;
+}
+
+Gui--ViewOrientationPopover QToolButton:hover {
+  background-color: @ButtonTopBackgroundColor;
+  border: 1px solid @AccentColor;
+}
+
+Gui--QuickVariablePanel {
+  background-color: @GeneralBackgroundColor;
+  border-top: 1px solid @GeneralBorderColor;
+}
+
+Gui--QuickVariablePanel QFrame#quickVarHeader {
+  background-color: @ButtonTopBackgroundColor;
+  border-bottom: 1px solid @GeneralBorderColor;
+}
+
+Gui--QuickVariablePanel QToolButton#quickVarToggleBtn {
+  background-color: transparent;
+  color: @TextForegroundColor;
+  border: none;
+  font-weight: bold;
+  font-size: 11px;
+  text-align: left;
+  padding: 1px 2px;
+}
+
+Gui--QuickVariablePanel QToolButton#quickVarAddBtn,
+Gui--QuickVariablePanel QToolButton#quickVarCommitBtn {
+  background-color: transparent;
+  color: @TextForegroundColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+Gui--QuickVariablePanel QToolButton#quickVarAddBtn:hover,
+Gui--QuickVariablePanel QToolButton#quickVarCommitBtn:hover {
+  background-color: @AccentColor;
+  color: #ffffff;
+  border-color: @AccentColor;
+}
+
+Gui--QuickVariablePanel QToolButton#quickVarDeleteBtn {
+  background-color: transparent;
+  color: @TextDisabledColor;
+  border: none;
+  font-weight: bold;
+}
+
+Gui--QuickVariablePanel QToolButton#quickVarDeleteBtn:hover {
+  color: #ef4444;
+}
+
+Gui--QuickVariablePanel QTableWidget#quickVarTable {
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 3px;
+  font-size: 11px;
+}
+
+Gui--QuickVariablePanel QLineEdit {
+  padding: 1px 4px;
+  font-size: 11px;
+}
+
+Gui--QuickVariablePanel QComboBox#quickVarTypeCombo {
+  padding: 1px 14px 1px 5px;
+  min-width: 0px;
+  font-size: 11px;
+}
+
+Gui--QuickVariablePanel QComboBox#quickVarTypeCombo::drop-down {
+  width: 14px;
+  padding-left: 0px;
+  padding-right: 2px;
+}
+
+Gui--QuickVariablePanel QLabel#quickVarFeedback {
+  color: #f59e0b;
+  font-size: 10px;
 }
 
 Gui--CommandRibbonBar QToolButton#commandRibbonSearchButton {
@@ -3276,21 +3385,21 @@ Gui--ConfirmationCorner QToolButton#confirmationCornerReject:hover {
 
 /* Phase 3: Instant3D Direct Dimension Callout & Show Final Ghost Toggle */
 QFrame#Instant3DCallout {
-  background-color: @GeneralBackgroundColor;
-  border: 1.5px solid @AccentColor;
-  border-radius: 6px;
+  background-color: rgba(246, 250, 255, 214);
+  border: 1px solid rgba(59, 130, 246, 185);
+  border-radius: 7px;
 }
 
 QFrame#Instant3DCallout QLabel#instant3DCalloutTitle {
-  color: @TextDisabledColor;
+  color: #475569;
   font-size: 11px;
   font-weight: bold;
 }
 
 QFrame#Instant3DCallout QPushButton#instant3DCalloutValue {
-  background-color: @ButtonBottomBackgroundColor;
-  color: @TextForegroundColor;
-  border: 1px solid @GeneralBorderColor;
+  background-color: rgba(255, 255, 255, 232);
+  color: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 180);
   border-radius: 4px;
   padding: 2px 8px;
   font-size: 12px;
@@ -3298,15 +3407,17 @@ QFrame#Instant3DCallout QPushButton#instant3DCalloutValue {
 }
 
 QFrame#Instant3DCallout QPushButton#instant3DCalloutValue:hover {
-  border: 1px solid @AccentColor;
-  background-color: @AccentColor;
+  border: 1px solid #3b82f6;
+  background-color: #3b82f6;
   color: #ffffff;
 }
 
 QFrame#Instant3DCallout QDoubleSpinBox#instant3DCalloutSpinBox {
+  background-color: #ffffff;
+  color: #0f172a;
   min-width: 96px;
   padding: 1px 4px;
-  border: 1px solid @AccentColor;
+  border: 1.5px solid #3b82f6;
   border-radius: 4px;
   font-size: 12px;
   font-weight: bold;

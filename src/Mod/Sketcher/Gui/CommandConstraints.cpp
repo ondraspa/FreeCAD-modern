@@ -10319,7 +10319,8 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
 
     // the essence.
     // Unlike other constraints, we'll ask for a value immediately.
-    QDialog dlg(Gui::getMainWindow());
+    auto dlgPtr = EditDatumDialog::createFloatingDialog(Gui::getMainWindow());
+    QDialog& dlg = *dlgPtr;
     Ui::InsertDatum ui_Datum;
     ui_Datum.setupUi(&dlg);
     dlg.setWindowTitle(EditDatumDialog::tr("Refractive Index Ratio"));
@@ -10335,6 +10336,13 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
     ui_Datum.labelEdit->setToLastUsedValue();
     ui_Datum.labelEdit->selectNumber();
     ui_Datum.labelEdit->setSingleStep(0.05);
+    EditDatumDialog::configureFloatingUi(
+        dlg,
+        ui_Datum,
+        Sketcher::SnellsLaw,
+        /*allowExtraControls=*/false,
+        /*initiallyShowName=*/false
+    );
     // Unable to bind, because the constraint does not yet exist
 
     if (dlg.exec() != QDialog::Accepted) {

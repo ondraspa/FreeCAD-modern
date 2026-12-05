@@ -39,6 +39,7 @@
 #include <App/ExpressionParser.h>
 #include <App/ObjectIdentifier.h>
 #include <App/Property.h>
+#include <App/VarSet.h>
 #include <Gui/Application.h>
 #include <Gui/MainWindow.h>
 #include <Base/Tools.h>
@@ -46,6 +47,7 @@
 
 #include "ExpressionCompleter.h"
 #include "FuzzyMatcher.h"
+#include "QuickVariablePanel.h"
 
 
 FC_LOG_LEVEL_INIT("Completer", true, true)
@@ -305,7 +307,11 @@ public:
             if (index.row() >= fuzzyMatches.size()) {
                 return {};
             }
-            return fuzzyMatches.at(index.row()).completion;
+            const auto& match = fuzzyMatches.at(index.row());
+            if (role == Qt::DisplayRole && !match.displayText.isEmpty()) {
+                return match.displayText;
+            }
+            return match.completion;
         }
         QVariant variant;
         Info info = getInfo(index);
@@ -891,7 +897,8 @@ public:
             Match match {
                 useLabel ? candidate.labelCompletion : candidate.completion,
                 score,
-                candidate.priority
+                candidate.priority,
+                QString()
             };
             if (matches.size() < maxFuzzyCompletions) {
                 matches.push_back(match);
@@ -908,6 +915,71 @@ public:
         beginResetModel();
         fuzzyMode = true;
         fuzzyFilter = text;
+        fuzzyMatches.swap(matches);
+        endResetModel();
+    }
+
+    void setHashVariableFilter(const QString& query)
+    {
+        const QString filterKey = QLatin1Char('#') + query;
+        if (fuzzyMode && fuzzyFilter == filterKey) {
+            return;
+        }
+
+        App::Document* doc = currentDoc.empty()
+            ? App::GetApplication().getActiveDocument()
+            : App::GetApplication().getDocument(currentDoc.c_str());
+        if (!doc) {
+            doc = App::GetApplication().getActiveDocument();
+        }
+
+        const QString lowercaseQuery = query.toLower();
+        QList<Match> matches;
+
+        if (doc) {
+            for (App::DocumentObject* obj : doc->getObjectsOfType(App::VarSet::getClassTypeId())) {
+                if (!obj || !obj->getNameInDocument() || inList.contains(obj)) {
+                    continue;
+                }
+                const QString varSetName = QString::fromUtf8(obj->getNameInDocument());
+                const auto& props = getCachedPropertyNamedList(obj);
+                for (const auto& [propName, prop] : props) {
+                    if (!propName || !prop || !prop->testStatus(App::Property::PropDynamic)) {
+                        continue;
+                    }
+                    const QString qPropName = QString::fromUtf8(propName);
+                    int score = 0;
+                    if (!lowercaseQuery.isEmpty()) {
+                        if (!Gui::FuzzyMatcher::matchLowercase(
+                                lowercaseQuery,
+                                qPropName.toLower(),
+                                score
+                            )) {
+                            continue;
+                        }
+                    }
+                    const QString completion = varSetName + QLatin1Char('.') + qPropName;
+                    const QString valStr = QuickVariablePanel::formatPropertyValue(prop);
+                    const QString displayText = valStr.isEmpty()
+                        ? QStringLiteral("#%1  (%2)").arg(qPropName, completion)
+                        : QStringLiteral("#%1 = %2  (%3)").arg(qPropName, valStr, completion);
+                    matches.push_back(
+                        Match {completion, score, MatchPriority::UserProperty, displayText}
+                    );
+                }
+            }
+        }
+
+        std::sort(matches.begin(), matches.end(), [](const Match& a, const Match& b) {
+            if (a.score != b.score) {
+                return a.score > b.score;
+            }
+            return a.displayText.compare(b.displayText, Qt::CaseInsensitive) < 0;
+        });
+
+        beginResetModel();
+        fuzzyMode = true;
+        fuzzyFilter = filterKey;
         fuzzyMatches.swap(matches);
         endResetModel();
     }
@@ -946,6 +1018,7 @@ private:
         QString completion;
         int score = 0;
         MatchPriority priority = MatchPriority::Other;
+        QString displayText;
     };
 
     struct Candidate
@@ -1151,6 +1224,13 @@ void ExpressionCompleter::updateCompletionModel(const QString& completionPrefix)
 {
     auto m = static_cast<ExpressionCompleterModel*>(model());
     if (!m) {
+        return;
+    }
+
+    if (!noProperty && completionPrefix.startsWith(u'#')) {
+        m->setPathContext(currentObj.getObject(), QString());
+        m->setHashVariableFilter(completionPrefix.mid(1));
+        setCompletionPrefix(QString());
         return;
     }
 
@@ -1746,13 +1826,11 @@ void ExpressionTextEdit::adjustCompleterToCursor()
 
     // get longest string width
     int maxCompletionWidth = 0;
+    const QFontMetrics fm = completer->popup()->fontMetrics();
     for (int i = 0; i < completionsCount; ++i) {
         const QModelIndex index = completer->completionModel()->index(i, 0);
         const QString element = completer->completionModel()->data(index).toString();
-        maxCompletionWidth = std::max(
-            maxCompletionWidth,
-            static_cast<int>(element.size()) * completer->popup()->fontMetrics().averageCharWidth()
-        );
+        maxCompletionWidth = std::max(maxCompletionWidth, fm.horizontalAdvance(element));
     }
     if (maxCompletionWidth == 0) {
         return;  // no completions available
@@ -1762,10 +1840,12 @@ void ExpressionTextEdit::adjustCompleterToCursor()
     int posX = cursorPos.x();
     int posY = cursorPos.y();
 
-    constexpr double popupLengthRatio = 0.6;  // popup shall not be longer than 0.6 of
-                                              // TextEdit length
-    const int widthLimit = static_cast<int>(this->viewport()->width() * popupLengthRatio);
-    completer->popup()->setMaximumWidth(widthLimit);
+    constexpr double popupLengthRatio = 0.94;
+    const int widthLimit = std::max(
+        static_cast<int>(this->viewport()->width() * popupLengthRatio),
+        360
+    );
+    completer->popup()->setMaximumWidth(widthLimit + 40);
     maxCompletionWidth = std::min(maxCompletionWidth, widthLimit);
 
     QScreen* screen = QGuiApplication::primaryScreen();

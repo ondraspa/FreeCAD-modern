@@ -23,18 +23,34 @@
 /// Qt Include Files
 #include <Inventor/sensors/SoSensor.h>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialog>
-
+#include <QDialogButtonBox>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QRadioButton>
+#include <QScreen>
+#include <QSignalBlocker>
+#include <QToolButton>
+#include <QVBoxLayout>
 
 #include <Base/Tools.h>
 #include <Gui/Application.h>
+#include <Gui/BitmapFactory.h>
 #include <Gui/CommandT.h>
 #include <Gui/Document.h>
 #include <Gui/MainWindow.h>
 #include <Gui/Notifications.h>
 #include <Gui/View3DInventor.h>
 #include <Gui/View3DInventorViewer.h>
-#include <Gui/Document.h>
 #include <Mod/Sketcher/App/GeometryFacade.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 #include <App/Datums.h>
@@ -47,11 +63,298 @@
 #include "ui_InsertDatum.h"
 
 #include <Precision.hxx>
+#include <algorithm>
 #include <cmath>
 #include <numeric>
 
 
 using namespace SketcherGui;
+
+namespace
+{
+
+bool shouldUsePerPixelAlpha()
+{
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    return true;
+#else
+    return QGuiApplication::platformName().contains(QStringLiteral("wayland"), Qt::CaseInsensitive);
+#endif
+}
+
+QIcon makeVectorGlyphIcon(const std::function<void(QPainter&)>& drawFn)
+{
+    constexpr int kLogicalSize = 16;
+    constexpr int kScale = 2;
+    QPixmap pm(kLogicalSize * kScale, kLogicalSize * kScale);
+    pm.setDevicePixelRatio(kScale);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    drawFn(p);
+    return QIcon(pm);
+}
+
+QIcon makeCheckIcon()
+{
+    return makeVectorGlyphIcon([](QPainter& p) {
+        QPen pen(QColor(0x16, 0xa3, 0x4a), 2.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        QPainterPath path;
+        path.moveTo(3.2, 8.6);
+        path.lineTo(6.5, 11.8);
+        path.lineTo(13.0, 4.5);
+        p.drawPath(path);
+    });
+}
+
+QIcon makeRejectIcon()
+{
+    return makeVectorGlyphIcon([](QPainter& p) {
+        QPen pen(QColor(0xdc, 0x26, 0x26), 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.drawLine(QPointF(4.2, 4.2), QPointF(11.8, 11.8));
+        p.drawLine(QPointF(11.8, 4.2), QPointF(4.2, 11.8));
+    });
+}
+
+QIcon makeNameTagIcon()
+{
+    return makeVectorGlyphIcon([](QPainter& p) {
+        QPen pen(QColor(0x47, 0x55, 0x69), 1.45, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        QPainterPath tag;
+        tag.moveTo(2.5, 7.5);
+        tag.lineTo(7.5, 2.5);
+        tag.lineTo(13.2, 2.5);
+        tag.lineTo(13.2, 8.2);
+        tag.lineTo(8.2, 13.2);
+        tag.closeSubpath();
+        p.drawPath(tag);
+        p.setBrush(QColor(0x47, 0x55, 0x69));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(10.5, 5.2), 1.15, 1.15);
+    });
+}
+
+QIcon constraintTypeIcon(Sketcher::ConstraintType type)
+{
+    const char* iconName = "Constraint_Length";
+    switch (type) {
+        case Sketcher::Radius:
+            iconName = "Constraint_Radius";
+            break;
+        case Sketcher::Diameter:
+            iconName = "Constraint_Diameter";
+            break;
+        case Sketcher::Angle:
+            iconName = "Constraint_InternalAngle";
+            break;
+        case Sketcher::SnellsLaw:
+            iconName = "Constraint_SnellsLaw";
+            break;
+        default:
+            iconName = "Constraint_Length";
+            break;
+    }
+    QIcon ic = Gui::BitmapFactory().iconFromTheme(iconName);
+    if (!ic.isNull()) {
+        return ic;
+    }
+    return Gui::BitmapFactory().iconFromTheme("Constraint_Length");
+}
+
+class FloatingDatumDialog: public QDialog
+{
+public:
+    explicit FloatingDatumDialog(QWidget* parent = nullptr)
+        : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint)
+        , m_usePerPixelAlpha(shouldUsePerPixelAlpha())
+    {
+        setObjectName(QStringLiteral("FloatingDatumDialog"));
+        setWindowModality(Qt::ApplicationModal);
+        if (m_usePerPixelAlpha) {
+            setAttribute(Qt::WA_TranslucentBackground, true);
+        }
+        else {
+            setWindowOpacity(0.86);
+        }
+
+        // Light, airy, high-contrast styling scoped strictly to the floating dimension pill
+        setStyleSheet(QStringLiteral(
+            "QDialog#FloatingDatumDialog { background: transparent; color: #0f172a; }"
+            "QDialog#FloatingDatumDialog QAbstractSpinBox, "
+            "QDialog#FloatingDatumDialog QLineEdit {"
+            "  background-color: rgba(255, 255, 255, 240);"
+            "  color: #0f172a;"
+            "  border: 1px solid rgba(148, 163, 184, 195);"
+            "  border-radius: 5px;"
+            "  padding: 2px 6px;"
+            "  font-size: 12px;"
+            "  font-weight: 600;"
+            "  selection-background-color: #3b82f6;"
+            "  selection-color: #ffffff;"
+            "}"
+            "QDialog#FloatingDatumDialog QAbstractSpinBox:focus, "
+            "QDialog#FloatingDatumDialog QLineEdit:focus {"
+            "  border: 1.5px solid #3b82f6;"
+            "  background-color: #ffffff;"
+            "}"
+            "QDialog#FloatingDatumDialog QAbstractSpinBox::up-button, "
+            "QDialog#FloatingDatumDialog QAbstractSpinBox::down-button {"
+            "  background-color: rgba(241, 245, 249, 235);"
+            "  border-left: 1px solid rgba(203, 213, 225, 200);"
+            "  width: 15px;"
+            "}"
+            "QDialog#FloatingDatumDialog QAbstractSpinBox::up-button:hover, "
+            "QDialog#FloatingDatumDialog QAbstractSpinBox::down-button:hover {"
+            "  background-color: rgba(219, 234, 254, 240);"
+            "}"
+            "QDialog#FloatingDatumDialog QToolButton {"
+            "  background-color: transparent;"
+            "  border: 1px solid transparent;"
+            "  border-radius: 5px;"
+            "  padding: 3px;"
+            "}"
+            "QDialog#FloatingDatumDialog QToolButton:hover {"
+            "  background-color: rgba(15, 23, 42, 18);"
+            "  border: 1px solid rgba(148, 163, 184, 140);"
+            "}"
+            "QDialog#FloatingDatumDialog QToolButton#datumAcceptBtn:hover {"
+            "  background-color: rgba(22, 163, 74, 34);"
+            "  border: 1px solid rgba(22, 163, 74, 140);"
+            "}"
+            "QDialog#FloatingDatumDialog QToolButton#datumRejectBtn:hover {"
+            "  background-color: rgba(220, 38, 38, 30);"
+            "  border: 1px solid rgba(220, 38, 38, 140);"
+            "}"
+            "QDialog#FloatingDatumDialog QToolButton:checked {"
+            "  background-color: rgba(59, 130, 246, 38);"
+            "  border: 1px solid rgba(59, 130, 246, 175);"
+            "}"
+            "QDialog#FloatingDatumDialog QFrame#datumDivider {"
+            "  background-color: rgba(148, 163, 184, 140);"
+            "}"
+        ));
+    }
+
+    void bindInputWidgets(Gui::PrefQuantitySpinBox* valueEdit, QLineEdit* nameEdit)
+    {
+        m_valueEdit = valueEdit;
+        m_nameEdit = nameEdit;
+        if (m_valueEdit) {
+            m_valueEdit->installEventFilter(this);
+            if (QLineEdit* inner = m_valueEdit->findChild<QLineEdit*>()) {
+                inner->installEventFilter(this);
+            }
+        }
+        if (m_nameEdit) {
+            m_nameEdit->installEventFilter(this);
+        }
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF bounds = QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75);
+        const qreal radius = m_usePerPixelAlpha ? 8.0 : 4.0;
+
+        // Luminous frosted light glass fill
+        painter.setBrush(QColor(246, 250, 255, m_usePerPixelAlpha ? 214 : 238));
+        painter.setPen(QPen(QColor(148, 163, 184, 210), 1.0));
+        painter.drawRoundedRect(bounds, radius, radius);
+
+        // Subtle inner top highlight for light glass depth
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(QColor(255, 255, 255, 190), 1.0));
+        painter.drawRoundedRect(bounds.adjusted(1.0, 1.0, -1.0, -1.0), std::max(1.0, radius - 1.0), std::max(1.0, radius - 1.0));
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        if (event && event->button() == Qt::LeftButton) {
+            m_dragging = true;
+            m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
+            event->accept();
+            return;
+        }
+        QDialog::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override
+    {
+        if (m_dragging && event && (event->buttons() & Qt::LeftButton)) {
+            move(event->globalPosition().toPoint() - m_dragOffset);
+            event->accept();
+            return;
+        }
+        QDialog::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (m_dragging && event && event->button() == Qt::LeftButton) {
+            m_dragging = false;
+            event->accept();
+            return;
+        }
+        QDialog::mouseReleaseEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (!event) {
+            return;
+        }
+        if (event->key() == Qt::Key_Escape) {
+            reject();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            if (m_valueEdit) {
+                m_valueEdit->interpretText();
+            }
+            accept();
+            event->accept();
+            return;
+        }
+        QDialog::keyPressEvent(event);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event && event->type() == QEvent::KeyPress) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            if (ke->key() == Qt::Key_Escape) {
+                reject();
+                return true;
+            }
+            if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+                if (m_valueEdit) {
+                    m_valueEdit->interpretText();
+                }
+                accept();
+                return true;
+            }
+        }
+        return QDialog::eventFilter(watched, event);
+    }
+
+private:
+    bool m_usePerPixelAlpha {false};
+    bool m_dragging {false};
+    QPoint m_dragOffset;
+    Gui::PrefQuantitySpinBox* m_valueEdit {nullptr};
+    QLineEdit* m_nameEdit {nullptr};
+};
+
+}  // namespace
 
 /* TRANSLATOR SketcherGui::EditDatumDialog */
 
@@ -96,6 +399,196 @@ EditDatumDialog::EditDatumDialog(int tid, Sketcher::SketchObject* pcSketch, int 
 EditDatumDialog::~EditDatumDialog()
 {}
 
+std::unique_ptr<QDialog> EditDatumDialog::createFloatingDialog(QWidget* parent)
+{
+    return std::make_unique<FloatingDatumDialog>(parent);
+}
+
+void EditDatumDialog::configureFloatingUi(
+    QDialog& dlg,
+    Ui_InsertDatum& ui,
+    Sketcher::ConstraintType constrType,
+    bool allowExtraControls,
+    bool initiallyShowName
+)
+{
+    // Prevent InsertDatum.ui's showFormulaDialog->buttonBox::setHidden signal from re-showing OK/Cancel
+    QObject::disconnect(ui.labelEdit, nullptr, ui.buttonBox, nullptr);
+    ui.buttonBox->clear();
+
+    // Hide legacy heavy form labels, checkboxes, radio buttons, and OK/Cancel text buttons
+    ui.label->hide();
+    ui.label_2->hide();
+    ui.rbRadius->hide();
+    ui.rbDiameter->hide();
+    ui.cbDriving->hide();
+    ui.buttonBox->hide();
+
+    // Reparent interactive inputs into our sleek compact floating pill layout
+    auto* pillHost = new QWidget(&dlg);
+    pillHost->setObjectName(QStringLiteral("datumPillHost"));
+    auto* pillLayout = new QVBoxLayout(pillHost);
+    pillLayout->setContentsMargins(7, 5, 7, 5);
+    pillLayout->setSpacing(5);
+
+    auto* topRow = new QHBoxLayout();
+    topRow->setContentsMargins(0, 0, 0, 0);
+    topRow->setSpacing(4);
+
+    // Leading constraint-type icon (doubles as drag handle)
+    auto* typeIconLabel = new QLabel(pillHost);
+    typeIconLabel->setObjectName(QStringLiteral("datumTypeIcon"));
+    typeIconLabel->setPixmap(constraintTypeIcon(constrType).pixmap(16, 16));
+    typeIconLabel->setFixedSize(20, 24);
+    typeIconLabel->setAlignment(Qt::AlignCenter);
+    typeIconLabel->setToolTip(ui.label->text());
+    typeIconLabel->setCursor(Qt::SizeAllCursor);
+    topRow->addWidget(typeIconLabel);
+
+    ui.labelEdit->setParent(pillHost);
+    ui.labelEdit->setMinimumWidth(116);
+    ui.labelEdit->setMaximumHeight(26);
+    topRow->addWidget(ui.labelEdit, 1);
+
+    // Icon-only Accept (green checkmark) & Cancel (red cross) — no Cancel/OK text buttons
+    auto* acceptBtn = new QToolButton(pillHost);
+    acceptBtn->setObjectName(QStringLiteral("datumAcceptBtn"));
+    acceptBtn->setIcon(makeCheckIcon());
+    acceptBtn->setIconSize(QSize(15, 15));
+    acceptBtn->setFixedSize(26, 26);
+    acceptBtn->setAutoRaise(true);
+    acceptBtn->setToolTip(tr("Accept (Enter)"));
+    QObject::connect(acceptBtn, &QToolButton::clicked, &dlg, [&dlg, &ui]() {
+        ui.labelEdit->interpretText();
+        dlg.accept();
+    });
+    topRow->addWidget(acceptBtn);
+
+    auto* rejectBtn = new QToolButton(pillHost);
+    rejectBtn->setObjectName(QStringLiteral("datumRejectBtn"));
+    rejectBtn->setIcon(makeRejectIcon());
+    rejectBtn->setIconSize(QSize(14, 14));
+    rejectBtn->setFixedSize(26, 26);
+    rejectBtn->setAutoRaise(true);
+    rejectBtn->setToolTip(tr("Cancel (Esc)"));
+    QObject::connect(rejectBtn, &QToolButton::clicked, &dlg, &QDialog::reject);
+    topRow->addWidget(rejectBtn);
+
+    // Optional collapsible Name row (only expanded on tag click or if constraint already has a name)
+    ui.name->setParent(pillHost);
+    ui.name->setPlaceholderText(tr("Constraint name (optional)"));
+    ui.name->setMaximumHeight(24);
+    ui.name->setVisible(allowExtraControls && initiallyShowName);
+
+    if (allowExtraControls) {
+        auto* divider = new QFrame(pillHost);
+        divider->setObjectName(QStringLiteral("datumDivider"));
+        divider->setFrameShape(QFrame::VLine);
+        divider->setFixedSize(1, 18);
+        topRow->addWidget(divider);
+
+        const bool isRadial = (constrType == Sketcher::Radius || constrType == Sketcher::Diameter);
+        if (isRadial) {
+            auto* radDiamBtn = new QToolButton(pillHost);
+            radDiamBtn->setObjectName(QStringLiteral("datumRadiusDiamBtn"));
+            radDiamBtn->setCheckable(true);
+            radDiamBtn->setAutoRaise(true);
+            radDiamBtn->setFixedSize(26, 26);
+            radDiamBtn->setIconSize(QSize(16, 16));
+            const bool isDiam = ui.rbDiameter->isChecked();
+            radDiamBtn->setChecked(isDiam);
+            radDiamBtn->setIcon(constraintTypeIcon(isDiam ? Sketcher::Diameter : Sketcher::Radius));
+            radDiamBtn->setToolTip(
+                isDiam ? tr("Diameter (click to switch to Radius)")
+                       : tr("Radius (click to switch to Diameter)")
+            );
+            QObject::connect(
+                radDiamBtn,
+                &QToolButton::toggled,
+                &dlg,
+                [&ui, radDiamBtn, typeIconLabel](bool diamChecked) {
+                    if (diamChecked) {
+                        ui.rbDiameter->setChecked(true);
+                    }
+                    else {
+                        ui.rbRadius->setChecked(true);
+                    }
+                    const auto nextType = diamChecked ? Sketcher::Diameter : Sketcher::Radius;
+                    const QIcon ic = constraintTypeIcon(nextType);
+                    radDiamBtn->setIcon(ic);
+                    typeIconLabel->setPixmap(ic.pixmap(16, 16));
+                    radDiamBtn->setToolTip(
+                        diamChecked ? tr("Diameter (click to switch to Radius)")
+                                    : tr("Radius (click to switch to Diameter)")
+                    );
+                }
+            );
+            topRow->addWidget(radDiamBtn);
+        }
+
+        // Icon-only Reference / Driving toggle synced bidirectionally with ui.cbDriving
+        auto* refBtn = new QToolButton(pillHost);
+        refBtn->setObjectName(QStringLiteral("datumReferenceBtn"));
+        refBtn->setCheckable(true);
+        refBtn->setAutoRaise(true);
+        refBtn->setFixedSize(26, 26);
+        refBtn->setIconSize(QSize(16, 16));
+        refBtn->setIcon(Gui::BitmapFactory().iconFromTheme("Sketcher_Toggle_Constraint_Driving"));
+        refBtn->setChecked(ui.cbDriving->isChecked());
+        refBtn->setToolTip(tr("Toggle Reference (Driven) dimension"));
+        QObject::connect(refBtn, &QToolButton::toggled, &dlg, [&ui](bool checked) {
+            if (ui.cbDriving->isChecked() != checked) {
+                ui.cbDriving->setChecked(checked);
+            }
+        });
+        QObject::connect(ui.cbDriving, &QCheckBox::toggled, refBtn, [refBtn](bool checked) {
+            QSignalBlocker guard(refBtn);
+            refBtn->setChecked(checked);
+        });
+        topRow->addWidget(refBtn);
+
+        // Icon-only Name tag toggle (keeps default pill ultra-compact single-row)
+        auto* nameToggleBtn = new QToolButton(pillHost);
+        nameToggleBtn->setObjectName(QStringLiteral("datumNameToggleBtn"));
+        nameToggleBtn->setCheckable(true);
+        nameToggleBtn->setAutoRaise(true);
+        nameToggleBtn->setFixedSize(26, 26);
+        nameToggleBtn->setIconSize(QSize(15, 15));
+        nameToggleBtn->setIcon(makeNameTagIcon());
+        nameToggleBtn->setChecked(initiallyShowName);
+        nameToggleBtn->setToolTip(tr("Edit constraint name"));
+        QObject::connect(nameToggleBtn, &QToolButton::toggled, &dlg, [&dlg, &ui](bool showName) {
+            ui.name->setVisible(showName);
+            dlg.adjustSize();
+            if (showName) {
+                ui.name->setFocus();
+                ui.name->selectAll();
+            }
+            else {
+                ui.labelEdit->setFocus();
+            }
+        });
+        topRow->addWidget(nameToggleBtn);
+    }
+
+    pillLayout->addLayout(topRow);
+    pillLayout->addWidget(ui.name);
+
+    // Replace default layout margins so the floating pill wraps tightly around pillHost
+    if (ui.verticalLayout) {
+        ui.verticalLayout->setContentsMargins(0, 0, 0, 0);
+        ui.verticalLayout->setSpacing(0);
+        ui.verticalLayout->insertWidget(0, pillHost);
+    }
+
+    if (auto* floating = dynamic_cast<FloatingDatumDialog*>(&dlg)) {
+        floating->bindInputWidgets(ui.labelEdit, ui.name);
+    }
+
+    dlg.setMinimumSize(0, 0);
+    dlg.adjustSize();
+}
+
 int EditDatumDialog::exec(bool atCursor)
 {
     // Return if constraint doesn't have editable value
@@ -115,17 +608,13 @@ int EditDatumDialog::exec(bool atCursor)
 
         Base::Quantity init_val;
 
-        QDialog dlg(Gui::getMainWindow());
+        auto dlgPtr = createFloatingDialog(Gui::getMainWindow());
+        QDialog& dlg = *dlgPtr;
         if (!ui_ins_datum) {
             ui_ins_datum.reset(new Ui_InsertDatum);
             ui_ins_datum->setupUi(&dlg);
         }
         double datum = Constr->getValue();
-
-        bool showRadiusDiameterBtns = Constr->Type == Sketcher::Radius
-            || Constr->Type == Sketcher::Diameter;
-        ui_ins_datum->rbRadius->setVisible(showRadiusDiameterBtns);
-        ui_ins_datum->rbDiameter->setVisible(showRadiusDiameterBtns);
 
         ui_ins_datum->labelEdit->setEntryName(QByteArray("DatumValue"));
         if (Constr->Type == Sketcher::Angle) {
@@ -189,6 +678,14 @@ int EditDatumDialog::exec(bool atCursor)
 
         ui_ins_datum->cbDriving->setChecked(!Constr->isDriving);
 
+        configureFloatingUi(
+            dlg,
+            *ui_ins_datum,
+            Constr->Type,
+            /*allowExtraControls=*/true,
+            /*initiallyShowName=*/!Constr->Name.empty()
+        );
+
         connect(ui_ins_datum->cbDriving, &QCheckBox::toggled, this, &EditDatumDialog::drivingToggled);
         connect(
             ui_ins_datum->labelEdit,
@@ -207,18 +704,27 @@ int EditDatumDialog::exec(bool atCursor)
         connect(&dlg, &QDialog::rejected, this, &EditDatumDialog::rejected);
 
         if (atCursor) {
-            dlg.show();  // Need to show the dialog so geometry is computed
-            QRect pg = dlg.parentWidget()->geometry();
-            int Xmin = pg.x() + 10;
-            int Ymin = pg.y() + 10;
-            int Xmax = pg.x() + pg.width() - dlg.geometry().width() - 10;
-            int Ymax = pg.y() + pg.height() - dlg.geometry().height() - 10;
-            int x = Xmax < Xmin ? (Xmin + Xmax) / 2
-                                : std::min(std::max(QCursor::pos().x(), Xmin), Xmax);
-            int y = Ymax < Ymin ? (Ymin + Ymax) / 2
-                                : std::min(std::max(QCursor::pos().y(), Ymin), Ymax);
-            dlg.setGeometry(x, y, dlg.geometry().width(), dlg.geometry().height());
+            dlg.show();  // Ensure final compact pill size is computed before positioning
+            dlg.adjustSize();
+            const QSize sz = dlg.size();
+            QRect bounds = dlg.parentWidget() ? dlg.parentWidget()->frameGeometry() : QRect();
+            if (QScreen* screen = QGuiApplication::screenAt(QCursor::pos())) {
+                bounds = bounds.isValid() ? bounds.intersected(screen->availableGeometry())
+                                          : screen->availableGeometry();
+            }
+            const int xMin = bounds.left() + 10;
+            const int yMin = bounds.top() + 10;
+            const int xMax = std::max(xMin, bounds.right() - sz.width() - 10);
+            const int yMax = std::max(yMin, bounds.bottom() - sz.height() - 10);
+            // Offset slightly away from cursor so the hovered dimension text stays unobstructed
+            const QPoint desired = QCursor::pos() + QPoint(14, -sz.height() / 2 - 12);
+            const int x = std::clamp(desired.x(), xMin, xMax);
+            const int y = std::clamp(desired.y(), yMin, yMax);
+            dlg.move(x, y);
         }
+
+        ui_ins_datum->labelEdit->setFocus();
+        ui_ins_datum->labelEdit->selectNumber();
 
         return dlg.exec();
     }
@@ -229,7 +735,7 @@ int EditDatumDialog::exec(bool atCursor)
 void EditDatumDialog::typeChanged(bool checked)
 {
     Q_UNUSED(checked);
-    if (!ui_ins_datum->rbRadius->isVisible()) {
+    if (Constr->Type != Sketcher::Radius && Constr->Type != Sketcher::Diameter) {
         return;
     }
 

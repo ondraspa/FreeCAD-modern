@@ -30,6 +30,7 @@ add_executable(Gui_tests_run
         NativeGesturePinchTest.cpp
         NavigationStylePinchTest.cpp
         NavigationStyleWheelTest.cpp
+        Phase5ParametricsAndTreeTest.cpp
         SelectionTest.cpp
         SoMouseWheelEventTest.cpp
 )

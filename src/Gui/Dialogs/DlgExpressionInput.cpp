@@ -24,11 +24,17 @@
  ***************************************************************************/
 
 #include <QApplication>
+#include <QGuiApplication>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QPushButton>
-#include <QTreeWidget>
+#include <QSignalBlocker>
 #include <QStyledItemDelegate>
+#include <QToolButton>
+#include <QTreeWidget>
 
 #include <App/Application.h>
 #include <App/Document.h>
@@ -38,6 +44,8 @@
 #include <App/VarSet.h>
 #include <Base/Console.h>
 #include <Base/Tools.h>
+#include <algorithm>
+#include <functional>
 #include <regex>
 
 #include "Dialogs/DlgExpressionInput.h"
@@ -54,6 +62,72 @@ using namespace App;
 using namespace Gui::Dialog;
 
 FC_LOG_LEVEL_INIT("DlgExpressionInput", true, true)
+
+namespace
+{
+
+bool exprUsePerPixelAlpha()
+{
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    return true;
+#else
+    return QGuiApplication::platformName().contains(QStringLiteral("wayland"), Qt::CaseInsensitive);
+#endif
+}
+
+QIcon makeExprGlyphIcon(const std::function<void(QPainter&)>& drawFn)
+{
+    constexpr int kLogicalSize = 16;
+    constexpr int kScale = 2;
+    QPixmap pm(kLogicalSize * kScale, kLogicalSize * kScale);
+    pm.setDevicePixelRatio(kScale);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    drawFn(p);
+    return QIcon(pm);
+}
+
+QIcon makeExprCheckIcon()
+{
+    return makeExprGlyphIcon([](QPainter& p) {
+        QPen pen(QColor(0x16, 0xa3, 0x4a), 2.1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        QPainterPath path;
+        path.moveTo(3.2, 8.6);
+        path.lineTo(6.5, 11.8);
+        path.lineTo(13.0, 4.5);
+        p.drawPath(path);
+    });
+}
+
+QIcon makeExprCancelIcon()
+{
+    return makeExprGlyphIcon([](QPainter& p) {
+        QPen pen(QColor(0xdc, 0x26, 0x26), 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.drawLine(QPointF(4.2, 4.2), QPointF(11.8, 11.8));
+        p.drawLine(QPointF(11.8, 4.2), QPointF(4.2, 11.8));
+    });
+}
+
+QIcon makeExprResetIcon()
+{
+    return makeExprGlyphIcon([](QPainter& p) {
+        QPen pen(QColor(0x47, 0x55, 0x69), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(3.0, 3.0, 10.0, 10.0), 40 * 16, 260 * 16);
+        QPainterPath head;
+        head.moveTo(11.2, 2.8);
+        head.lineTo(13.2, 5.6);
+        head.lineTo(9.8, 5.8);
+        p.drawPath(head);
+    });
+}
+
+}  // namespace
 
 DlgExpressionInput::DlgExpressionInput(
     const App::ObjectIdentifier& _path,
@@ -78,7 +152,61 @@ DlgExpressionInput::DlgExpressionInput(
     discardBtn = ui->buttonBox->button(QDialogButtonBox::Reset);
     discardBtn->setToolTip(tr("Revert to last calculated value (as constant)"));
 
+    // Convert OK / Reset to crisp icon-only buttons and add an icon-only Cancel button (no text labels)
+    okBtn->setObjectName(QStringLiteral("exprAcceptBtn"));
+    okBtn->setText(QString());
+    okBtn->setIcon(makeExprCheckIcon());
+    okBtn->setIconSize(QSize(15, 15));
+    okBtn->setFixedSize(26, 26);
+    okBtn->setToolTip(tr("Accept expression (Enter)"));
+
+    discardBtn->setObjectName(QStringLiteral("exprResetBtn"));
+    discardBtn->setText(QString());
+    discardBtn->setIcon(makeExprResetIcon());
+    discardBtn->setIconSize(QSize(15, 15));
+    discardBtn->setFixedSize(26, 26);
+
+    cancelBtn = new QPushButton(this);
+    cancelBtn->setObjectName(QStringLiteral("exprCancelBtn"));
+    cancelBtn->setText(QString());
+    cancelBtn->setIcon(makeExprCancelIcon());
+    cancelBtn->setIconSize(QSize(14, 14));
+    cancelBtn->setFixedSize(26, 26);
+    cancelBtn->setToolTip(tr("Cancel (Esc)"));
+    ui->buttonBox->addButton(cancelBtn, QDialogButtonBox::RejectRole);
+    connect(cancelBtn, &QPushButton::clicked, this, &DlgExpressionInput::reject);
+
     initializeVarSets();
+
+    // Replace bulky "Store in Variable Set..." checkbox text with a compact checkable icon button
+    const bool canStoreVarSet = !ui->checkBoxVarSets->isHidden();
+    ui->checkBoxVarSets->hide();
+    ui->label->hide();
+    ui->ctrlArea->setAutoFillBackground(false);
+    ui->ctrlArea->setFrameShape(QFrame::NoFrame);
+
+    if (canStoreVarSet) {
+        auto* varSetBtn = new QToolButton(this);
+        varSetBtn->setObjectName(QStringLiteral("exprVarSetBtn"));
+        varSetBtn->setCheckable(true);
+        varSetBtn->setAutoRaise(true);
+        varSetBtn->setIcon(BitmapFactory().iconFromTheme("VarSet"));
+        varSetBtn->setIconSize(QSize(15, 15));
+        varSetBtn->setFixedSize(26, 26);
+        varSetBtn->setToolTip(tr("Store expression in Variable Set…"));
+        connect(varSetBtn, &QToolButton::toggled, this, [this](bool checked) {
+            ui->checkBoxVarSets->setChecked(checked);
+        });
+        connect(ui->checkBoxVarSets, &QCheckBox::toggled, varSetBtn, [varSetBtn](bool checked) {
+            QSignalBlocker guard(varSetBtn);
+            varSetBtn->setChecked(checked);
+        });
+        ui->horizontalLayout_6->insertWidget(0, varSetBtn);
+    }
+
+    // Move compact result readout onto the same sleek bottom row as the icon buttons
+    ui->horizontalSpacer_2->changeSize(4, 0, QSizePolicy::Fixed, QSizePolicy::Fixed);
+    ui->horizontalLayout_6->insertWidget(canStoreVarSet ? 1 : 0, ui->ctrlArea, 1);
 
     // Connect signal(s)
     connect(ui->expression, &ExpressionTextEdit::textChanged, this, &DlgExpressionInput::textChanged);
@@ -98,14 +226,68 @@ DlgExpressionInput::DlgExpressionInput(
     DocumentObject* docObj = path.getDocumentObject();
     ui->expression->setDocumentObject(docObj);
 
+    // Light translucent frosted floating card styling (consistent with inline dimension editing)
+    setStyleSheet(QStringLiteral(
+        "QDialog#DlgExpressionInput { background: transparent; color: #0f172a; }"
+        "QDialog#DlgExpressionInput QPlainTextEdit#expression, "
+        "QDialog#DlgExpressionInput QLineEdit, "
+        "QDialog#DlgExpressionInput QComboBox {"
+        "  background-color: rgba(255, 255, 255, 242);"
+        "  color: #0f172a;"
+        "  border: 1px solid rgba(148, 163, 184, 195);"
+        "  border-radius: 5px;"
+        "  padding: 3px 6px;"
+        "  font-size: 12px;"
+        "  selection-background-color: #3b82f6;"
+        "  selection-color: #ffffff;"
+        "}"
+        "QDialog#DlgExpressionInput QPlainTextEdit#expression:focus, "
+        "QDialog#DlgExpressionInput QLineEdit:focus {"
+        "  border: 1.5px solid #3b82f6;"
+        "  background-color: #ffffff;"
+        "}"
+        "QDialog#DlgExpressionInput QFrame#ctrlArea { background: transparent; border: none; }"
+        "QDialog#DlgExpressionInput QLabel { color: #334155; font-size: 11px; }"
+        "QDialog#DlgExpressionInput QGroupBox { border: 1px solid rgba(148, 163, 184, 160); border-radius: 5px; margin-top: 2px; }"
+        "QDialog#DlgExpressionInput QPushButton, "
+        "QDialog#DlgExpressionInput QToolButton {"
+        "  background-color: transparent;"
+        "  border: 1px solid transparent;"
+        "  border-radius: 5px;"
+        "  padding: 2px;"
+        "  min-width: 0px;"
+        "  min-height: 0px;"
+        "}"
+        "QDialog#DlgExpressionInput QPushButton:hover, "
+        "QDialog#DlgExpressionInput QToolButton:hover {"
+        "  background-color: rgba(15, 23, 42, 18);"
+        "  border: 1px solid rgba(148, 163, 184, 140);"
+        "}"
+        "QDialog#DlgExpressionInput QPushButton#exprAcceptBtn:hover {"
+        "  background-color: rgba(22, 163, 74, 34);"
+        "  border: 1px solid rgba(22, 163, 74, 140);"
+        "}"
+        "QDialog#DlgExpressionInput QPushButton#exprCancelBtn:hover {"
+        "  background-color: rgba(220, 38, 38, 30);"
+        "  border: 1px solid rgba(220, 38, 38, 140);"
+        "}"
+        "QDialog#DlgExpressionInput QPushButton:disabled {"
+        "  opacity: 0.35;"
+        "}"
+        "QDialog#DlgExpressionInput QToolButton:checked {"
+        "  background-color: rgba(59, 130, 246, 38);"
+        "  border: 1px solid rgba(59, 130, 246, 175);"
+        "}"
+    ));
+
     // There are some platforms where setting no system background causes a black
     // rectangle to appear. To avoid this the 'NoSystemBackground' parameter can be
     // set to false. Then a normal non-modal dialog will be shown instead (#0002440).
-    bool noBackground = App::GetApplication()
-                            .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Expression")
-                            ->GetBool("NoSystemBackground", false);
+    m_noSystemBackground = App::GetApplication()
+                               .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Expression")
+                               ->GetBool("NoSystemBackground", false);
 
-    if (noBackground) {
+    if (m_noSystemBackground) {
 #if defined(Q_OS_MACOS)
         setWindowFlags(Qt::Widget | Qt::Popup | Qt::FramelessWindowHint);
 #else
@@ -113,20 +295,29 @@ DlgExpressionInput::DlgExpressionInput(
 #endif
         setAttribute(Qt::WA_NoSystemBackground, true);
         setAttribute(Qt::WA_TranslucentBackground, true);
+        m_usePerPixelAlpha = true;
     }
     else {
-        ui->expression->setMinimumWidth(300);
-        ui->expression->setMinimumHeight(80);
+        setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+        m_usePerPixelAlpha = exprUsePerPixelAlpha();
+        if (m_usePerPixelAlpha) {
+            setAttribute(Qt::WA_TranslucentBackground, true);
+        }
+        else {
+            setWindowOpacity(0.88);
+        }
+        ui->expression->setMinimumWidth(280);
+        ui->expression->setMinimumHeight(44);
+        ui->expression->setMaximumHeight(120);
         ui->msg->setWordWrap(true);
-        ui->msg->setMaximumHeight(200);
-        ui->msg->setMinimumWidth(280);
-        ui->verticalLayout->setContentsMargins(9, 9, 9, 9);
+        ui->msg->setMaximumHeight(120);
+        ui->msg->setMinimumWidth(120);
+        ui->verticalLayout->setContentsMargins(8, 7, 8, 7);
+        ui->verticalLayout->setSpacing(5);
+        this->setMinimumSize(300, 0);
         this->adjustSize();
-        // It is strange that (at least on Linux) DlgExpressionInput will shrink
-        // to be narrower than ui->expression after calling adjustSize() above.
-        // Why?
-        if (this->width() < ui->expression->width() + 18) {
-            this->resize(ui->expression->width() + 18, this->height());
+        if (this->width() < ui->expression->width() + 16) {
+            this->resize(ui->expression->width() + 16, this->height());
         }
     }
     ui->expression->setFocus();
@@ -373,8 +564,8 @@ void DlgExpressionInput::checkExpression(const QString& text)
         okBtn->setEnabled(true);
         ui->msg->clear();
 
-        // set default palette as we may have read text right now
-        ui->msg->setPalette(okBtn->palette());
+        // Reset result text color to crisp dark slate on our light frosted card
+        ui->msg->setStyleSheet(QStringLiteral("color: #1e293b; font-weight: 600;"));
 
         auto* n = freecad_cast<NumberExpression*>(result.get());
         if (n) {
@@ -404,10 +595,7 @@ void DlgExpressionInput::checkExpression(const QString& text)
                 }
                 else if (!value.isDimensionless()) {
                     msg += tr(" (Warning: unit discarded)");
-
-                    QPalette p(ui->msg->palette());
-                    p.setColor(QPalette::WindowText, Qt::red);
-                    ui->msg->setPalette(p);
+                    ui->msg->setStyleSheet(QStringLiteral("color: #dc2626;"));
                 }
 
                 numberRange.throwIfOutOfRange(value);
@@ -456,9 +644,7 @@ void DlgExpressionInput::textChanged()
     catch (Base::Exception& e) {
         message = e.what();
         setMsgText();
-        QPalette p(ui->msg->palette());
-        p.setColor(QPalette::WindowText, Qt::red);
-        ui->msg->setPalette(p);
+        ui->msg->setStyleSheet(QStringLiteral("color: #dc2626;"));
         okBtn->setDisabled(true);
     }
 }
@@ -469,24 +655,70 @@ void DlgExpressionInput::setDiscarded()
     reject();
 }
 
+void DlgExpressionInput::paintEvent(QPaintEvent* event)
+{
+    if (m_noSystemBackground) {
+        QDialog::paintEvent(event);
+        return;
+    }
+
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF bounds = QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75);
+    const qreal radius = m_usePerPixelAlpha ? 8.0 : 4.0;
+
+    painter.setBrush(QColor(246, 250, 255, m_usePerPixelAlpha ? 218 : 238));
+    painter.setPen(QPen(QColor(148, 163, 184, 210), 1.0));
+    painter.drawRoundedRect(bounds, radius, radius);
+
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(255, 255, 255, 190), 1.0));
+    painter.drawRoundedRect(
+        bounds.adjusted(1.0, 1.0, -1.0, -1.0),
+        std::max(1.0, radius - 1.0),
+        std::max(1.0, radius - 1.0)
+    );
+}
+
 void DlgExpressionInput::mouseReleaseEvent(QMouseEvent* event)
 {
-    Q_UNUSED(event);
+    if (m_dragging && event && event->button() == Qt::LeftButton) {
+        m_dragging = false;
+        event->accept();
+        return;
+    }
+    QDialog::mouseReleaseEvent(event);
+}
+
+void DlgExpressionInput::mouseMoveEvent(QMouseEvent* event)
+{
+    if (m_dragging && event && (event->buttons() & Qt::LeftButton)) {
+        move(event->globalPosition().toPoint() - m_dragOffset);
+        event->accept();
+        return;
+    }
+    QDialog::mouseMoveEvent(event);
 }
 
 void DlgExpressionInput::mousePressEvent(QMouseEvent* event)
 {
-    Q_UNUSED(event);
-
-    // The 'FramelessWindowHint' is also set when the background is transparent.
-    if (windowFlags() & Qt::FramelessWindowHint) {
-        // we need to reject the dialog when clicked on the background. As the background is
-        // transparent this is the expected behaviour for the user
+    // In explicit legacy NoSystemBackground popup mode, clicking dismisses when completer is closed.
+    if (m_noSystemBackground) {
         bool on = ui->expression->completerActive();
         if (!on) {
             this->reject();
         }
+        return;
     }
+
+    if (event && event->button() == Qt::LeftButton) {
+        m_dragging = true;
+        m_dragOffset = event->globalPosition().toPoint() - frameGeometry().topLeft();
+        event->accept();
+        return;
+    }
+    QDialog::mousePressEvent(event);
 }
 
 void DlgExpressionInput::show()

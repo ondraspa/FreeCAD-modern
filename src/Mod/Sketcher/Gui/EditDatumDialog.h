@@ -24,6 +24,9 @@
 #include <QObject>
 #include <memory>
 
+#include <Mod/Sketcher/App/Constraint.h>
+
+class QDialog;
 
 namespace Sketcher
 {
@@ -49,6 +52,18 @@ public:
 
     int exec(bool atCursor = true);
     bool isSuccess();
+
+    /// Creates a frameless, draggable, light translucent dialog suitable for inline dimension editing.
+    static std::unique_ptr<QDialog> createFloatingDialog(QWidget* parent = nullptr);
+
+    /// Transforms InsertDatum UI into a compact, icon-only floating pill (no OK/Cancel text buttons).
+    static void configureFloatingUi(
+        QDialog& dlg,
+        Ui_InsertDatum& ui,
+        Sketcher::ConstraintType constrType,
+        bool allowExtraControls = true,
+        bool initiallyShowName = false
+    );
 
 private:
     Sketcher::SketchObject* sketch;

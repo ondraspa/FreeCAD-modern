@@ -692,6 +692,7 @@ SET(Dock_Windows_CPP_SRCS
     ComboView.cpp
     DockWindow.cpp
     PropertyView.cpp
+    QuickVariablePanel.cpp
     ReportView.cpp
     Selection/SelectionView.cpp
     ToolBox.cpp
@@ -706,6 +707,7 @@ SET(Dock_Windows_HPP_SRCS
     ComboView.h
     DockWindow.h
     PropertyView.h
+    QuickVariablePanel.h
     ReportView.h
     Selection/SelectionView.h
     ToolBox.h
@@ -1284,6 +1286,8 @@ SET(ViewportOverlays_SRCS
     ViewportOverlays/SelectionBreadcrumbs.cpp
     ViewportOverlays/ShortcutBarPopup.h
     ViewportOverlays/ShortcutBarPopup.cpp
+    ViewportOverlays/ViewOrientationPopover.h
+    ViewportOverlays/ViewOrientationPopover.cpp
     ViewportOverlays/ViewportOverlayController.h
     ViewportOverlays/ViewportOverlayController.cpp
 )

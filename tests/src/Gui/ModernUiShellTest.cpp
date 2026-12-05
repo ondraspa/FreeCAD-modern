@@ -3,14 +3,23 @@
 #include <QAction>
 #include <QDialogButtonBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QSignalSpy>
 #include <QTest>
 #include <QToolButton>
 #include <QWidget>
 
+#include <App/Application.h>
+#include <App/Document.h>
+#include <App/FeatureTest.h>
+#include <App/PropertyUnits.h>
+#include <App/VarSet.h>
+
 #include <Gui/CommandRibbon/CommandRibbonBar.h>
 #include <Gui/CommandRibbon/CommandRibbonRegistry.h>
 #include <Gui/CommandRibbon/CommandSearchPopup.h>
+#include <Gui/ExpressionCompleter.h>
+#include <Gui/QuickVariablePanel.h>
 #include <Gui/ViewportOverlays/ConfirmationCorner.h>
 #include <Gui/ViewportOverlays/ContextMiniToolbar.h>
 #include <Gui/ViewportOverlays/HeadsUpViewBar.h>
@@ -19,6 +28,7 @@
 #include <Gui/ViewportOverlays/QuickMeasureHud.h>
 #include <Gui/ViewportOverlays/SelectionBreadcrumbs.h>
 #include <Gui/ViewportOverlays/ShortcutBarPopup.h>
+#include <Gui/ViewportOverlays/ViewOrientationPopover.h>
 
 #include <src/App/InitApplication.h>
 
@@ -422,6 +432,258 @@ private Q_SLOTS:
 
         bar.dismiss();
         QVERIFY(bar.isHidden());
+    }
+
+    void testViewOrientationPopoverLifecycleAndShortcuts()
+    {
+        QWidget host;
+        host.resize(1000, 700);
+        host.show();
+
+        Gui::ViewOrientationPopover popover(&host);
+        QVERIFY(popover.isHidden());
+        QCOMPARE(popover.orientationButtonCount(), 9);
+        QCOMPARE(popover.quickActionButtonCount(), 3);
+
+        const auto entries = Gui::ViewOrientationPopover::defaultOrientationEntries();
+        QCOMPARE(static_cast<int>(entries.size()), 9);
+        bool hasFront = false;
+        bool hasRear = false;
+        bool hasIso = false;
+        for (const auto& entry : entries) {
+            if (entry.commandName == "Std_ViewFront") {
+                hasFront = true;
+            }
+            if (entry.commandName == "Std_ViewRear") {
+                hasRear = true;
+            }
+            if (entry.commandName == "Std_ViewIsometric") {
+                hasIso = true;
+            }
+        }
+        QVERIFY(hasFront);
+        QVERIFY(hasRear);
+        QVERIFY(hasIso);
+
+        QSignalSpy cmdSpy(&popover, &Gui::ViewOrientationPopover::commandTriggered);
+
+        popover.showAt(QPoint(250, 250));
+        QVERIFY(!popover.isHidden());
+
+        // Keyboard shortcut '1' -> Front + auto-dismiss
+        QTest::keyClick(&popover, Qt::Key_1);
+        QCOMPARE(cmdSpy.count(), 1);
+        QCOMPARE(cmdSpy.at(0).at(0).toString(), QStringLiteral("Std_ViewFront"));
+        QVERIFY(popover.isHidden());
+
+        // 'F' -> Fit All
+        popover.showAt(QPoint(250, 250));
+        QTest::keyClick(&popover, Qt::Key_F);
+        QCOMPARE(cmdSpy.count(), 2);
+        QCOMPARE(cmdSpy.at(1).at(0).toString(), QStringLiteral("Std_ViewFitAll"));
+        QVERIFY(popover.isHidden());
+
+        // 'N' -> Normal To (Std_AlignToSelection)
+        popover.showAt(QPoint(250, 250));
+        QTest::keyClick(&popover, Qt::Key_N);
+        QCOMPARE(cmdSpy.count(), 3);
+        QCOMPARE(cmdSpy.at(2).at(0).toString(), QStringLiteral("Std_AlignToSelection"));
+        QVERIFY(popover.isHidden());
+
+        // '0' -> Isometric
+        popover.showAt(QPoint(250, 250));
+        QTest::keyClick(&popover, Qt::Key_0);
+        QCOMPARE(cmdSpy.count(), 4);
+        QCOMPARE(cmdSpy.at(3).at(0).toString(), QStringLiteral("Std_ViewIsometric"));
+        QVERIFY(popover.isHidden());
+
+        // Escape dismisses without firing any command
+        popover.showAt(QPoint(250, 250));
+        QVERIFY(!popover.isHidden());
+        QTest::keyClick(&popover, Qt::Key_Escape);
+        QVERIFY(popover.isHidden());
+        QCOMPARE(cmdSpy.count(), 4);
+    }
+
+    void testQuickVariablePanelUiAndVarSetRoundTrip()
+    {
+        // Name validation
+        QVERIFY(Gui::QuickVariablePanel::isValidVariableName(QStringLiteral("wall_thickness")));
+        QVERIFY(Gui::QuickVariablePanel::isValidVariableName(QStringLiteral("Height1")));
+        QVERIFY(!Gui::QuickVariablePanel::isValidVariableName(QString()));
+        QVERIFY(!Gui::QuickVariablePanel::isValidVariableName(QStringLiteral("1bad")));
+        QVERIFY(!Gui::QuickVariablePanel::isValidVariableName(QStringLiteral("a-b")));
+        QVERIFY(!Gui::QuickVariablePanel::isValidVariableName(QStringLiteral("Name")));
+        QVERIFY(!Gui::QuickVariablePanel::isValidVariableName(QStringLiteral("Label")));
+        QVERIFY(!Gui::QuickVariablePanel::isValidVariableName(QStringLiteral("Placement")));
+
+        App::DocumentInitFlags flags;
+        flags.createView = false;
+        const std::string docName = App::GetApplication().getUniqueDocumentName("phase5_var_ui");
+        App::Document* doc = App::GetApplication().newDocument(docName.c_str(), "test", flags);
+        QVERIFY(doc != nullptr);
+
+        Gui::QuickVariablePanel panel;
+        QVERIFY(!panel.isExpanded());
+
+        auto* toggleBtn = panel.findChild<QToolButton*>(QStringLiteral("quickVarToggleBtn"));
+        auto* quickAddBtn = panel.findChild<QToolButton*>(QStringLiteral("quickVarAddBtn"));
+        QVERIFY(toggleBtn != nullptr);
+        QVERIFY(quickAddBtn != nullptr);
+
+        toggleBtn->click();
+        QVERIFY(panel.isExpanded());
+        toggleBtn->click();
+        QVERIFY(!panel.isExpanded());
+        quickAddBtn->click();
+        QVERIFY(panel.isExpanded());
+
+        // Round-trip all 5 variable kinds onto native App::VarSet
+        QString err;
+        QVERIFY2(
+            Gui::QuickVariablePanel::addVariable(
+                doc,
+                QStringLiteral("wall_thickness"),
+                QStringLiteral("5 mm"),
+                Gui::QuickVariablePanel::VariableKind::Length,
+                &err
+            ),
+            qPrintable(err)
+        );
+        QVERIFY(Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("draft_angle"),
+            QStringLiteral("12 deg"),
+            Gui::QuickVariablePanel::VariableKind::Angle,
+            &err
+        ));
+        QVERIFY(Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("bolt_count"),
+            QStringLiteral("6"),
+            Gui::QuickVariablePanel::VariableKind::Integer,
+            &err
+        ));
+        QVERIFY(Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("scale_factor"),
+            QStringLiteral("1.5"),
+            Gui::QuickVariablePanel::VariableKind::Float,
+            &err
+        ));
+        QVERIFY(Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("part_code"),
+            QStringLiteral("REV-A"),
+            Gui::QuickVariablePanel::VariableKind::String,
+            &err
+        ));
+
+        // Duplicate name rejected
+        QString dupErr;
+        QVERIFY(!Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("wall_thickness"),
+            QStringLiteral("10 mm"),
+            Gui::QuickVariablePanel::VariableKind::Length,
+            &dupErr
+        ));
+        QVERIFY(!dupErr.isEmpty());
+
+        const auto entries = Gui::QuickVariablePanel::collectVariables(doc);
+        QCOMPARE(static_cast<int>(entries.size()), 5);
+
+        App::VarSet* varSet = Gui::QuickVariablePanel::findOrCreateVarSet(doc);
+        QVERIFY(varSet != nullptr);
+
+        // Unit conversion on update ("2 in" -> 50.8 mm) + Undo check
+        QVERIFY(Gui::QuickVariablePanel::updateVariableValue(
+            varSet,
+            QStringLiteral("wall_thickness"),
+            QStringLiteral("2 in"),
+            &err
+        ));
+        auto* lenProp = dynamic_cast<App::PropertyLength*>(varSet->getPropertyByName("wall_thickness"));
+        QVERIFY(lenProp != nullptr);
+        QVERIFY(std::abs(lenProp->getValue() - 50.8) < 1e-4);
+
+        doc->undo();
+        QVERIFY(std::abs(lenProp->getValue() - 5.0) < 1e-4);
+
+        // Remove variable
+        QVERIFY(Gui::QuickVariablePanel::removeVariable(varSet, QStringLiteral("part_code")));
+        QCOMPARE(static_cast<int>(Gui::QuickVariablePanel::collectVariables(doc).size()), 4);
+
+        panel.refreshNow();
+        QCOMPARE(panel.variableCount(), 4);
+
+        App::GetApplication().closeDocument(docName.c_str());
+    }
+
+    void testExpressionCompleterHashVariableAutocomplete()
+    {
+        App::DocumentInitFlags flags;
+        flags.createView = false;
+        const std::string docName = App::GetApplication().getUniqueDocumentName("phase5_hash_expr");
+        App::Document* doc = App::GetApplication().newDocument(docName.c_str(), "test", flags);
+        QVERIFY(doc != nullptr);
+
+        QString err;
+        QVERIFY(Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("wall_thickness"),
+            QStringLiteral("5 mm"),
+            Gui::QuickVariablePanel::VariableKind::Length,
+            &err
+        ));
+        QVERIFY(Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("pocket_depth"),
+            QStringLiteral("12 mm"),
+            Gui::QuickVariablePanel::VariableKind::Length,
+            &err
+        ));
+
+        auto* boxFeature = doc->addObject("App::FeatureTest", "BoxFeature");
+        QVERIFY(boxFeature != nullptr);
+
+        Gui::ExpressionLineEdit lineEdit;
+        lineEdit.setDocumentObject(boxFeature);
+        Gui::ExpressionCompleter* completer = lineEdit.getCompleter();
+        QVERIFY(completer != nullptr);
+
+        // Bare '#' lists all VarSet dynamic properties in current document
+        completer->slotUpdate(QStringLiteral("#"), 1);
+        auto* completionModel = completer->completionModel();
+        QVERIFY(completionModel != nullptr);
+        QCOMPARE(completionModel->rowCount(), 2);
+
+        // Typing '#wall' inside an expression filters to wall_thickness and resolves to Variables.wall_thickness
+        completer->slotUpdate(QStringLiteral("10 + #wall"), 10);
+        QCOMPARE(completionModel->rowCount(), 1);
+        const QModelIndex firstIdx = completionModel->index(0, 0);
+        const QString displayText = completionModel->data(firstIdx, Qt::DisplayRole).toString();
+        const QString editText = completionModel->data(firstIdx, Qt::UserRole).toString();
+        QVERIFY(displayText.startsWith(QStringLiteral("#wall_thickness")));
+        QVERIFY(displayText.contains(QStringLiteral("Variables.wall_thickness")));
+        QCOMPARE(editText, QStringLiteral("Variables.wall_thickness"));
+        QVERIFY(completer->setCurrentRow(0));
+        QCOMPARE(completer->currentCompletion(), QStringLiteral("Variables.wall_thickness"));
+
+        // Cross-document 'DocName#Obj' syntax must NOT be hijacked by '#' variable filter
+        const QString crossDocPrefix = QString::fromUtf8(doc->getName()) + QStringLiteral("#Box");
+        completer->slotUpdate(crossDocPrefix, crossDocPrefix.size());
+        bool matchedHashVar = false;
+        for (int r = 0; r < completionModel->rowCount(); ++r) {
+            if (completionModel->data(completionModel->index(r, 0), Qt::DisplayRole)
+                    .toString()
+                    .startsWith(QLatin1Char('#'))) {
+                matchedHashVar = true;
+            }
+        }
+        QVERIFY(!matchedHashVar);
+
+        App::GetApplication().closeDocument(docName.c_str());
     }
 };
 

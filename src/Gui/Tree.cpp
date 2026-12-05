@@ -32,6 +32,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QProcess>
 #include <QThread>
@@ -52,6 +53,7 @@
 #include <App/DocumentObjectGroup.h>
 #include <App/AutoTransaction.h>
 #include <App/GeoFeatureGroupExtension.h>
+#include <App/GroupExtension.h>
 #include <App/Link.h>
 #include <App/SuppressibleExtension.h>
 
@@ -63,6 +65,7 @@
 #include "Macro.h"
 #include "MainWindow.h"
 #include "MenuManager.h"
+#include "QuickVariablePanel.h"
 #include "TreeParams.h"
 #include "View3DInventor.h"
 #include "ViewProviderDocumentObject.h"
@@ -751,6 +754,11 @@ TreeWidget::TreeWidget(const char* name, QWidget* parent)
     setColumnHidden(2, TreeParams::getHideInternalNames());
     header()->setVisible(!TreeParams::getHideColumn() || !TreeParams::getHideInternalNames());
     TreeParams::onFontSizeChanged();
+
+    ParameterGrp::handle hTreeGrp = App::GetApplication().GetParameterGroupByPath(
+        "User parameter:BaseApp/Preferences/TreeView"
+    );
+    m_showReferenceArrows = hTreeGrp->GetBool("ShowReferenceArrows", true);
 }
 
 TreeWidget::~TreeWidget()
@@ -1380,6 +1388,19 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent* e)
             header()->setVisible(action->isChecked() || internalNameAction->isChecked());
         }
     );
+
+    QAction* refArrowsAction = new QAction(tr("Dynamic Reference Arrows"), this);
+    refArrowsAction->setStatusTip(
+        tr("Shows curved parent (blue) and child (violet) dependency arrows when hovering tree items.")
+    );
+    refArrowsAction->setCheckable(true);
+    refArrowsAction->setChecked(m_showReferenceArrows);
+    settingsMenu.addAction(refArrowsAction);
+    QObject::connect(refArrowsAction, &QAction::triggered, this, [this, refArrowsAction, hGrp]() {
+        const bool show = refArrowsAction->isChecked();
+        hGrp->SetBool("ShowReferenceArrows", show);
+        setShowReferenceArrows(show);
+    });
 
     if (!contextMenu.actions().isEmpty()) {
         try {
@@ -2077,10 +2098,310 @@ void TreeWidget::mousePressEvent(QMouseEvent* event)
     QTreeWidget::mousePressEvent(event);
 }
 
+namespace
+{
+
+bool isOriginContainer(const App::DocumentObject* obj)
+{
+    if (!obj) {
+        return true;
+    }
+    static const Base::Type originType = Base::Type::fromName("App::Origin");
+    return !originType.isBad() && obj->isDerivedFrom(originType);
+}
+
+bool isPureContainerOwnership(const App::DocumentObject* container, const App::DocumentObject* child)
+{
+    if (!container || !child) {
+        return false;
+    }
+    if (auto* grpExt = container->getExtensionByType<App::GroupExtension>(true)) {
+        if (grpExt->hasObject(child, false)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void drawCurvedTreeArrow(
+    QPainter& painter,
+    qreal srcX,
+    qreal srcY,
+    qreal dstX,
+    qreal dstY,
+    qreal ctrlX,
+    const QColor& color,
+    const QRect& dstRect
+)
+{
+    // Subtle 3 px accent marker on the left edge of the linked target row
+    QColor barColor = color;
+    barColor.setAlpha(210);
+    painter.fillRect(QRectF(0.0, dstRect.top() + 2.0, 3.0, std::max(4, dstRect.height() - 4)), barColor);
+
+    QPainterPath path;
+    path.moveTo(srcX, srcY);
+    const qreal midY = (srcY + dstY) * 0.5;
+    path.cubicTo(ctrlX, srcY + (midY - srcY) * 0.35, ctrlX, dstY - (dstY - midY) * 0.35, dstX - 5.0, dstY);
+
+    QPen pen(color, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+    painter.drawPath(path);
+
+    // Crisp filled arrowhead pointing right into the linked row
+    QPolygonF head;
+    head << QPointF(dstX, dstY)
+         << QPointF(dstX - 6.0, dstY - 3.6)
+         << QPointF(dstX - 6.0, dstY + 3.6);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawPolygon(head);
+}
+
+}  // namespace
+
+TreeWidget::ReferenceLinks TreeWidget::collectReferenceLinks(const App::DocumentObject* obj)
+{
+    ReferenceLinks result;
+    if (!obj || !obj->isAttachedToDocument()) {
+        return result;
+    }
+
+    std::unordered_set<const App::DocumentObject*> seenParents;
+    seenParents.insert(obj);
+
+    // Parents: objects this item directly depends on (OutList), excluding pure container membership
+    for (App::DocumentObject* parentObj : obj->getOutList()) {
+        if (!parentObj || !parentObj->isAttachedToDocument() || seenParents.contains(parentObj)) {
+            continue;
+        }
+        if (isOriginContainer(parentObj) || isPureContainerOwnership(obj, parentObj)) {
+            continue;
+        }
+        seenParents.insert(parentObj);
+        result.parents.push_back(parentObj);
+    }
+
+    // Children: objects that directly depend on this item (InList), excluding container ownership
+    std::unordered_set<const App::DocumentObject*> seenChildren;
+    seenChildren.insert(obj);
+    for (App::DocumentObject* childObj : obj->getInList()) {
+        if (!childObj || !childObj->isAttachedToDocument() || seenChildren.contains(childObj)
+            || seenParents.contains(childObj)) {
+            continue;
+        }
+        if (isOriginContainer(childObj) || isPureContainerOwnership(childObj, obj)) {
+            continue;
+        }
+        seenChildren.insert(childObj);
+        result.children.push_back(childObj);
+    }
+
+    return result;
+}
+
+bool TreeWidget::showReferenceArrows() const
+{
+    return m_showReferenceArrows;
+}
+
+void TreeWidget::setShowReferenceArrows(bool enabled)
+{
+    if (m_showReferenceArrows == enabled) {
+        return;
+    }
+    m_showReferenceArrows = enabled;
+    if (!m_showReferenceArrows) {
+        clearHoveredReferenceArrows();
+    }
+    else if (viewport()) {
+        viewport()->update();
+    }
+}
+
+void TreeWidget::setHoveredReferenceItem(QTreeWidgetItem* item)
+{
+    updateHoveredReferenceArrows(item);
+}
+
+void TreeWidget::clearHoveredReferenceArrows()
+{
+    const bool hadArrows = m_hoveredRefIndex.isValid() || !m_hoveredParentIndices.isEmpty()
+        || !m_hoveredChildIndices.isEmpty();
+    m_hoveredRefIndex = QPersistentModelIndex();
+    m_hoveredParentIndices.clear();
+    m_hoveredChildIndices.clear();
+    if (hadArrows && viewport()) {
+        viewport()->update();
+    }
+}
+
+void TreeWidget::updateHoveredReferenceArrows(QTreeWidgetItem* item)
+{
+    if (!m_showReferenceArrows || !item || item->type() != TreeWidget::ObjectType) {
+        clearHoveredReferenceArrows();
+        return;
+    }
+
+    const QModelIndex newIdx = indexFromItem(item, 0);
+    if (!newIdx.isValid()) {
+        clearHoveredReferenceArrows();
+        return;
+    }
+    if (m_hoveredRefIndex == newIdx) {
+        return;
+    }
+
+    auto* objItem = static_cast<DocumentObjectItem*>(item);
+    ViewProviderDocumentObject* vp = objItem->object();
+    App::DocumentObject* hoveredObj = vp ? vp->getObject() : nullptr;
+    DocumentItem* docItem = objItem->getOwnerDocument();
+    if (!hoveredObj || !docItem) {
+        clearHoveredReferenceArrows();
+        return;
+    }
+
+    const ReferenceLinks links = collectReferenceLinks(hoveredObj);
+
+    auto resolveVisibleIndex = [&](App::DocumentObject* targetObj) -> QPersistentModelIndex {
+        auto it = docItem->ObjectMap.find(targetObj);
+        if (it == docItem->ObjectMap.end() || !it->second) {
+            return {};
+        }
+        for (DocumentObjectItem* cand : it->second->items) {
+            if (!cand || cand == objItem || cand->isHidden()) {
+                continue;
+            }
+            bool allAncestorsExpanded = true;
+            for (QTreeWidgetItem* p = cand->parent(); p; p = p->parent()) {
+                if (p->isHidden() || !p->isExpanded()) {
+                    allAncestorsExpanded = false;
+                    break;
+                }
+            }
+            if (!allAncestorsExpanded) {
+                continue;
+            }
+            if (visualItemRect(cand).isEmpty()) {
+                continue;
+            }
+            const QModelIndex idx = indexFromItem(cand, 0);
+            if (idx.isValid()) {
+                return QPersistentModelIndex(idx);
+            }
+        }
+        return {};
+    };
+
+    m_hoveredRefIndex = QPersistentModelIndex(newIdx);
+    m_hoveredParentIndices.clear();
+    m_hoveredChildIndices.clear();
+
+    for (App::DocumentObject* parentObj : links.parents) {
+        QPersistentModelIndex idx = resolveVisibleIndex(parentObj);
+        if (idx.isValid() && !m_hoveredParentIndices.contains(idx)) {
+            m_hoveredParentIndices.push_back(idx);
+        }
+    }
+    for (App::DocumentObject* childObj : links.children) {
+        QPersistentModelIndex idx = resolveVisibleIndex(childObj);
+        if (idx.isValid() && !m_hoveredChildIndices.contains(idx)
+            && !m_hoveredParentIndices.contains(idx)) {
+            m_hoveredChildIndices.push_back(idx);
+        }
+    }
+
+    if (viewport()) {
+        viewport()->update();
+    }
+}
+
+void TreeWidget::paintEvent(QPaintEvent* event)
+{
+    QTreeWidget::paintEvent(event);
+
+    if (!m_showReferenceArrows || !m_hoveredRefIndex.isValid()) {
+        return;
+    }
+    if (m_hoveredParentIndices.isEmpty() && m_hoveredChildIndices.isEmpty()) {
+        return;
+    }
+
+    const QRect srcRect = visualRect(m_hoveredRefIndex);
+    if (srcRect.isEmpty() || !viewport()) {
+        return;
+    }
+
+    QPainter painter(viewport());
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const qreal srcY = srcRect.center().y();
+    const qreal srcX = std::clamp<qreal>(srcRect.left() - 6.0, 12.0, 32.0);
+
+    // Royal blue (#3b82f6) for Parents (upstream dependencies)
+    const QColor parentColor(0x3b, 0x82, 0xf6, 235);
+    // Violet (#a855f7) for Children (downstream dependents)
+    const QColor childColor(0xa8, 0x55, 0xf7, 235);
+
+    bool drewAny = false;
+    int lane = 0;
+    for (const QPersistentModelIndex& idx : m_hoveredParentIndices) {
+        if (!idx.isValid()) {
+            continue;
+        }
+        const QRect dstRect = visualRect(idx);
+        if (dstRect.isEmpty()) {
+            continue;
+        }
+        const qreal dstY = dstRect.center().y();
+        const qreal dstX = std::clamp<qreal>(dstRect.left() - 3.0, 14.0, 36.0);
+        const qreal ctrlX = std::max<qreal>(4.0, std::min(srcX, dstX) - 9.0 - (lane % 3) * 3.0);
+        drawCurvedTreeArrow(painter, srcX, srcY, dstX, dstY, ctrlX, parentColor, dstRect);
+        drewAny = true;
+        ++lane;
+    }
+
+    lane = 0;
+    for (const QPersistentModelIndex& idx : m_hoveredChildIndices) {
+        if (!idx.isValid()) {
+            continue;
+        }
+        const QRect dstRect = visualRect(idx);
+        if (dstRect.isEmpty()) {
+            continue;
+        }
+        const qreal dstY = dstRect.center().y();
+        const qreal dstX = std::clamp<qreal>(dstRect.left() - 3.0, 14.0, 36.0);
+        const qreal ctrlX = std::max<qreal>(4.0, std::min(srcX, dstX) - 12.0 - (lane % 3) * 3.0);
+        drawCurvedTreeArrow(painter, srcX, srcY, dstX, dstY, ctrlX, childColor, dstRect);
+        drewAny = true;
+        ++lane;
+    }
+
+    if (drewAny) {
+        // Crisp anchor dot on the hovered source row
+        painter.setPen(QPen(QColor(255, 255, 255, 210), 1.0));
+        painter.setBrush(
+            m_hoveredParentIndices.isEmpty() ? childColor : parentColor
+        );
+        painter.drawEllipse(QPointF(srcX, srcY), 3.0, 3.0);
+    }
+}
+
 void TreeWidget::mouseMoveEvent(QMouseEvent* event)
 {
     if (expandIndicatorPressed || visibilityIconPressed) {
         return;
+    }
+    if (m_showReferenceArrows) {
+        QTreeWidgetItem* underCursor = itemAt(event->pos());
+        if (!underCursor || underCursor->type() != TreeWidget::ObjectType) {
+            clearHoveredReferenceArrows();
+        }
+        else {
+            updateHoveredReferenceArrows(underCursor);
+        }
     }
     QTreeWidget::mouseMoveEvent(event);
 }
@@ -3788,6 +4109,7 @@ void TreeWidget::onUpdateStatus()
 
 void TreeWidget::onItemEntered(QTreeWidgetItem* item)
 {
+    updateHoveredReferenceArrows(item);
     if (item && item->type() == TreeWidget::ObjectType) {
         auto objItem = static_cast<DocumentObjectItem*>(item);
         objItem->displayStatusInfo();
@@ -3818,6 +4140,7 @@ void TreeWidget::onItemEntered(QTreeWidgetItem* item)
 void TreeWidget::leaveEvent(QEvent* event)
 {
     Q_UNUSED(event)
+    clearHoveredReferenceArrows();
     if (!updateBlocked && TreeParams::getPreSelection()) {
         preselectTimer->stop();
         Selection().rmvPreselect();
@@ -4313,9 +4636,17 @@ TreePanel::TreePanel(const char* name, QWidget* parent)
     this->searchBox->setPlaceholderText(tr("Search"));
     connect(this->searchBox, &QLineEdit::returnPressed, this, &TreePanel::accept);
     connect(this->searchBox, &QLineEdit::textChanged, this, &TreePanel::itemSearch);
+
+    this->variablePanel = new QuickVariablePanel(this);
+    pLayout->addWidget(this->variablePanel);
 }
 
 TreePanel::~TreePanel() = default;
+
+QuickVariablePanel* TreePanel::quickVariablePanel() const
+{
+    return this->variablePanel;
+}
 
 void TreePanel::accept()
 {
@@ -4665,6 +4996,7 @@ ViewProviderDocumentObject* DocumentItem::getViewProvider(App::DocumentObject* o
 
 void TreeWidget::slotDeleteDocument(const Gui::Document& Doc)
 {
+    clearHoveredReferenceArrows();
     NewObjects.erase(Doc.getDocument()->getName());
     auto it = DocumentMap.find(&Doc);
     if (it != DocumentMap.end()) {
@@ -4697,6 +5029,7 @@ void TreeWidget::slotDeleteObject(const Gui::ViewProviderDocumentObject& view)
 
 void TreeWidget::_slotDeleteObject(const Gui::ViewProviderDocumentObject& view, DocumentItem* deletingDoc)
 {
+    clearHoveredReferenceArrows();
     auto obj = view.getObject();
     auto itEntry = ObjectTable.find(obj);
     if (itEntry == ObjectTable.end()) {

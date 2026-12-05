@@ -35,6 +35,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMdiArea>
+#include <QMdiSubWindow>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QTextEdit>
@@ -70,6 +71,7 @@
 #include "QuickMeasureHud.h"
 #include "SelectionBreadcrumbs.h"
 #include "ShortcutBarPopup.h"
+#include "ViewOrientationPopover.h"
 #include "ViewportOverlayController.h"
 
 namespace Gui
@@ -159,6 +161,7 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
     m_quickMeasureHud = new QuickMeasureHud(overlayHost);
     m_miniToolbar = new ContextMiniToolbar(m_mainWindow);
     m_shortcutPopup = new ShortcutBarPopup(m_mainWindow);
+    m_viewOrientationPopover = new ViewOrientationPopover(m_mainWindow);
     m_commandSearchPopup = new CommandSearchPopup(m_mainWindow);
     m_mouseGestureWheel = new MouseGestureWheel(m_mainWindow);
 
@@ -360,6 +363,11 @@ IsolateOverlayBar* ViewportOverlayController::isolateOverlayBar() const
     return m_isolateOverlayBar;
 }
 
+ViewOrientationPopover* ViewportOverlayController::viewOrientationPopover() const
+{
+    return m_viewOrientationPopover;
+}
+
 void ViewportOverlayController::loadPreferences()
 {
     m_showHeadsUpBar = m_hMainWin->GetBool("ShowHeadsUpViewBar", true);
@@ -465,10 +473,45 @@ void ViewportOverlayController::attachToView(MDIView* view)
     }
 }
 
+MDIView* ViewportOverlayController::resolveCurrentView() const
+{
+    if (m_activeView) {
+        return m_activeView.data();
+    }
+    if (m_mainWindow) {
+        if (MDIView* win = m_mainWindow->activeWindow()) {
+            return win;
+        }
+    }
+    if (m_mdiArea) {
+        if (QMdiSubWindow* sub = m_mdiArea->currentSubWindow()) {
+            if (auto* view = qobject_cast<MDIView*>(sub->widget())) {
+                return view;
+            }
+        }
+    }
+    if (Application::Instance) {
+        if (Gui::Document* doc = Application::Instance->activeDocument()) {
+            return doc->getActiveView();
+        }
+    }
+    return nullptr;
+}
+
 void ViewportOverlayController::onWindowActivated(MDIView* view)
 {
     if (m_miniToolbar) {
         m_miniToolbar->dismiss();
+    }
+    // Transient focus changes (e.g. closing Formula Editor or focusing Model tree) can emit
+    // windowActivated(nullptr) while a 3D/Drawing MDI tab is still open and visible.
+    if (!view && m_mdiArea) {
+        if (QMdiSubWindow* sub = m_mdiArea->currentSubWindow()) {
+            if (auto* subView = qobject_cast<MDIView*>(sub->widget());
+                subView && sub->isVisible()) {
+                view = subView;
+            }
+        }
     }
     attachToView(view);
     refreshHeadsUpBar();
@@ -817,7 +860,34 @@ void ViewportOverlayController::triggerCommandSearch(const QPoint& anchorGlobalP
     if (m_shortcutPopup && m_shortcutPopup->isVisible()) {
         m_shortcutPopup->hide();
     }
+    if (m_viewOrientationPopover && m_viewOrientationPopover->isVisible()) {
+        m_viewOrientationPopover->dismiss();
+    }
     m_commandSearchPopup->openAt(anchorGlobalPos);
+}
+
+void ViewportOverlayController::triggerViewOrientationPopover(const QPoint& anchorGlobalPos)
+{
+    if (!m_viewOrientationPopover) {
+        return;
+    }
+    MDIView* view = resolveCurrentView();
+    if (!isView3D(view)) {
+        return;
+    }
+    if (m_activeView != view) {
+        attachToView(view);
+        refreshHeadsUpBar();
+        repositionOverlays();
+    }
+    if (m_miniToolbar) {
+        m_miniToolbar->dismiss();
+    }
+    if (m_shortcutPopup && m_shortcutPopup->isVisible()) {
+        m_shortcutPopup->hide();
+    }
+    const QPoint pos = anchorGlobalPos.isNull() ? QCursor::pos() : anchorGlobalPos;
+    m_viewOrientationPopover->showAt(pos);
 }
 
 bool ViewportOverlayController::isIsolating() const
@@ -1103,13 +1173,20 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
         return false;
     }
 
-    // Handle global Command Search shortcut (Alt+C / Ctrl+K / Cmd+K) even when focus is on docks/tree
+    // Handle global Command Search (Alt+C / Ctrl+K) and View Orientation Popover (Shift+Space)
     if (event->type() == QEvent::KeyPress) {
         auto* ke = static_cast<QKeyEvent*>(event);
         const bool isAltC = (ke->key() == Qt::Key_C && ke->modifiers() == Qt::AltModifier);
         const bool isCtrlK = (ke->key() == Qt::Key_K && ke->modifiers() == Qt::ControlModifier);
         if ((isAltC || isCtrlK) && !ke->isAutoRepeat() && !isTextInputFocused()) {
             triggerCommandSearch();
+            return true;
+        }
+        const bool isShiftSpace
+            = (ke->key() == Qt::Key_Space && ke->modifiers() == Qt::ShiftModifier);
+        if (isShiftSpace && !ke->isAutoRepeat() && !isTextInputFocused()
+            && isView3D(resolveCurrentView())) {
+            triggerViewOrientationPopover();
             return true;
         }
     }

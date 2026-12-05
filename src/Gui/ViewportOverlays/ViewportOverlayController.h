@@ -55,6 +55,7 @@ class MouseGestureWheel;
 class QuickMeasureHud;
 class SelectionBreadcrumbs;
 class ShortcutBarPopup;
+class ViewOrientationPopover;
 
 namespace TaskView
 {
@@ -62,14 +63,15 @@ class TaskDialog;
 }
 
 /**
- * Coordinates the SolidWorks/Onshape-inspired viewport overlays across active 3D and 2D MDIViews:
+ * Coordinates modern viewport overlays across active 3D and 2D MDIViews:
  * - HeadsUpViewBar (top-center viewport overlay)
- * - IsolateOverlayBar (top-center banner during SolidWorks-style Isolate mode)
+ * - IsolateOverlayBar (top-center banner during Isolate mode)
  * - SelectionBreadcrumbs (top-left hierarchy breadcrumbs shown only on active selection)
  * - ConfirmationCorner (top-right OK / Cancel overlay during active TaskDialogs)
- * - QuickMeasureHud (bottom-right Onshape-style floating Live Measure Pill)
+ * - QuickMeasureHud (bottom-right floating Live Measure Pill)
  * - ContextMiniToolbar (near-cursor selection quick-action bar)
  * - ShortcutBarPopup (S-Key context palette)
+ * - ViewOrientationPopover (Shift+Space floating orientation popover)
  * - CommandSearchPopup (Alt+C / Cmd+K / Ribbon Search fuzzy command launcher)
  * - MouseGestureWheel (Right-drag radial gesture wheel)
  */
@@ -90,17 +92,19 @@ public:
     CommandSearchPopup* commandSearchPopup() const;
     QuickMeasureHud* quickMeasureHud() const;
     IsolateOverlayBar* isolateOverlayBar() const;
+    ViewOrientationPopover* viewOrientationPopover() const;
 
     void triggerShortcutBarAtCursor();
     void triggerCommandSearch(const QPoint& anchorGlobalPos = QPoint());
+    void triggerViewOrientationPopover(const QPoint& anchorGlobalPos = QPoint());
 
-    /// SolidWorks-style Isolate mode: isolates currently selected objects and shows IsolateOverlayBar.
+    /// Isolate mode: isolates currently selected objects and shows IsolateOverlayBar.
     bool isolateSelection();
     void setIsolateContextMode(IsolateOverlayBar::ContextMode mode);
     void exitIsolate();
     bool isIsolating() const;
 
-    /// Onshape-style hover-hide (`Y`) and restore (`Shift+Y`).
+    /// Hover-hide (`Y`) and restore (`Shift+Y`).
     bool hoverHideUnderCursor();
     bool restoreLastHoverHidden();
 
@@ -129,6 +133,7 @@ private:
     };
 
     void loadPreferences();
+    MDIView* resolveCurrentView() const;
     void attachToView(MDIView* view);
     void detachFromView();
     void refreshHeadsUpBar();
@@ -156,6 +161,7 @@ private:
     QPointer<CommandSearchPopup> m_commandSearchPopup;
     QPointer<QuickMeasureHud> m_quickMeasureHud;
     QPointer<IsolateOverlayBar> m_isolateOverlayBar;
+    QPointer<ViewOrientationPopover> m_viewOrientationPopover;
 
     std::string m_activeWorkbench;
     bool m_inSketchEdit {false};

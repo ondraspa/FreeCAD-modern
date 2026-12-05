@@ -4268,6 +4268,54 @@ bool StdCmdIsolateSelection::isActive()
 }
 
 //===========================================================================
+// Std_ViewOrientationPopover
+//===========================================================================
+
+DEF_STD_CMD_A(StdCmdViewOrientationPopover)
+
+StdCmdViewOrientationPopover::StdCmdViewOrientationPopover()
+    : Command("Std_ViewOrientationPopover")
+{
+    sGroup = "View";
+    sMenuText = QT_TR_NOOP("View Orientation...");
+    sToolTipText = QT_TR_NOOP(
+        "Opens the floating View Orientation popover at the cursor (Shift+Space) for quick "
+        "orthographic, axonometric, Normal To, Fit All, and Section Cut switching."
+    );
+    sWhatsThis = "Std_ViewOrientationPopover";
+    sStatusTip = sToolTipText;
+    sPixmap = "view-isometric";
+    sAccel = "Shift+Space";
+    eType = NoTransaction | Alter3DView;
+}
+
+void StdCmdViewOrientationPopover::activated(int /*iMsg*/)
+{
+    MainWindow* mw = getMainWindow();
+    if (!mw || !mw->viewportOverlayController()) {
+        return;
+    }
+    mw->viewportOverlayController()->triggerViewOrientationPopover();
+}
+
+bool StdCmdViewOrientationPopover::isActive()
+{
+    MainWindow* mw = getMainWindow();
+    if (!mw || !mw->viewportOverlayController()) {
+        return false;
+    }
+    if (getGuiApplication()->sendHasMsgToActiveView("ViewAxo")) {
+        return true;
+    }
+    if (Gui::Document* doc = getGuiApplication()->activeDocument()) {
+        if (MDIView* view = doc->getActiveView()) {
+            return view->onHasMsg("ViewAxo");
+        }
+    }
+    return false;
+}
+
+//===========================================================================
 // Instantiation
 //===========================================================================
 
@@ -4301,6 +4349,7 @@ void CreateViewStdCommands()
     rcCmdMgr.addCommand(new StdCmdAlignToSelection());
     rcCmdMgr.addCommand(new StdCmdClarifySelection());
     rcCmdMgr.addCommand(new StdCmdIsolateSelection());
+    rcCmdMgr.addCommand(new StdCmdViewOrientationPopover());
 
     rcCmdMgr.addCommand(new StdCmdViewExample1());
     rcCmdMgr.addCommand(new StdCmdViewExample2());

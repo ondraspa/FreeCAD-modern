@@ -24,6 +24,7 @@
 #pragma once
 
 #include <unordered_map>
+#include <QPersistentModelIndex>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QStyledItemDelegate>
@@ -42,6 +43,7 @@ class QLineEdit;
 namespace Gui
 {
 
+class QuickVariablePanel;
 class TreeParams;
 class ViewProviderDocumentObject;
 class DocumentObjectItem;
@@ -57,7 +59,7 @@ GuiExport bool isTreeViewDragging();
 /** Tree view that allows drag & drop of document objects.
  * @author Werner Mayer
  */
-class TreeWidget: public QTreeWidget, public SelectionObserver
+class GuiExport TreeWidget: public QTreeWidget, public SelectionObserver
 {
     Q_OBJECT
 
@@ -140,6 +142,17 @@ public:
 
     QList<QTreeWidgetItem*> childrenOfItem(const QTreeWidgetItem& item) const;
 
+    struct ReferenceLinks
+    {
+        std::vector<App::DocumentObject*> parents;
+        std::vector<App::DocumentObject*> children;
+    };
+
+    static ReferenceLinks collectReferenceLinks(const App::DocumentObject* obj);
+    bool showReferenceArrows() const;
+    void setShowReferenceArrows(bool enabled);
+    void setHoveredReferenceItem(QTreeWidgetItem* item);
+
 protected:
     /// Observer message from the Selection
     void onSelectionChanged(const SelectionChanges& msg) override;
@@ -188,6 +201,7 @@ private:
 
 protected:
     bool event(QEvent* e) override;
+    void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -200,6 +214,8 @@ protected:
 
 private:
     void _updateStatus(bool delay = true);
+    void clearHoveredReferenceArrows();
+    void updateHoveredReferenceArrows(QTreeWidgetItem* item);
 
     // Helpers for the two-stage "Select All" feature
     void selectGroupItems(const QTreeWidgetItem* group, bool recursive);
@@ -325,6 +341,12 @@ private:
                                         // detection
     bool inSelectAllOperation = false;  // prevents context from resetting when we change selection
                                         // in code
+
+    // State tracking for hover Parent/Child Dynamic Reference Visualization arrows
+    bool m_showReferenceArrows = true;
+    QPersistentModelIndex m_hoveredRefIndex;
+    QList<QPersistentModelIndex> m_hoveredParentIndices;
+    QList<QPersistentModelIndex> m_hoveredChildIndices;
 
     friend class DocumentItem;
     friend class DocumentObjectItem;
@@ -583,7 +605,7 @@ private:
     friend class DocumentItem;
 };
 
-class TreePanel: public QWidget
+class GuiExport TreePanel: public QWidget
 {
     Q_OBJECT
 
@@ -592,6 +614,7 @@ public:
     ~TreePanel() override;
 
     bool eventFilter(QObject* obj, QEvent* ev) override;
+    QuickVariablePanel* quickVariablePanel() const;
 
 private Q_SLOTS:
     void accept();
@@ -602,6 +625,7 @@ private Q_SLOTS:
 private:
     QLineEdit* searchBox;
     TreeWidget* treeWidget;
+    QuickVariablePanel* variablePanel;
 };
 
 /**
