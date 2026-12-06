@@ -283,16 +283,27 @@ void DrawingUpdateController::onObjectChanged(
         return;
     }
     App::Document* doc = obj.getDocument();
-    if (!doc || doc->isPerformingTransaction()) {
+    if (!doc || doc->isPerformingTransaction() || doc->testStatus(App::Document::Recomputing)) {
         return;
     }
+
+    auto pageHasComputedViews = [](const TechDraw::DrawPage* page) {
+        for (App::DocumentObject* viewObj : page->Views.getValues()) {
+            if (auto* dvp = dynamic_cast<TechDraw::DrawViewPart*>(viewObj)) {
+                if (!dvp->getEdgeGeometry().empty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
 
     TechDraw::DrawPage* currentDrawing = activeDrawingPage();
     bool anyMarked = false;
 
     for (App::DocumentObject* pageObj : doc->getObjectsOfType(TechDraw::DrawPage::getClassTypeId())) {
         auto* page = dynamic_cast<TechDraw::DrawPage*>(pageObj);
-        if (!page || !pageDependsOnObject(page, &obj)) {
+        if (!page || !pageDependsOnObject(page, &obj) || !pageHasComputedViews(page)) {
             continue;
         }
 
