@@ -211,18 +211,23 @@ private Q_SLOTS:
         std::vector<Gui::BreadcrumbNode> nodes = {
             Gui::BreadcrumbNode {
                 .label = QStringLiteral("Body"),
+                .icon = {},
                 .documentName = "PartDoc",
                 .objectName = "Body",
+                .subElement = {},
                 .isSelected = false,
             },
             Gui::BreadcrumbNode {
                 .label = QStringLiteral("Pad"),
+                .icon = {},
                 .documentName = "PartDoc",
                 .objectName = "Pad",
+                .subElement = {},
                 .isSelected = false,
             },
             Gui::BreadcrumbNode {
                 .label = QStringLiteral("Face6"),
+                .icon = {},
                 .documentName = "PartDoc",
                 .objectName = "Pad",
                 .subElement = "Face6",

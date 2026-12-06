@@ -568,6 +568,10 @@ void SoFCColorBar::prepareViewport(const SbVec2s& size, bool force)
         return;
     }
 
+    if (windowSize[1] != size[1]) {
+        boxWidth = -1.0F;
+    }
+
     windowSize = size;
     float minimumX {};
     float minimumY {};
