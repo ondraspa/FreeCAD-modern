@@ -109,12 +109,16 @@ public:
     bool pressButton(Base::Vector2d onSketchPos) override
     {
         mousePressed = true;
+        swipeTrail.clear();
+        swipeTrail.push_back(onSketchPos);
         return DrawSketchControllableHandler::pressButton(onSketchPos);
     }
 
     bool releaseButton(Base::Vector2d onSketchPos) override
     {
         mousePressed = false;
+        swipeTrail.clear();
+        clearEdit();
         return DrawSketchControllableHandler::releaseButton(onSketchPos);
     }
 
@@ -123,8 +127,17 @@ public:
         trimPos = onSketchPos;
         geoIdToTrim = getPreselectCurve();
 
-        // Hold-and-drag trim
+        // Hold-and-drag Power-Trim with visible live swipe trail
         if (mousePressed) {
+            if (swipeTrail.empty() || (onSketchPos - swipeTrail.back()).Length() > 0.25) {
+                swipeTrail.push_back(onSketchPos);
+                if (swipeTrail.size() > 64) {
+                    swipeTrail.erase(swipeTrail.begin());
+                }
+            }
+            if (swipeTrail.size() >= 2) {
+                drawEdit(swipeTrail);
+            }
             executeCommands();
             return;
         }
@@ -261,6 +274,7 @@ private:
 
 private:
     std::vector<Base::Vector2d> EditMarkers;
+    std::vector<Base::Vector2d> swipeTrail;
     bool mousePressed = false;
     Base::Vector2d trimPos;
     int geoIdToTrim = Sketcher::GeoEnum::GeoUndef;

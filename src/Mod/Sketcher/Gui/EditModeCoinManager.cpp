@@ -526,6 +526,12 @@ void EditModeCoinManager::ParameterObserver::initParameters()
                  param
              );
          }},
+        {"ShowSketchGapDiagnostics",
+         [this](const std::string& param) {
+             updateOverlayVisibilityParameter<OverlayVisibilityParameter::ShowSketchGapDiagnostics>(
+                 param
+             );
+         }},
         {"SketchFaceColor",
          [this](const std::string& param) { updateClosedContourColorParameter(param); }},
         {"TopRenderGeometryId",
@@ -846,6 +852,9 @@ void EditModeCoinManager::ParameterObserver::updateOverlayVisibilityParameter(
     }
     else if constexpr (visibilityparameter == OverlayVisibilityParameter::ShowShadedSketchContours) {
         Client.overlayParameters.showShadedContours = hGrpsk->GetBool(parametername.c_str(), true);
+    }
+    else if constexpr (visibilityparameter == OverlayVisibilityParameter::ShowSketchGapDiagnostics) {
+        Client.overlayParameters.showGapDiagnostics = hGrpsk->GetBool(parametername.c_str(), false);
     }
 
     Client.overlayParameters.visibleInformationChanged = true;
@@ -1757,12 +1766,40 @@ void EditModeCoinManager::rebuildClosedContours(const GeoListFacade& geolistfaca
         editModeScenegraphNodes.ClosedContourInnerFaceSet->coordIndex.setNum(0);
     };
 
-    if (!overlayParameters.showShadedContours) {
+    auto clearDiagnostics = [this]() {
+        lastTopologyDiag = SketchTopologyDiagnostics {};
+        if (editModeScenegraphNodes.TopologyDiagOpenCoordinate) {
+            editModeScenegraphNodes.TopologyDiagOpenCoordinate->point.setNum(0);
+        }
+        if (editModeScenegraphNodes.TopologyDiagOpenLineSet) {
+            editModeScenegraphNodes.TopologyDiagOpenLineSet->numVertices.setNum(0);
+        }
+        if (editModeScenegraphNodes.TopologyDiagTJuncCoordinate) {
+            editModeScenegraphNodes.TopologyDiagTJuncCoordinate->point.setNum(0);
+        }
+        if (editModeScenegraphNodes.TopologyDiagTJuncLineSet) {
+            editModeScenegraphNodes.TopologyDiagTJuncLineSet->numVertices.setNum(0);
+        }
+    };
+
+    if (!overlayParameters.showShadedContours && !overlayParameters.showGapDiagnostics) {
         clearContours();
+        clearDiagnostics();
         return;
     }
 
     ContourSceneInput input;
+    double minX = 1e9;
+    double maxX = -1e9;
+    double minY = 1e9;
+    double maxY = -1e9;
+    auto growBounds = [&](double x, double y) {
+        minX = std::min(minX, x);
+        maxX = std::max(maxX, x);
+        minY = std::min(minY, y);
+        maxY = std::max(maxY, y);
+    };
+
     const int internalCount = geolistfacade.getInternalCount();
     for (int geoId = 0; geoId < internalCount; ++geoId) {
         const auto* facade = geolistfacade.getGeometryFacadeFromGeoId(geoId);
@@ -1778,22 +1815,28 @@ void EditModeCoinManager::rebuildClosedContours(const GeoListFacade& geolistfaca
         if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo)) {
             const Base::Vector3d s = line->getStartPoint();
             const Base::Vector3d e = line->getEndPoint();
+            growBounds(s.x, s.y);
+            growBounds(e.x, e.y);
             input.lines.push_back(
                 ContourSegmentInput {Base::Vector2d(s.x, s.y), Base::Vector2d(e.x, e.y)}
             );
         }
         else if (const auto* circle = dynamic_cast<const Part::GeomCircle*>(geo)) {
             const Base::Vector3d c = circle->getCenter();
-            input.circles.push_back(
-                ContourCircleInput {Base::Vector2d(c.x, c.y), circle->getRadius()}
-            );
+            const double r = circle->getRadius();
+            growBounds(c.x - r, c.y - r);
+            growBounds(c.x + r, c.y + r);
+            input.circles.push_back(ContourCircleInput {Base::Vector2d(c.x, c.y), r});
         }
         else if (const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(geo)) {
             const Base::Vector3d c = arc->getCenter();
+            const double r = arc->getRadius();
+            growBounds(c.x - r, c.y - r);
+            growBounds(c.x + r, c.y + r);
             double u = 0.0;
             double v = 0.0;
             arc->getRange(u, v, /*emulateCCWXY=*/true);
-            input.arcs.push_back(ContourArcInput {Base::Vector2d(c.x, c.y), arc->getRadius(), u, v});
+            input.arcs.push_back(ContourArcInput {Base::Vector2d(c.x, c.y), r, u, v});
         }
         else if (const auto* curve = dynamic_cast<const Part::GeomCurve*>(geo)) {
             const double first = curve->getFirstParameter();
@@ -1809,6 +1852,7 @@ void EditModeCoinManager::rebuildClosedContours(const GeoListFacade& geolistfaca
                     const double u = first
                         + (last - first) * static_cast<double>(step) / static_cast<double>(kCurveSteps);
                     const Base::Vector3d pt = curve->value(u);
+                    growBounds(pt.x, pt.y);
                     poly.emplace_back(pt.x, pt.y);
                 }
             }
@@ -1821,67 +1865,188 @@ void EditModeCoinManager::rebuildClosedContours(const GeoListFacade& geolistfaca
         }
     }
 
-    const auto regions = ClosedContourBuilder::build(input);
-    if (regions.empty()) {
-        clearContours();
-        return;
-    }
-
     const float orient = static_cast<float>(
         ViewProviderSketchCoinAttorney::getViewOrientationFactor(viewProvider)
     );
-    const float zOuter = orient * drawingParameters.zContours;
-    const float zInner = orient * (drawingParameters.zContours + 0.0002f);
 
-    std::vector<SbVec3f> outerVerts;
-    std::vector<int32_t> outerIdx;
-    std::vector<SbVec3f> innerVerts;
-    std::vector<int32_t> innerIdx;
-
-    for (const auto& region : regions) {
-        auto& verts = (region.nestingDepth > 0) ? innerVerts : outerVerts;
-        auto& idx = (region.nestingDepth > 0) ? innerIdx : outerIdx;
-        const float z = (region.nestingDepth > 0) ? zInner : zOuter;
-
-        const auto baseVertex = static_cast<int32_t>(verts.size());
-        for (const auto& pt : region.polygon) {
-            verts.emplace_back(static_cast<float>(pt.x), static_cast<float>(pt.y), z);
+    if (overlayParameters.showShadedContours) {
+        const auto regions = ClosedContourBuilder::build(input);
+        if (regions.empty()) {
+            clearContours();
         }
-        for (const auto& tri : region.triangles) {
-            idx.push_back(baseVertex + tri[0]);
-            idx.push_back(baseVertex + tri[1]);
-            idx.push_back(baseVertex + tri[2]);
-            idx.push_back(SO_END_FACE_INDEX);
+        else {
+            const float zOuter = orient * drawingParameters.zContours;
+            const float zInner = orient * (drawingParameters.zContours + 0.0002f);
+
+            std::vector<SbVec3f> outerVerts;
+            std::vector<int32_t> outerIdx;
+            std::vector<SbVec3f> innerVerts;
+            std::vector<int32_t> innerIdx;
+
+            for (const auto& region : regions) {
+                auto& verts = (region.nestingDepth > 0) ? innerVerts : outerVerts;
+                auto& idx = (region.nestingDepth > 0) ? innerIdx : outerIdx;
+                const float z = (region.nestingDepth > 0) ? zInner : zOuter;
+
+                const auto baseVertex = static_cast<int32_t>(verts.size());
+                for (const auto& pt : region.polygon) {
+                    verts.emplace_back(static_cast<float>(pt.x), static_cast<float>(pt.y), z);
+                }
+                for (const auto& tri : region.triangles) {
+                    idx.push_back(baseVertex + tri[0]);
+                    idx.push_back(baseVertex + tri[1]);
+                    idx.push_back(baseVertex + tri[2]);
+                    idx.push_back(SO_END_FACE_INDEX);
+                }
+            }
+
+            auto populateLayer = [](SoCoordinate3* coord,
+                                    SoIndexedFaceSet* faceSet,
+                                    const std::vector<SbVec3f>& verts,
+                                    const std::vector<int32_t>& idx) {
+                if (verts.empty() || idx.empty()) {
+                    coord->point.setNum(0);
+                    faceSet->coordIndex.setNum(0);
+                    return;
+                }
+                coord->point.setValues(0, static_cast<int>(verts.size()), verts.data());
+                coord->point.setNum(static_cast<int>(verts.size()));
+                faceSet->coordIndex.setValues(0, static_cast<int>(idx.size()), idx.data());
+                faceSet->coordIndex.setNum(static_cast<int>(idx.size()));
+            };
+
+            populateLayer(
+                editModeScenegraphNodes.ClosedContourOuterCoordinate,
+                editModeScenegraphNodes.ClosedContourOuterFaceSet,
+                outerVerts,
+                outerIdx
+            );
+            populateLayer(
+                editModeScenegraphNodes.ClosedContourInnerCoordinate,
+                editModeScenegraphNodes.ClosedContourInnerFaceSet,
+                innerVerts,
+                innerIdx
+            );
+        }
+    }
+    else {
+        clearContours();
+    }
+
+    // Live Open-Gap & T-Junction diagnostic badges (Phase 7.1)
+    if (!overlayParameters.showGapDiagnostics) {
+        clearDiagnostics();
+        return;
+    }
+
+    const double span = (maxX > minX || maxY > minY) ? std::hypot(maxX - minX, maxY - minY) : 50.0;
+    const double gapTolerance = std::clamp(span * 0.03, 0.5, 3.0);
+    lastTopologyDiag = ClosedContourBuilder::analyzeTopology(input, gapTolerance);
+
+    const float badgeR = static_cast<float>(std::clamp(span * 0.022, 0.9, 4.5));
+    const float zDiag = orient * (drawingParameters.zHighLine + 0.002f);
+
+    if (editModeScenegraphNodes.TopologyDiagOpenCoordinate
+        && editModeScenegraphNodes.TopologyDiagOpenLineSet) {
+        constexpr int kRingSegs = 16;
+        std::vector<SbVec3f> ringPts;
+        std::vector<int32_t> ringCounts;
+        ringPts.reserve(lastTopologyDiag.openEndpoints.size() * (kRingSegs + 1));
+        ringCounts.reserve(lastTopologyDiag.openEndpoints.size());
+        for (const auto& pt : lastTopologyDiag.openEndpoints) {
+            for (int i = 0; i <= kRingSegs; ++i) {
+                const float ang = static_cast<float>(2.0 * M_PI * i / kRingSegs);
+                ringPts.emplace_back(
+                    static_cast<float>(pt.x) + badgeR * std::cos(ang),
+                    static_cast<float>(pt.y) + badgeR * std::sin(ang),
+                    zDiag
+                );
+            }
+            ringCounts.push_back(kRingSegs + 1);
+        }
+        if (ringPts.empty()) {
+            editModeScenegraphNodes.TopologyDiagOpenCoordinate->point.setNum(0);
+            editModeScenegraphNodes.TopologyDiagOpenLineSet->numVertices.setNum(0);
+        }
+        else {
+            editModeScenegraphNodes.TopologyDiagOpenCoordinate->point.setValues(
+                0,
+                static_cast<int>(ringPts.size()),
+                ringPts.data()
+            );
+            editModeScenegraphNodes.TopologyDiagOpenCoordinate->point.setNum(
+                static_cast<int>(ringPts.size())
+            );
+            editModeScenegraphNodes.TopologyDiagOpenLineSet->numVertices.setValues(
+                0,
+                static_cast<int>(ringCounts.size()),
+                ringCounts.data()
+            );
+            editModeScenegraphNodes.TopologyDiagOpenLineSet->numVertices.setNum(
+                static_cast<int>(ringCounts.size())
+            );
         }
     }
 
-    auto populateLayer = [](SoCoordinate3* coord,
-                            SoIndexedFaceSet* faceSet,
-                            const std::vector<SbVec3f>& verts,
-                            const std::vector<int32_t>& idx) {
-        if (verts.empty() || idx.empty()) {
-            coord->point.setNum(0);
-            faceSet->coordIndex.setNum(0);
-            return;
+    if (editModeScenegraphNodes.TopologyDiagTJuncCoordinate
+        && editModeScenegraphNodes.TopologyDiagTJuncLineSet) {
+        std::vector<SbVec3f> tPts;
+        std::vector<int32_t> tCounts;
+        const float tr = badgeR * 1.15f;
+        for (const auto& pt : lastTopologyDiag.tJunctions) {
+            const float x = static_cast<float>(pt.x);
+            const float y = static_cast<float>(pt.y);
+            // Crisp diamond loop + inner cross
+            tPts.emplace_back(x, y + tr, zDiag);
+            tPts.emplace_back(x + tr, y, zDiag);
+            tPts.emplace_back(x, y - tr, zDiag);
+            tPts.emplace_back(x - tr, y, zDiag);
+            tPts.emplace_back(x, y + tr, zDiag);
+            tCounts.push_back(5);
         }
-        coord->point.setValues(0, static_cast<int>(verts.size()), verts.data());
-        coord->point.setNum(static_cast<int>(verts.size()));
-        faceSet->coordIndex.setValues(0, static_cast<int>(idx.size()), idx.data());
-        faceSet->coordIndex.setNum(static_cast<int>(idx.size()));
-    };
+        if (tPts.empty()) {
+            editModeScenegraphNodes.TopologyDiagTJuncCoordinate->point.setNum(0);
+            editModeScenegraphNodes.TopologyDiagTJuncLineSet->numVertices.setNum(0);
+        }
+        else {
+            editModeScenegraphNodes.TopologyDiagTJuncCoordinate->point.setValues(
+                0,
+                static_cast<int>(tPts.size()),
+                tPts.data()
+            );
+            editModeScenegraphNodes.TopologyDiagTJuncCoordinate->point.setNum(
+                static_cast<int>(tPts.size())
+            );
+            editModeScenegraphNodes.TopologyDiagTJuncLineSet->numVertices.setValues(
+                0,
+                static_cast<int>(tCounts.size()),
+                tCounts.data()
+            );
+            editModeScenegraphNodes.TopologyDiagTJuncLineSet->numVertices.setNum(
+                static_cast<int>(tCounts.size())
+            );
+        }
+    }
 
-    populateLayer(
-        editModeScenegraphNodes.ClosedContourOuterCoordinate,
-        editModeScenegraphNodes.ClosedContourOuterFaceSet,
-        outerVerts,
-        outerIdx
-    );
-    populateLayer(
-        editModeScenegraphNodes.ClosedContourInnerCoordinate,
-        editModeScenegraphNodes.ClosedContourInnerFaceSet,
-        innerVerts,
-        innerIdx
-    );
+    if (editModeScenegraphNodes.TopologyDiagSwitch) {
+        const bool show = overlayParameters.showGapDiagnostics && !gapDiagnosticsSuppressed
+            && (!lastTopologyDiag.openEndpoints.empty() || !lastTopologyDiag.tJunctions.empty());
+        editModeScenegraphNodes.TopologyDiagSwitch->whichChild.setValue(
+            show ? SO_SWITCH_ALL : SO_SWITCH_NONE
+        );
+    }
+}
+
+void EditModeCoinManager::setGapDiagnosticsSuppressed(bool suppressed)
+{
+    gapDiagnosticsSuppressed = suppressed;
+    if (editModeScenegraphNodes.TopologyDiagSwitch) {
+        const bool show = overlayParameters.showGapDiagnostics && !gapDiagnosticsSuppressed
+            && (!lastTopologyDiag.openEndpoints.empty() || !lastTopologyDiag.tJunctions.empty());
+        editModeScenegraphNodes.TopologyDiagSwitch->whichChild.setValue(
+            show ? SO_SWITCH_ALL : SO_SWITCH_NONE
+        );
+    }
 }
 
 void EditModeCoinManager::updateOverlayParameters()
@@ -2079,6 +2244,55 @@ void EditModeCoinManager::createEditModeInventorNodes()
     editModeScenegraphNodes.ClosedContourInnerFaceSet->setName("ClosedContourInnerFaceSet");
     editModeScenegraphNodes.ClosedContourInnerFaceSet->coordIndex.setNum(0);
     contourInnerSep->addChild(editModeScenegraphNodes.ClosedContourInnerFaceSet);
+
+    // Live Open-Gap & T-Junction diagnostic rings (Phase 7.1) ++++++++++++++++++++++
+    editModeScenegraphNodes.TopologyDiagSwitch = new SoSwitch;
+    editModeScenegraphNodes.TopologyDiagSwitch->setName("TopologyDiagSwitch");
+    editModeScenegraphNodes.TopologyDiagSwitch->whichChild.setValue(SO_SWITCH_NONE);
+    editModeScenegraphNodes.EditRoot->addChild(editModeScenegraphNodes.TopologyDiagSwitch);
+
+    auto* diagRoot = new SoSeparator;
+    diagRoot->setName("TopologyDiagnosticsRoot");
+    diagRoot->renderCaching = SoSeparator::OFF;
+    editModeScenegraphNodes.TopologyDiagSwitch->addChild(diagRoot);
+
+    auto* diagPick = new SoPickStyle;
+    diagPick->style = SoPickStyle::UNPICKABLE;
+    diagRoot->addChild(diagPick);
+
+    auto* diagLight = new SoLightModel;
+    diagLight->model = SoLightModel::BASE_COLOR;
+    diagRoot->addChild(diagLight);
+
+    auto* diagStyle = new SoDrawStyle;
+    diagStyle->lineWidth = 2.5f * drawingParameters.pixelScalingFactor;
+    diagRoot->addChild(diagStyle);
+
+    // Amber rings for open endpoints (#F59E0B)
+    auto* openSep = new SoSeparator;
+    auto* openMat = new SoMaterial;
+    openMat->diffuseColor.setValue(SbColor(0.96f, 0.62f, 0.04f));
+    openSep->addChild(openMat);
+    editModeScenegraphNodes.TopologyDiagOpenCoordinate = new SoCoordinate3;
+    editModeScenegraphNodes.TopologyDiagOpenCoordinate->point.setNum(0);
+    openSep->addChild(editModeScenegraphNodes.TopologyDiagOpenCoordinate);
+    editModeScenegraphNodes.TopologyDiagOpenLineSet = new SoLineSet;
+    editModeScenegraphNodes.TopologyDiagOpenLineSet->numVertices.setNum(0);
+    openSep->addChild(editModeScenegraphNodes.TopologyDiagOpenLineSet);
+    diagRoot->addChild(openSep);
+
+    // Coral-red diamonds for T-junctions (#EF4444)
+    auto* tJuncSep = new SoSeparator;
+    auto* tJuncMat = new SoMaterial;
+    tJuncMat->diffuseColor.setValue(SbColor(0.94f, 0.27f, 0.27f));
+    tJuncSep->addChild(tJuncMat);
+    editModeScenegraphNodes.TopologyDiagTJuncCoordinate = new SoCoordinate3;
+    editModeScenegraphNodes.TopologyDiagTJuncCoordinate->point.setNum(0);
+    tJuncSep->addChild(editModeScenegraphNodes.TopologyDiagTJuncCoordinate);
+    editModeScenegraphNodes.TopologyDiagTJuncLineSet = new SoLineSet;
+    editModeScenegraphNodes.TopologyDiagTJuncLineSet->numVertices.setNum(0);
+    tJuncSep->addChild(editModeScenegraphNodes.TopologyDiagTJuncLineSet);
+    diagRoot->addChild(tJuncSep);
 
     // Create Geometry Coin nodes ++++++++++++++++++++++++++++++++++++++
     pEditModeGeometryCoinManager->createEditModeInventorNodes();

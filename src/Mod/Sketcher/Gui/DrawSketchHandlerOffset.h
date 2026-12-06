@@ -98,7 +98,7 @@ using DSHOffsetController = DrawSketchDefaultWidgetController<
     /*PAutoConstraintSize =*/0,
     /*OnViewParametersT =*/OnViewParameters<1, 1>,
     /*WidgetParametersT =*/WidgetParameters<0, 0>,
-    /*WidgetCheckboxesT =*/WidgetCheckboxes<2, 2>,
+    /*WidgetCheckboxesT =*/WidgetCheckboxes<4, 4>,
     /*WidgetComboboxesT =*/WidgetComboboxes<1, 1>,
     /*WidgetLineEditsT =*/WidgetLineEdits<0, 0>,
     ConstructionMethods::OffsetConstructionMethod,
@@ -124,7 +124,13 @@ public:
         , listOfGeoIds(listOfGeoIds)
         , deleteOriginal(false)
         , offsetLengthSet(false)
-        , offsetConstraint(false)
+        , offsetConstraint(
+              Gui::WindowParameter::getDefaultParameter()
+                  ->GetGroup("Mod/Sketcher/General")
+                  ->GetBool("OffsetAddConstraintDefault", false)
+          )
+        , biDirectional(false)
+        , capEnds(false)
         , onlySingleLines(true)
         , offsetLength(1.)
     {}
@@ -221,16 +227,17 @@ private:
     Base::Vector2d endpoint, pointOnSourceWire;
     std::vector<TopoDS_Wire> sourceWires;
 
-    bool deleteOriginal, offsetLengthSet, offsetConstraint, onlySingleLines;
+    bool deleteOriginal, offsetLengthSet, offsetConstraint, biDirectional, capEnds, onlySingleLines;
     double offsetLength;
     int firstCurveCreated;
 
-    TopoDS_Shape makeOffsetShape(bool allowOpenResult = false)
+    TopoDS_Shape makeOffsetShape(bool allowOpenResult = false, double lengthOverride = 0.0)
     {
         // in OCC the JointTypes are : Arc(0), Tangent(1), Intersection(2)
         short joinType = constructionMethod() == DrawSketchHandlerOffset::ConstructionMethod::Arc
             ? 0
             : 2;
+        const double activeOffset = (lengthOverride != 0.0) ? lengthOverride : offsetLength;
 
         // Offset will fail for single lines if we don't set a plane in ctor.
         // But if we set a plane, then the direction of offset is forced...
@@ -251,7 +258,7 @@ private:
 #if defined(__GNUC__) && defined(FC_OS_LINUX)
             Base::SignalException se;
 #endif
-            mkOffset.Perform(offsetLength);
+            mkOffset.Perform(activeOffset);
         }
         catch (Standard_Failure&) {
             throw;
@@ -363,31 +370,140 @@ private:
         }
     }
 
-    void getOffsetGeos(std::vector<Part::Geometry*>& geometriesToAdd, std::vector<int>& listOfOffsetGeoIds)
+    void appendShapeGeos(
+        const TopoDS_Shape& shape,
+        std::vector<Part::Geometry*>& geometriesToAdd,
+        std::vector<int>& listOfOffsetGeoIds,
+        int& geoIdToAdd,
+        std::vector<Base::Vector3d>* openEndpointsOut = nullptr
+    )
     {
-        TopoDS_Shape offsetShape = makeOffsetShape();
-        if (offsetShape.IsNull()) {
+        if (shape.IsNull()) {
             return;
         }
-
-        TopExp_Explorer expl(offsetShape, TopAbs_EDGE);
-        int geoIdToAdd = firstCurveCreated;
-        for (; expl.More(); expl.Next(), geoIdToAdd++) {
+        std::vector<std::pair<Base::Vector3d, Base::Vector3d>> addedEnds;
+        TopExp_Explorer expl(shape, TopAbs_EDGE);
+        for (; expl.More(); expl.Next()) {
             const TopoDS_Edge& edge = TopoDS::Edge(expl.Current());
             BRepAdaptor_Curve curve(edge);
+            Part::Geometry* g = nullptr;
             if (curve.GetType() == GeomAbs_Line) {
-                geometriesToAdd.push_back(curveToLine(curve));
-                listOfOffsetGeoIds.push_back(geoIdToAdd);
+                g = curveToLine(curve);
             }
             else if (curve.GetType() == GeomAbs_Circle) {
-                geometriesToAdd.push_back(curveToCircleOrArc(curve, edge));
-                listOfOffsetGeoIds.push_back(geoIdToAdd);
+                g = curveToCircleOrArc(curve, edge);
             }
             else if (curve.GetType() == GeomAbs_Ellipse) {
-                geometriesToAdd.push_back(curveToEllipseOrArc(curve, edge));
-                listOfOffsetGeoIds.push_back(geoIdToAdd);
+                g = curveToEllipseOrArc(curve, edge);
             }
-            // TODO Bspline support
+            if (g) {
+                geometriesToAdd.push_back(g);
+                listOfOffsetGeoIds.push_back(geoIdToAdd++);
+                if (openEndpointsOut && g->isDerivedFrom<Part::GeomTrimmedCurve>()) {
+                    auto* tc = static_cast<Part::GeomTrimmedCurve*>(g);
+                    addedEnds.emplace_back(tc->getStartPoint(), tc->getEndPoint());
+                }
+            }
+        }
+        if (openEndpointsOut && !addedEnds.empty()) {
+            // Collect endpoints that appear only once (open chain ends)
+            std::vector<Base::Vector3d> allPts;
+            allPts.reserve(addedEnds.size() * 2);
+            for (const auto& [s, e] : addedEnds) {
+                allPts.push_back(s);
+                allPts.push_back(e);
+            }
+            for (std::size_t i = 0; i < allPts.size(); ++i) {
+                int count = 0;
+                for (std::size_t j = 0; j < allPts.size(); ++j) {
+                    if ((allPts[i] - allPts[j]).Length() < 1e-3) {
+                        ++count;
+                    }
+                }
+                if (count == 1) {
+                    openEndpointsOut->push_back(allPts[i]);
+                }
+            }
+        }
+    }
+
+    void getOffsetGeos(std::vector<Part::Geometry*>& geometriesToAdd, std::vector<int>& listOfOffsetGeoIds)
+    {
+        int geoIdToAdd = firstCurveCreated;
+        std::vector<Base::Vector3d> posOpenEnds;
+        std::vector<Base::Vector3d> negOpenEnds;
+
+        const bool allowOpen = biDirectional || !capEnds;
+        TopoDS_Shape posShape = makeOffsetShape(allowOpen, offsetLength);
+        appendShapeGeos(posShape, geometriesToAdd, listOfOffsetGeoIds, geoIdToAdd, &posOpenEnds);
+
+        if (biDirectional) {
+            try {
+                TopoDS_Shape negShape = makeOffsetShape(allowOpen, -offsetLength);
+                appendShapeGeos(
+                    negShape,
+                    geometriesToAdd,
+                    listOfOffsetGeoIds,
+                    geoIdToAdd,
+                    &negOpenEnds
+                );
+            }
+            catch (...) {
+                // Opposite offset may self-intersect on tight inner loops; keep valid side
+            }
+        }
+
+        // Cap open ends with straight closing segments so open chains form closed extrudable profiles
+        if (capEnds && !posOpenEnds.empty()) {
+            std::vector<Base::Vector3d> targetEnds;
+            if (biDirectional && !negOpenEnds.empty()) {
+                targetEnds = negOpenEnds;
+            }
+            else if (!deleteOriginal) {
+                SketchObject* Obj = sketchgui->getSketchObject();
+                std::vector<Base::Vector3d> origPts;
+                for (int gid : listOfGeoIds) {
+                    const Part::Geometry* g = Obj->getGeometry(gid);
+                    if (g && g->isDerivedFrom<Part::GeomTrimmedCurve>()) {
+                        origPts.push_back(Obj->getPoint(gid, PointPos::start));
+                        origPts.push_back(Obj->getPoint(gid, PointPos::end));
+                    }
+                }
+                for (std::size_t i = 0; i < origPts.size(); ++i) {
+                    int count = 0;
+                    for (std::size_t j = 0; j < origPts.size(); ++j) {
+                        if ((origPts[i] - origPts[j]).Length() < 1e-3) {
+                            ++count;
+                        }
+                    }
+                    if (count == 1) {
+                        targetEnds.push_back(origPts[i]);
+                    }
+                }
+            }
+            std::vector<bool> usedTarget(targetEnds.size(), false);
+            for (const auto& p : posOpenEnds) {
+                int best = -1;
+                double bestD = std::abs(offsetLength) * 3.5 + 1.0;
+                for (std::size_t j = 0; j < targetEnds.size(); ++j) {
+                    if (usedTarget[j]) {
+                        continue;
+                    }
+                    const double d = (p - targetEnds[j]).Length();
+                    if (d > Precision::Confusion() && d < bestD) {
+                        bestD = d;
+                        best = static_cast<int>(j);
+                    }
+                }
+                if (best >= 0) {
+                    usedTarget[static_cast<std::size_t>(best)] = true;
+                    auto* capLine = new Part::GeomLineSegment();
+                    capLine->setPoints(p, targetEnds[static_cast<std::size_t>(best)]);
+                    GeometryFacade::setConstruction(capLine, false);
+                    geometriesToAdd.push_back(capLine);
+                    listOfOffsetGeoIds.push_back(geoIdToAdd++);
+                }
+            }
         }
     }
 
@@ -433,7 +549,7 @@ private:
         if (deleteOriginal) {
             deleteOriginalGeometries();
         }
-        else if (offsetConstraint) {
+        else if (offsetConstraint && !biDirectional && !capEnds) {
             makeOffsetConstraint(listOfOffsetGeoIds);
         }
 
@@ -1194,6 +1310,14 @@ void DSHOffsetController::configureToolWidget()
             WCheckbox::SecondBox,
             QApplication::translate("TaskSketcherTool_c2_offset", "Add offset constraint (J)")
         );
+        toolWidget->setCheckboxLabel(
+            WCheckbox::ThirdBox,
+            QApplication::translate("TaskSketcherTool_c3_offset", "Bi-directional")
+        );
+        toolWidget->setCheckboxLabel(
+            WCheckbox::FourthBox,
+            QApplication::translate("TaskSketcherTool_c4_offset", "Cap ends")
+        );
         toolWidget->setCheckboxToolTip(
             WCheckbox::FirstBox,
             QApplication::translate(
@@ -1208,9 +1332,26 @@ void DSHOffsetController::configureToolWidget()
                 "TaskSketcherTool_c2_offset",
                 "Adds a distance constraint with additional construction geometries that allows "
                 "the distance to modify the entire offset geometry"
-
             )
         );
+        toolWidget->setCheckboxToolTip(
+            WCheckbox::ThirdBox,
+            QApplication::translate(
+                "TaskSketcherTool_c3_offset",
+                "Creates offset curves on both sides of the selected chain simultaneously"
+            )
+        );
+        toolWidget->setCheckboxToolTip(
+            WCheckbox::FourthBox,
+            QApplication::translate(
+                "TaskSketcherTool_c4_offset",
+                "Closes open offset chains with straight end-cap segments"
+            )
+        );
+
+        syncCheckboxToHandler(WCheckbox::SecondBox, handler->offsetConstraint);
+        syncCheckboxToHandler(WCheckbox::ThirdBox, handler->biDirectional);
+        syncCheckboxToHandler(WCheckbox::FourthBox, handler->capEnds);
     }
 
     onViewParameters[OnViewParameter::First]->setLabelType(
@@ -1268,6 +1409,17 @@ void DSHOffsetController::adaptDrawingToCheckboxChange(int checkboxindex, bool v
                 toolWidget->setCheckboxChecked(WCheckbox::FirstBox, false);
             }
             break;
+
+        case WCheckbox::ThirdBox:
+            handler->biDirectional = value;
+            break;
+
+        case WCheckbox::FourthBox:
+            handler->capEnds = value;
+            break;
+    }
+    if (fabs(handler->offsetLength) > Precision::Confusion()) {
+        handler->drawOffsetPreview();
     }
 }
 

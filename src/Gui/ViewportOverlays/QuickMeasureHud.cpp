@@ -265,6 +265,16 @@ void QuickMeasureHud::rebuildChips()
         openMeasureBtn->setText(tr("Measure…"));
         connect(openMeasureBtn, &QToolButton::clicked, this, &QuickMeasureHud::openMeasureRequested);
         deltaLayout->addWidget(openMeasureBtn);
+
+        auto* openMassBtn = new QToolButton(deltaRow);
+        openMassBtn->setObjectName(QStringLiteral("quickMeasureMassBtn"));
+        openMassBtn->setAutoRaise(true);
+        openMassBtn->setFocusPolicy(Qt::NoFocus);
+        openMassBtn->setText(tr("Mass…"));
+        openMassBtn->setToolTip(tr("Open Mass Properties (Volume, Mass, Center of Mass, Inertia)"));
+        connect(openMassBtn, &QToolButton::clicked, this, &QuickMeasureHud::openMassPropertiesRequested);
+        deltaLayout->addWidget(openMassBtn);
+
         m_detailsLayout->addWidget(deltaRow);
     }
 

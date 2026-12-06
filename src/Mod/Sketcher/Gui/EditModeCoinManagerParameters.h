@@ -36,6 +36,7 @@
 #include <Inventor/nodes/SoMarkerSet.h>
 #include <Inventor/nodes/SoMaterial.h>
 #include <Inventor/nodes/SoPickStyle.h>
+#include <Inventor/nodes/SoSwitch.h>
 #include <Inventor/nodes/SoText2.h>
 #include <Inventor/nodes/SoTranslation.h>
 
@@ -395,6 +396,7 @@ struct OverlayParameters
     bool bSplinePoleWeightVisible;
     bool arcCircleHelperVisible;
     bool showShadedContours = true;
+    bool showGapDiagnostics = false;
 };
 
 /** @brief      Struct adapted to store the parameters necessary to create and update
@@ -512,6 +514,15 @@ struct EditModeScenegraphNodes
     SoMaterial* ClosedContourInnerMaterial = nullptr;
     SoCoordinate3* ClosedContourInnerCoordinate = nullptr;
     SoIndexedFaceSet* ClosedContourInnerFaceSet = nullptr;
+    //@}
+
+    /** @name Live open-gap and T-junction topology diagnostic rings */
+    //@{
+    SoSwitch* TopologyDiagSwitch = nullptr;
+    SoCoordinate3* TopologyDiagOpenCoordinate = nullptr;
+    SoLineSet* TopologyDiagOpenLineSet = nullptr;
+    SoCoordinate3* TopologyDiagTJuncCoordinate = nullptr;
+    SoLineSet* TopologyDiagTJuncLineSet = nullptr;
     //@}
 
     /** @name Temporal edit markers nodes- For operation rendering, such as trimming green circles*/

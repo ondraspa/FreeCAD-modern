@@ -815,6 +815,14 @@ class TaskAssemblyCreateView(QtCore.QObject):
         self.currentStep = None
         self.radialExplosion = False
 
+        self.scrubBar = None
+        if App.GuiUp:
+            self.scrubBar = show_exploded_scrub_bar(
+                self.viewObj,
+                initial_plcs=self.initialPlcs,
+                managed_by_task=True,
+            )
+
         self.viewObj.purgeTouched()
 
     def accept(self):
@@ -840,6 +848,9 @@ class TaskAssemblyCreateView(QtCore.QObject):
         return True
 
     def deactivate(self):
+        if getattr(self, "scrubBar", None) is not None:
+            close_exploded_scrub_bar(restore=False)
+            self.scrubBar = None
         pref = Preferences.preferences()
         pref.SetBool("PartsAsSingleSolid", self.form.CheckBox_PartsAsSingleSolid.isChecked())
 
@@ -1459,5 +1470,311 @@ class TaskAssemblyCreateView(QtCore.QObject):
         self.setDragger()
 
 
+def interpolate_placement(start_plc, end_plc, fraction):
+    """Smoothly interpolate between two App.Placements (linear position + SLERP rotation)."""
+    t = max(0.0, min(1.0, float(fraction)))
+    base = start_plc.Base + (end_plc.Base - start_plc.Base) * t
+    try:
+        rot = start_plc.Rotation.slerp(end_plc.Rotation, t)
+    except Exception:
+        rot = end_plc.Rotation if t >= 0.5 else start_plc.Rotation
+    return App.Placement(base, rot)
+
+
+def apply_exploded_fraction(view_obj, initial_plcs, final_plcs, fraction):
+    """Apply an exploded-view interpolation factor ``fraction`` in [0.0, 1.0].
+
+    Callable headlessly for testing and by ExplodedViewScrubBar.
+    """
+    t = max(0.0, min(1.0, float(fraction)))
+    for part, end_plc in final_plcs.items():
+        if part is None or not hasattr(part, "Placement"):
+            continue
+        start_plc = initial_plcs.get(part.Name, part.Placement)
+        part.Placement = interpolate_placement(start_plc, end_plc, t)
+    for move in getattr(view_obj, "Group", []):
+        if hasattr(move, "Visibility"):
+            move.Visibility = t > 0.01
+
+
+def _find_exploded_views_in_assembly(assembly):
+    if assembly is None:
+        return []
+    views = []
+    for obj in getattr(assembly, "Group", []):
+        if hasattr(obj, "Proxy") and isinstance(obj.Proxy, ExplodedView):
+            views.append(obj)
+        elif hasattr(obj, "Group"):
+            for child in obj.Group:
+                if hasattr(child, "Proxy") and isinstance(child.Proxy, ExplodedView):
+                    views.append(child)
+    return views
+
+
+_active_scrub_bar = None
+
+
 if App.GuiUp:
+
+    class ExplodedViewScrubBar(QtWidgets.QFrame):
+        """Light translucent floating scrub bar (0%–100%, Play/Collapse, Send to Drawing)."""
+
+        def __init__(self, view_obj, initial_plcs=None, managed_by_task=False, parent=None):
+            if parent is None:
+                mw = Gui.getMainWindow()
+                mdi = mw.findChild(QtWidgets.QMdiArea) if mw else None
+                parent = mdi if mdi is not None else mw
+            super().__init__(parent)
+            self.setObjectName("ExplodedViewScrubBar")
+            self.setAttribute(QtCore.Qt.WA_StyledBackground, True)
+            self.setStyleSheet(
+                "QFrame#ExplodedViewScrubBar {"
+                "  background: rgba(248, 250, 252, 236);"
+                "  border: 1px solid rgba(15, 23, 42, 42);"
+                "  border-radius: 9px;"
+                "}"
+                "QLabel { color: #1E293B; font-size: 11px; font-weight: 600; }"
+                "QPushButton, QToolButton {"
+                "  background: rgba(255, 255, 255, 210);"
+                "  color: #1E293B;"
+                "  border: 1px solid rgba(15, 23, 42, 34);"
+                "  border-radius: 5px;"
+                "  padding: 3px 8px;"
+                "  font-size: 11px;"
+                "  font-weight: 600;"
+                "}"
+                "QPushButton:hover, QToolButton:hover {"
+                "  background: rgba(37, 99, 235, 22);"
+                "  border-color: rgba(37, 99, 235, 110);"
+                "}"
+                "QPushButton#explodeSendToDrawingBtn {"
+                "  background: #2563EB;"
+                "  color: #FFFFFF;"
+                "  border: none;"
+                "}"
+                "QPushButton#explodeSendToDrawingBtn:hover { background: #1D4ED8; }"
+            )
+
+            self.view_obj = view_obj
+            self.assembly = view_obj.Proxy.getAssembly(view_obj) if view_obj and view_obj.Proxy else None
+            self.managed_by_task = managed_by_task
+            self.initial_plcs = (
+                dict(initial_plcs)
+                if initial_plcs is not None
+                else (
+                    UtilsAssembly.saveAssemblyPartsPlacements(self.assembly)
+                    if self.assembly is not None
+                    else {}
+                )
+            )
+            self.final_plcs = {}
+            self._playing = False
+            self._direction = 1
+
+            lay = QtWidgets.QHBoxLayout(self)
+            lay.setContentsMargins(10, 5, 8, 5)
+            lay.setSpacing(6)
+
+            title = QtWidgets.QLabel("Explode")
+            lay.addWidget(title)
+
+            self.slider = QtWidgets.QSlider(QtCore.Qt.Horizontal, self)
+            self.slider.setObjectName("explodeScrubSlider")
+            self.slider.setRange(0, 100)
+            self.slider.setValue(100 if managed_by_task else 0)
+            self.slider.setFixedWidth(160)
+            self.slider.valueChanged.connect(self._on_slider_changed)
+            lay.addWidget(self.slider)
+
+            self.pct_label = QtWidgets.QLabel(f"{self.slider.value()}%", self)
+            self.pct_label.setObjectName("explodeScrubPctLabel")
+            self.pct_label.setFixedWidth(36)
+            lay.addWidget(self.pct_label)
+
+            self.play_btn = QtWidgets.QToolButton(self)
+            self.play_btn.setObjectName("explodePlayBtn")
+            self.play_btn.setText("▶ Play")
+            self.play_btn.clicked.connect(self._on_toggle_play)
+            lay.addWidget(self.play_btn)
+
+            self.collapse_btn = QtWidgets.QToolButton(self)
+            self.collapse_btn.setObjectName("explodeCollapseBtn")
+            self.collapse_btn.setText("Collapse")
+            self.collapse_btn.clicked.connect(self.collapse)
+            lay.addWidget(self.collapse_btn)
+
+            self.drawing_btn = QtWidgets.QPushButton("Send to Drawing", self)
+            self.drawing_btn.setObjectName("explodeSendToDrawingBtn")
+            self.drawing_btn.clicked.connect(self.send_to_drawing)
+            lay.addWidget(self.drawing_btn)
+
+            if not managed_by_task:
+                self.close_btn = QtWidgets.QToolButton(self)
+                self.close_btn.setObjectName("explodeCloseBtn")
+                self.close_btn.setText("✕")
+                self.close_btn.clicked.connect(lambda: close_exploded_scrub_bar(restore=True))
+                lay.addWidget(self.close_btn)
+
+            self._timer = QtCore.QTimer(self)
+            self._timer.setInterval(33)
+            self._timer.timeout.connect(self._on_anim_tick)
+
+            self.refresh_targets()
+            self.adjustSize()
+            self._reposition()
+            self.show()
+            self.raise_()
+
+        def refresh_targets(self):
+            if self.view_obj is None or self.assembly is None or not hasattr(self.view_obj, "Proxy"):
+                return
+            # Compute final placements cleanly from un-exploded initial snapshot
+            cur_plcs = UtilsAssembly.saveAssemblyPartsPlacements(self.assembly)
+            UtilsAssembly.restoreAssemblyPartsPlacements(self.assembly, self.initial_plcs)
+            try:
+                self.final_plcs, _ = self.view_obj.Proxy._calculateExplodedPlacements(self.view_obj)
+            finally:
+                UtilsAssembly.restoreAssemblyPartsPlacements(self.assembly, cur_plcs)
+
+        def _reposition(self):
+            parent = self.parentWidget()
+            if parent is None:
+                return
+            self.adjustSize()
+            x = max(12, (parent.width() - self.width()) // 2)
+            y = max(12, parent.height() - self.height() - 46)
+            self.move(x, y)
+            self.raise_()
+
+        def set_percent(self, pct):
+            self.slider.setValue(max(0, min(100, int(pct))))
+
+        def _on_slider_changed(self, value):
+            self.pct_label.setText(f"{value}%")
+            if not self.final_plcs:
+                self.refresh_targets()
+            apply_exploded_fraction(self.view_obj, self.initial_plcs, self.final_plcs, value / 100.0)
+
+        def _on_toggle_play(self):
+            if self._playing:
+                self._stop_play()
+                return
+            self.refresh_targets()
+            self._playing = True
+            self._direction = -1 if self.slider.value() >= 100 else 1
+            self.play_btn.setText("❚❚ Pause")
+            self._timer.start()
+
+        def _stop_play(self):
+            self._playing = False
+            self._timer.stop()
+            self.play_btn.setText("▶ Play")
+
+        def _on_anim_tick(self):
+            nxt = self.slider.value() + self._direction * 4
+            if nxt >= 100:
+                self.slider.setValue(100)
+                self._stop_play()
+            elif nxt <= 0:
+                self.slider.setValue(0)
+                self._stop_play()
+            else:
+                self.slider.setValue(nxt)
+
+        def collapse(self):
+            self._stop_play()
+            self.slider.setValue(0)
+
+        def send_to_drawing(self):
+            if self.view_obj is None or self.assembly is None:
+                return
+            doc = self.assembly.Document
+            if doc is None:
+                return
+            try:
+                Gui.activateWorkbench("DrawingWorkbench")
+            except Exception:
+                pass
+            page = None
+            for obj in doc.Objects:
+                if obj.isDerivedFrom("TechDraw::DrawPage"):
+                    page = obj
+                    break
+            if page is None:
+                page = doc.addObject("TechDraw::DrawPage", "ExplodedSheet")
+                tmpl = doc.addObject("TechDraw::DrawSVGTemplate", "ExplodedTemplate")
+                tmpl_path = os.path.join(
+                    App.getResourceDir(),
+                    "Mod",
+                    "TechDraw",
+                    "Templates",
+                    "A3_Landscape_blank.svg",
+                )
+                if os.path.exists(tmpl_path):
+                    tmpl.Template = tmpl_path
+                page.Template = tmpl
+            dv = doc.addObject("TechDraw::DrawViewPart", "ExplodedDrawingView")
+            dv.Label = "Exploded View"
+            dv.Source = [self.view_obj]
+            dv.Direction = App.Vector(1, -1, 1)
+            page.addView(dv)
+            doc.recompute()
+            if page.ViewObject:
+                page.ViewObject.show()
+
+        def restore_and_close(self, restore=True):
+            self._stop_play()
+            if restore and self.assembly is not None:
+                UtilsAssembly.restoreAssemblyPartsPlacements(self.assembly, self.initial_plcs)
+                for move in getattr(self.view_obj, "Group", []):
+                    move.Visibility = False
+            self.hide()
+            self.deleteLater()
+
+    def show_exploded_scrub_bar(view_obj, initial_plcs=None, managed_by_task=False):
+        global _active_scrub_bar
+        close_exploded_scrub_bar(restore=not managed_by_task)
+        _active_scrub_bar = ExplodedViewScrubBar(
+            view_obj,
+            initial_plcs=initial_plcs,
+            managed_by_task=managed_by_task,
+        )
+        return _active_scrub_bar
+
+    def close_exploded_scrub_bar(restore=True):
+        global _active_scrub_bar
+        if _active_scrub_bar is not None:
+            try:
+                _active_scrub_bar.restore_and_close(restore=restore)
+            except RuntimeError:
+                pass
+            _active_scrub_bar = None
+
+    class CommandExplodeScrub:
+        def GetResources(self):
+            return {
+                "Pixmap": "Assembly_ExplodedView",
+                "MenuText": QT_TRANSLATE_NOOP("Assembly_ExplodeScrub", "Scrub Exploded View"),
+                "ToolTip": QT_TRANSLATE_NOOP(
+                    "Assembly_ExplodeScrub",
+                    "Toggle the interactive 0%–100% Exploded View slider, animation, and Send to Drawing bar.",
+                ),
+            }
+
+        def IsActive(self):
+            asm = UtilsAssembly.activeAssembly()
+            return asm is not None and len(_find_exploded_views_in_assembly(asm)) > 0
+
+        def Activated(self):
+            global _active_scrub_bar
+            if _active_scrub_bar is not None:
+                close_exploded_scrub_bar(restore=True)
+                return
+            asm = UtilsAssembly.activeAssembly()
+            views = _find_exploded_views_in_assembly(asm)
+            if views:
+                bar = show_exploded_scrub_bar(views[-1], managed_by_task=False)
+                bar.set_percent(100)
+
     Gui.addCommand("Assembly_CreateView", CommandCreateView())
+    Gui.addCommand("Assembly_ExplodeScrub", CommandExplodeScrub())

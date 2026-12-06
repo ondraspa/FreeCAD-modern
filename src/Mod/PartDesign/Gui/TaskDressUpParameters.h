@@ -35,9 +35,14 @@
 
 class QAction;
 class QCheckBox;
+class QFrame;
+class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class QPushButton;
+class SoGroup;
+class SoSeparator;
+class TopoDS_Shape;
 
 namespace Part
 {
@@ -128,13 +133,41 @@ protected:
     };
     void setSelectionMode(selectionModes mode);
     virtual void setButtons(const selectionModes mode) = 0;
+    virtual void applySuggestedSize(double maxSize)
+    {
+        Q_UNUSED(maxSize);
+    }
     static void removeItemFromListWidget(QListWidget* widget, const char* itemstr);
 
     ViewProviderDressUp* getDressUpView() const;
 
+public:
+    struct SafetyNetResult
+    {
+        bool failed {false};
+        double requestedSize {0.0};
+        double maxValidSize {0.0};
+        std::vector<std::string> failingEdges;
+    };
+
+    /// Pure OCCT diagnostic probe: isolates failing edges and binary-searches max valid radius/size (<= 8 probes).
+    static SafetyNetResult probeDressUpSafetyNet(
+        const TopoDS_Shape& baseShape,
+        const std::vector<std::string>& edgeNames,
+        double requestedSize,
+        bool isChamfer
+    );
+
 private:
     void tryAddSelection(const std::string& doc, const std::string& obj, const std::string& sub);
     void setDressUpVisibility(bool visible);
+    void updateSafetyNetBanner();
+    void highlightFailingEdgesIn3D(
+        const TopoDS_Shape& baseShape,
+        const std::vector<std::string>& failingEdges
+    );
+    void clearFailingEdgeOverlay();
+    void dropFailingEdges();
 
 protected:
     QWidget* proxy;
@@ -142,6 +175,13 @@ protected:
     QAction* addAllEdgesAction;
     QCheckBox* tangentPropagationCheck {nullptr};
     QPushButton* removeMissingButton {nullptr};
+    QListWidget* trackedListWidget {nullptr};
+    QFrame* safetyNetBanner {nullptr};
+    QLabel* safetyNetLabel {nullptr};
+    QPushButton* safetyNetUseMaxBtn {nullptr};
+    QPushButton* safetyNetDropBtn {nullptr};
+    double lastSuggestedMaxSize {0.0};
+    std::vector<std::string> lastFailingEdges;
 
     /// Allow face selection
     bool allowFaces;
@@ -162,6 +202,8 @@ private:
     Gui::WeakPtrT<ViewProviderDressUp> DressUpView;
 
     Gui::ViewProvider* previouslyShownViewProvider {nullptr};
+    class SoSeparator* failingEdgeOverlay {nullptr};
+    class SoGroup* failingEdgeHost {nullptr};
 };
 
 /// simulation dialog for the TaskView

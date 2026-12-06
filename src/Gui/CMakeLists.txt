@@ -692,6 +692,7 @@ SET(Dock_Windows_CPP_SRCS
     ComboView.cpp
     DockWindow.cpp
     PropertyView.cpp
+    QuickConfigurationPanel.cpp
     QuickVariablePanel.cpp
     ReportView.cpp
     Selection/SelectionView.cpp
@@ -707,6 +708,7 @@ SET(Dock_Windows_HPP_SRCS
     ComboView.h
     DockWindow.h
     PropertyView.h
+    QuickConfigurationPanel.h
     QuickVariablePanel.h
     ReportView.h
     Selection/SelectionView.h
@@ -1272,18 +1274,28 @@ SET(ViewportOverlays_SRCS
     ViewportOverlays/ContextActionRegistry.cpp
     ViewportOverlays/HeadsUpViewBar.h
     ViewportOverlays/HeadsUpViewBar.cpp
+    ViewportOverlays/AppearanceSwatchPanel.h
+    ViewportOverlays/AppearanceSwatchPanel.cpp
     ViewportOverlays/ConfirmationCorner.h
     ViewportOverlays/ConfirmationCorner.cpp
     ViewportOverlays/ContextMiniToolbar.h
     ViewportOverlays/ContextMiniToolbar.cpp
+    ViewportOverlays/ErrorAssistantBanner.h
+    ViewportOverlays/ErrorAssistantBanner.cpp
     ViewportOverlays/IsolateOverlayBar.h
     ViewportOverlays/IsolateOverlayBar.cpp
+    ViewportOverlays/LiveSectionOverlay.h
+    ViewportOverlays/LiveSectionOverlay.cpp
     ViewportOverlays/MouseGestureWheel.h
     ViewportOverlays/MouseGestureWheel.cpp
     ViewportOverlays/QuickMeasureHud.h
     ViewportOverlays/QuickMeasureHud.cpp
+    ViewportOverlays/SectionMeshSlicer.h
+    ViewportOverlays/SectionMeshSlicer.cpp
     ViewportOverlays/SelectionBreadcrumbs.h
     ViewportOverlays/SelectionBreadcrumbs.cpp
+    ViewportOverlays/SelectionFilterBar.h
+    ViewportOverlays/SelectionFilterBar.cpp
     ViewportOverlays/ShortcutBarPopup.h
     ViewportOverlays/ShortcutBarPopup.cpp
     ViewportOverlays/ViewOrientationPopover.h

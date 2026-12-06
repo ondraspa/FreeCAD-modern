@@ -447,6 +447,37 @@ bool CmdSketcherToggleShadedContours::isActive()
     return isCommandActive(getActiveGuiDocument());
 }
 
+// Show/Hide Live Open-Gap & T-Junction Diagnostics
+DEF_STD_CMD_A(CmdSketcherToggleGapDiagnostics)
+
+CmdSketcherToggleGapDiagnostics::CmdSketcherToggleGapDiagnostics()
+    : Command("Sketcher_ToggleGapDiagnostics")
+{
+    sAppModule = "Sketcher";
+    sGroup = "Sketcher";
+    sMenuText = QT_TR_NOOP("Gap Diagnostics");
+    sToolTipText = QT_TR_NOOP(
+        "Toggles live open-endpoint and T-junction diagnostic rings while sketching"
+    );
+    sWhatsThis = "Sketcher_ToggleGapDiagnostics";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_ValidateSketch";
+    sAccel = "";
+    eType = ForEdit;
+}
+
+void CmdSketcherToggleGapDiagnostics::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+
+    ShowRestoreInformationLayer("ShowSketchGapDiagnostics");
+}
+
+bool CmdSketcherToggleGapDiagnostics::isActive()
+{
+    return isCommandActive(getActiveGuiDocument());
+}
+
 void CreateSketcherCommandsOverlay()
 {
     Gui::CommandManager& rcCmdMgr = Gui::Application::Instance->commandManager();
@@ -459,4 +490,5 @@ void CreateSketcherCommandsOverlay()
     rcCmdMgr.addCommand(new CmdSketcherCompBSplineShowHideGeometryInformation());
     rcCmdMgr.addCommand(new CmdSketcherArcOverlay());
     rcCmdMgr.addCommand(new CmdSketcherToggleShadedContours());
+    rcCmdMgr.addCommand(new CmdSketcherToggleGapDiagnostics());
 }

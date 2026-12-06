@@ -438,4 +438,39 @@ TEST_F(DraftingToolsTest, buildsSteppedOffsetSectionFrom2DPoints)
     EXPECT_EQ(Drawing::ProjectionMath::getParentAlignedView(sec), baseView);
 }
 
+TEST_F(DraftingToolsTest, ProductionExportPackAndHoleAnchor)
+{
+    auto* page = m_doc->addObject<TechDraw::DrawPage>("ExportPage");
+    ASSERT_NE(page, nullptr);
+    auto* partObj = m_doc->addObject<Part::Feature>("ExportPlate");
+    ASSERT_NE(partObj, nullptr);
+    partObj->Shape.setValue(BRepPrimAPI_MakeBox(60.0, 40.0, 10.0).Shape());
+
+    auto* viewPart = m_doc->addObject<TechDraw::DrawViewPart>("TopView");
+    ASSERT_NE(viewPart, nullptr);
+    viewPart->Source.setValues({partObj});
+    viewPart->Direction.setValue(Base::Vector3d(0.0, 0.0, 1.0));
+    viewPart->XDirection.setValue(Base::Vector3d(1.0, 0.0, 0.0));
+    page->addView(viewPart, false);
+    m_doc->recompute();
+
+    const std::string outDir = (std::filesystem::temp_directory_path() / "fc_phase10_export_pack").string();
+    std::error_code ec;
+    std::filesystem::remove_all(outDir, ec);
+
+    const auto res = Drawing::DraftingTools::exportProductionModelsAndBom(
+        page,
+        outDir,
+        "PlateRelease",
+        true,
+        true,
+        true
+    );
+    EXPECT_EQ(res.writtenFiles.size(), 3U);
+    EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(outDir) / "PlateRelease.step"));
+    EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(outDir) / "PlateRelease.stl"));
+    EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(outDir) / "PlateRelease_BOM.csv"));
+    std::filesystem::remove_all(outDir, ec);
+}
+
 }  // namespace

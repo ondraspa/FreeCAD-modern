@@ -295,7 +295,14 @@ std::vector<std::array<int, 3>> ClosedContourBuilder::triangulatePolygon(
     return tris;
 }
 
-std::vector<ClosedContourRegion> ClosedContourBuilder::build(const ContourSceneInput& input)
+namespace
+{
+
+void buildPlanarGraph(
+    const ContourSceneInput& input,
+    std::vector<Base::Vector2d>& verts,
+    std::set<std::pair<int, int>>& uniqueEdges
+)
 {
     std::vector<RawSeg> rawSegs;
     rawSegs.reserve(input.lines.size() + input.circles.size() * kCircleSegments + input.arcs.size() * 16);
@@ -360,8 +367,8 @@ std::vector<ClosedContourRegion> ClosedContourBuilder::build(const ContourSceneI
         }
     }
 
-    if (rawSegs.size() < 3) {
-        return {};
+    if (rawSegs.empty()) {
+        return;
     }
 
     // 1. Collect all pairwise intersection and T-junction split parameters on every segment
@@ -404,8 +411,6 @@ std::vector<ClosedContourRegion> ClosedContourBuilder::build(const ContourSceneI
     }
 
     // 2. Build planar graph (vertices + unique undirected edges)
-    std::vector<Base::Vector2d> verts;
-    std::set<std::pair<int, int>> uniqueEdges;
     for (std::size_t i = 0; i < segCount; ++i) {
         auto& params = splitParams[i];
         std::sort(params.begin(), params.end());
@@ -423,6 +428,80 @@ std::vector<ClosedContourRegion> ClosedContourBuilder::build(const ContourSceneI
             }
         }
     }
+}
+
+}  // namespace
+
+SketchTopologyDiagnostics ClosedContourBuilder::analyzeTopology(
+    const ContourSceneInput& input,
+    double gapTolerance
+)
+{
+    SketchTopologyDiagnostics diag;
+    std::vector<Base::Vector2d> verts;
+    std::set<std::pair<int, int>> uniqueEdges;
+    buildPlanarGraph(input, verts, uniqueEdges);
+
+    if (verts.empty() || uniqueEdges.empty()) {
+        return diag;
+    }
+
+    std::vector<int> degree(verts.size(), 0);
+    for (const auto& [u, v] : uniqueEdges) {
+        degree[static_cast<std::size_t>(u)]++;
+        degree[static_cast<std::size_t>(v)]++;
+    }
+
+    for (std::size_t v = 0; v < verts.size(); ++v) {
+        if (degree[v] == 1) {
+            diag.openEndpoints.push_back(verts[v]);
+        }
+        else if (degree[v] >= 3) {
+            diag.tJunctions.push_back(verts[v]);
+        }
+    }
+
+    // Greedily pair closest open endpoints within gapTolerance for 1-click Auto-Fix
+    const std::size_t nOpen = diag.openEndpoints.size();
+    if (nOpen >= 2 && gapTolerance > 0.0) {
+        struct CandPair
+        {
+            std::size_t i;
+            std::size_t j;
+            double dist;
+        };
+        std::vector<CandPair> candidates;
+        for (std::size_t i = 0; i < nOpen; ++i) {
+            for (std::size_t j = i + 1; j < nOpen; ++j) {
+                const double d = (diag.openEndpoints[i] - diag.openEndpoints[j]).Length();
+                if (d > kVertexMergeEps && d <= gapTolerance) {
+                    candidates.push_back(CandPair {i, j, d});
+                }
+            }
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const CandPair& a, const CandPair& b) {
+            return a.dist < b.dist;
+        });
+        std::vector<bool> matched(nOpen, false);
+        for (const auto& c : candidates) {
+            if (!matched[c.i] && !matched[c.j]) {
+                matched[c.i] = true;
+                matched[c.j] = true;
+                diag.closeableGaps.push_back(
+                    SketchGapPair {diag.openEndpoints[c.i], diag.openEndpoints[c.j], c.dist}
+                );
+            }
+        }
+    }
+
+    return diag;
+}
+
+std::vector<ClosedContourRegion> ClosedContourBuilder::build(const ContourSceneInput& input)
+{
+    std::vector<Base::Vector2d> verts;
+    std::set<std::pair<int, int>> uniqueEdges;
+    buildPlanarGraph(input, verts, uniqueEdges);
 
     if (uniqueEdges.size() < 3) {
         return {};

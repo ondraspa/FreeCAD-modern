@@ -54,6 +54,8 @@ const std::vector<std::string>& default3DCommands()
         "Std_OrthographicCamera",
         "Std_PerspectiveCamera",
         "Std_Measure",
+        "Std_ToggleSelectionFilterBar",
+        "Std_ToggleAppearancesPanel",
     };
     return commands;
 }

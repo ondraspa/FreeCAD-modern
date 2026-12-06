@@ -184,6 +184,11 @@ public:
 
 
     bool canDragObjectIn3d(App::DocumentObject* obj) const;
+    App::DocumentObject* duplicateComponentInAssembly(App::DocumentObject* srcObj);
+    bool tryCtrlDragDuplicateAndStartMove(
+        const SbVec2s& cursorPos,
+        Gui::View3DInventorViewer* viewer
+    );
     bool getSelectedObjectsWithinAssembly(bool addPreselection = true, bool onlySolids = false);
     App::DocumentObject* getSelectedJoint();
 

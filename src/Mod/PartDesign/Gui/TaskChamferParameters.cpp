@@ -203,6 +203,13 @@ void TaskChamferParameters::setButtons(const selectionModes mode)
     ui->buttonRefSel->setText(mode == refSel ? stopSelectionLabel() : startSelectionLabel());
 }
 
+void TaskChamferParameters::applySuggestedSize(double maxSize)
+{
+    if (maxSize > 0.0 && ui && ui->chamferSize) {
+        ui->chamferSize->setValue(maxSize);
+    }
+}
+
 void TaskChamferParameters::onRefDeleted()
 {
     TaskDressUpParameters::deleteRef(ui->listWidgetReferences);

@@ -121,6 +121,10 @@ SET(SketcherGui_SRCS
     SketcherTransformationExpressionHelper.h
     ClosedContourBuilder.cpp
     ClosedContourBuilder.h
+    SketchDiagnosticsPill.cpp
+    SketchDiagnosticsPill.h
+    SketchPatternPill.cpp
+    SketchPatternPill.h
     EditModeInformationOverlayCoinConverter.cpp
     EditModeInformationOverlayCoinConverter.h
     EditModeGeometryCoinConverter.cpp

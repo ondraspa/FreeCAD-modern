@@ -23,12 +23,24 @@
  ***************************************************************************/
 
 
+#include <algorithm>
+#include <unordered_set>
+
 #include <QFileInfo>
 #include <QPointer>
 #include <QString>
+#include <BRepAdaptor_Surface.hxx>
 #include <Standard_Version.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Edge.hxx>
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Wire.hxx>
+#include <gp_Pln.hxx>
 
 
 #include <App/Application.h>
@@ -3035,9 +3047,271 @@ bool CmdPartRepairReferences::isActive()
 }
 //---------------------------------------------------------------
 
+//===========================================================================
+// Part_SelectLoop
+//===========================================================================
+
+DEF_STD_CMD_A(CmdPartSelectLoop)
+
+CmdPartSelectLoop::CmdPartSelectLoop()
+    : Command("Part_SelectLoop")
+{
+    sAppModule = "Part";
+    sGroup = "Part";
+    sMenuText = QT_TR_NOOP("Select Edge Loop");
+    sToolTipText = QT_TR_NOOP("Select the closed face-wire edge loop containing the selected edge");
+    sWhatsThis = "Part_SelectLoop";
+    sStatusTip = sToolTipText;
+    sPixmap = "Part_SelectLoop";
+}
+
+void CmdPartSelectLoop::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    const auto sels = Gui::Selection().getSelectionEx(
+        nullptr,
+        Part::Feature::getClassTypeId(),
+        Gui::ResolveMode::NoResolve
+    );
+    if (sels.empty()) {
+        return;
+    }
+
+    const auto& sel = sels.front();
+    const App::DocumentObject* rootObj = sel.getObject();
+    if (!rootObj || !rootObj->getDocument() || sel.getSubNames().empty()) {
+        return;
+    }
+
+    // Collect currently selected edge indices on this object
+    std::string prefix;
+    std::unordered_set<int> selectedEdges;
+    for (const std::string& sub : sel.getSubNames()) {
+        const auto dot = sub.rfind('.');
+        const std::string term = (dot != std::string::npos) ? sub.substr(dot + 1) : sub;
+        if (prefix.empty() && dot != std::string::npos) {
+            prefix = sub.substr(0, dot + 1);
+        }
+        if (term.starts_with("Edge")) {
+            try {
+                selectedEdges.insert(std::stoi(term.substr(4)));
+            }
+            catch (...) {
+            }
+        }
+    }
+    if (selectedEdges.empty()) {
+        return;
+    }
+
+    const App::DocumentObject* resolved = rootObj->getSubObject(sel.getSubNames().front().c_str());
+    const auto* feat = dynamic_cast<const Part::Feature*>(resolved ? resolved : rootObj);
+    if (!feat) {
+        return;
+    }
+    const TopoDS_Shape shape = feat->Shape.getValue();
+    if (shape.IsNull()) {
+        return;
+    }
+
+    TopTools_IndexedMapOfShape edgeMap;
+    TopExp::MapShapes(shape, TopAbs_EDGE, edgeMap);
+    TopTools_IndexedDataMapOfShapeListOfShape edgeToFaces;
+    TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeToFaces);
+
+    const int seedIdx = *selectedEdges.begin();
+    if (seedIdx < 1 || seedIdx > edgeMap.Extent()) {
+        return;
+    }
+    const TopoDS_Shape& seedEdge = edgeMap.FindKey(seedIdx);
+    if (!edgeToFaces.Contains(seedEdge)) {
+        return;
+    }
+
+    // Collect candidate wire loops on adjacent faces containing seedEdge
+    std::vector<std::vector<int>> candidateLoops;
+    const TopTools_ListOfShape& adjFaces = edgeToFaces.FindFromKey(seedEdge);
+    for (TopTools_ListIteratorOfListOfShape fit(adjFaces); fit.More(); fit.Next()) {
+        const TopoDS_Face& face = TopoDS::Face(fit.Value());
+        for (TopExp_Explorer wExp(face, TopAbs_WIRE); wExp.More(); wExp.Next()) {
+            const TopoDS_Wire& wire = TopoDS::Wire(wExp.Current());
+            std::vector<int> loopIndices;
+            bool containsSeed = false;
+            for (TopExp_Explorer eExp(wire, TopAbs_EDGE); eExp.More(); eExp.Next()) {
+                const int idx = edgeMap.FindIndex(eExp.Current());
+                if (idx > 0) {
+                    if (idx == seedIdx) {
+                        containsSeed = true;
+                    }
+                    if (std::ranges::find(loopIndices, idx) == loopIndices.end()) {
+                        loopIndices.push_back(idx);
+                    }
+                }
+            }
+            if (containsSeed && !loopIndices.empty()) {
+                candidateLoops.push_back(std::move(loopIndices));
+            }
+        }
+    }
+    if (candidateLoops.empty()) {
+        return;
+    }
+
+    // Pick first loop not already fully selected (so repeated clicks cycle between adjacent faces)
+    std::size_t chosen = 0;
+    for (std::size_t i = 0; i < candidateLoops.size(); ++i) {
+        bool allInSel = true;
+        for (int idx : candidateLoops[i]) {
+            if (!selectedEdges.contains(idx)) {
+                allInSel = false;
+                break;
+            }
+        }
+        if (!allInSel) {
+            chosen = i;
+            break;
+        }
+    }
+
+    const char* docName = rootObj->getDocument()->getName();
+    const char* objName = rootObj->getNameInDocument();
+    Gui::Selection().clearSelection(docName);
+    for (int idx : candidateLoops[chosen]) {
+        const std::string sub = prefix + "Edge" + std::to_string(idx);
+        Gui::Selection().addSelection(docName, objName, sub.c_str());
+    }
+}
+
+bool CmdPartSelectLoop::isActive()
+{
+    const auto sels = Gui::Selection().getSelectionEx(
+        nullptr,
+        Part::Feature::getClassTypeId(),
+        Gui::ResolveMode::NoResolve
+    );
+    for (const auto& sel : sels) {
+        for (const auto& sub : sel.getSubNames()) {
+            if (sub.find("Edge") != std::string::npos) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//===========================================================================
+// Part_SelectCoplanarFaces
+//===========================================================================
+
+DEF_STD_CMD_A(CmdPartSelectCoplanarFaces)
+
+CmdPartSelectCoplanarFaces::CmdPartSelectCoplanarFaces()
+    : Command("Part_SelectCoplanarFaces")
+{
+    sAppModule = "Part";
+    sGroup = "Part";
+    sMenuText = QT_TR_NOOP("Select Coplanar Faces");
+    sToolTipText = QT_TR_NOOP("Select all planar faces coplanar with the selected face");
+    sWhatsThis = "Part_SelectCoplanarFaces";
+    sStatusTip = sToolTipText;
+    sPixmap = "Part_SelectCoplanarFaces";
+}
+
+void CmdPartSelectCoplanarFaces::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    const auto sels = Gui::Selection().getSelectionEx(
+        nullptr,
+        Part::Feature::getClassTypeId(),
+        Gui::ResolveMode::NoResolve
+    );
+    if (sels.empty()) {
+        return;
+    }
+
+    const auto& sel = sels.front();
+    const App::DocumentObject* rootObj = sel.getObject();
+    if (!rootObj || !rootObj->getDocument() || sel.getSubNames().empty()) {
+        return;
+    }
+
+    const std::string firstSub = sel.getSubNames().front();
+    const auto dot = firstSub.rfind('.');
+    const std::string prefix = (dot != std::string::npos) ? firstSub.substr(0, dot + 1) : "";
+    const std::string term = (dot != std::string::npos) ? firstSub.substr(dot + 1) : firstSub;
+    if (!term.starts_with("Face")) {
+        return;
+    }
+
+    int seedIdx = 0;
+    try {
+        seedIdx = std::stoi(term.substr(4));
+    }
+    catch (...) {
+        return;
+    }
+
+    const App::DocumentObject* resolved = rootObj->getSubObject(firstSub.c_str());
+    const auto* feat = dynamic_cast<const Part::Feature*>(resolved ? resolved : rootObj);
+    if (!feat) {
+        return;
+    }
+    const TopoDS_Shape shape = feat->Shape.getValue();
+    if (shape.IsNull()) {
+        return;
+    }
+
+    TopTools_IndexedMapOfShape faceMap;
+    TopExp::MapShapes(shape, TopAbs_FACE, faceMap);
+    if (seedIdx < 1 || seedIdx > faceMap.Extent()) {
+        return;
+    }
+
+    BRepAdaptor_Surface seedSurf(TopoDS::Face(faceMap.FindKey(seedIdx)));
+    if (seedSurf.GetType() != GeomAbs_Plane) {
+        return;
+    }
+    const gp_Pln seedPln = seedSurf.Plane();
+    const gp_Dir seedDir = seedPln.Axis().Direction();
+
+    const char* docName = rootObj->getDocument()->getName();
+    const char* objName = rootObj->getNameInDocument();
+    for (int i = 1; i <= faceMap.Extent(); ++i) {
+        BRepAdaptor_Surface candSurf(TopoDS::Face(faceMap.FindKey(i)));
+        if (candSurf.GetType() != GeomAbs_Plane) {
+            continue;
+        }
+        const gp_Pln candPln = candSurf.Plane();
+        const double dotDir = std::abs(seedDir.Dot(candPln.Axis().Direction()));
+        if (dotDir >= 0.9999 && seedPln.Distance(candPln.Location()) <= 1e-4) {
+            const std::string sub = prefix + "Face" + std::to_string(i);
+            Gui::Selection().addSelection(docName, objName, sub.c_str());
+        }
+    }
+}
+
+bool CmdPartSelectCoplanarFaces::isActive()
+{
+    const auto sels = Gui::Selection().getSelectionEx(
+        nullptr,
+        Part::Feature::getClassTypeId(),
+        Gui::ResolveMode::NoResolve
+    );
+    for (const auto& sel : sels) {
+        for (const auto& sub : sel.getSubNames()) {
+            if (sub.find("Face") != std::string::npos) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void CreatePartCommands()
 {
     Gui::CommandManager& rcCmdMgr = Gui::Application::Instance->commandManager();
+    rcCmdMgr.addCommand(new CmdPartSelectLoop());
+    rcCmdMgr.addCommand(new CmdPartSelectCoplanarFaces());
 
     rcCmdMgr.addCommand(new CmdPartMakeSolid());
     rcCmdMgr.addCommand(new CmdPartReverseShape());

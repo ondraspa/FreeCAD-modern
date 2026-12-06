@@ -302,3 +302,52 @@ TEST_F(SketchObjectTest, TrimToConstructionUncutCurveConvertsWholeCurve)
     EXPECT_EQ(sketch->getHighestCurveIndex() + 1, 1);
     EXPECT_TRUE(Sketcher::GeometryFacade::getConstruction(sketch->getGeometry(lineId)));
 }
+
+TEST(ClosedContourTest, TopologyDiagnosticsCleanClosedSquare)
+{
+    SketcherGui::ContourSceneInput input;
+    input.lines.push_back({{0.0, 0.0}, {40.0, 0.0}});
+    input.lines.push_back({{40.0, 0.0}, {40.0, 30.0}});
+    input.lines.push_back({{40.0, 30.0}, {0.0, 30.0}});
+    input.lines.push_back({{0.0, 30.0}, {0.0, 0.0}});
+
+    const auto diag = SketcherGui::ClosedContourBuilder::analyzeTopology(input, 1.5);
+    EXPECT_TRUE(diag.openEndpoints.empty());
+    EXPECT_TRUE(diag.tJunctions.empty());
+    EXPECT_TRUE(diag.closeableGaps.empty());
+}
+
+TEST(ClosedContourTest, TopologyDiagnosticsDetectsOpenCornerGapAndAutoFixPair)
+{
+    SketcherGui::ContourSceneInput input;
+    input.lines.push_back({{0.0, 0.0}, {40.0, 0.0}});
+    input.lines.push_back({{40.0, 0.0}, {40.0, 30.0}});
+    input.lines.push_back({{40.0, 30.0}, {0.0, 30.0}});
+    // Leave a 0.45 mm open gap near (0, 0)
+    input.lines.push_back({{0.0, 30.0}, {0.0, 0.45}});
+
+    const auto diag = SketcherGui::ClosedContourBuilder::analyzeTopology(input, 1.5);
+    EXPECT_EQ(diag.openEndpoints.size(), std::size_t {2});
+    EXPECT_TRUE(diag.tJunctions.empty());
+    ASSERT_EQ(diag.closeableGaps.size(), std::size_t {1});
+    EXPECT_NEAR(diag.closeableGaps[0].distance, 0.45, 1e-3);
+}
+
+TEST(ClosedContourTest, TopologyDiagnosticsDetectsTJunctionsAndDanglingSpur)
+{
+    SketcherGui::ContourSceneInput input;
+    // Closed 40x30 rectangle with an interior crossbar creating 2 T-junctions
+    input.lines.push_back({{0.0, 0.0}, {40.0, 0.0}});
+    input.lines.push_back({{40.0, 0.0}, {40.0, 30.0}});
+    input.lines.push_back({{40.0, 30.0}, {0.0, 30.0}});
+    input.lines.push_back({{0.0, 30.0}, {0.0, 0.0}});
+    input.lines.push_back({{20.0, 0.0}, {20.0, 30.0}});
+    // Plus a dangling spur off the right edge -> 1 open endpoint + 1 extra T-junction
+    input.lines.push_back({{40.0, 15.0}, {55.0, 15.0}});
+
+    const auto diag = SketcherGui::ClosedContourBuilder::analyzeTopology(input, 1.5);
+    EXPECT_EQ(diag.openEndpoints.size(), std::size_t {1});
+    EXPECT_EQ(diag.tJunctions.size(), std::size_t {3});
+    EXPECT_TRUE(diag.closeableGaps.empty());
+}
+

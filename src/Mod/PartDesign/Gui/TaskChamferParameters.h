@@ -68,6 +68,7 @@ private Q_SLOTS:
 
 protected:
     void setButtons(const selectionModes mode) override;
+    void applySuggestedSize(double maxSize) override;
     void changeEvent(QEvent* e) override;
     void onSelectionChanged(const Gui::SelectionChanges& msg) override;
 

@@ -72,18 +72,41 @@ struct ClosedContourRegion
     int nestingDepth {0};
 };
 
+struct SketchGapPair
+{
+    Base::Vector2d p1 {0.0, 0.0};
+    Base::Vector2d p2 {0.0, 0.0};
+    double distance {0.0};
+};
+
+struct SketchTopologyDiagnostics
+{
+    /// Dangling endpoints (degree-1 planar vertices) that leave a profile open
+    std::vector<Base::Vector2d> openEndpoints;
+    /// 3+-way junctions where multiple defining curves meet at a single vertex
+    std::vector<Base::Vector2d> tJunctions;
+    /// Pairs of open endpoints within auto-fix tolerance that can be merged coincident
+    std::vector<SketchGapPair> closeableGaps;
+};
+
 /**
- * Pure, GUI-independent 2D planar contour detector and triangulator for SolidWorks/Onshape-style
- * Shaded Closed Sketch Contours.
+ * Pure, GUI-independent 2D planar contour detector, triangulator, and topology analyzer
+ * for live Shaded Closed Sketch Contours and Open-Gap / T-Junction diagnostics.
  *
  * Extracts minimal bounded closed faces from non-construction sketch curves (handling single loops,
  * open dangling segments, nested profiles, T-junctions, and crossing multi-contours), computes
- * nesting depth for darker inner shading, and triangulates concave polygons via ear clipping.
+ * nesting depth for darker inner shading, triangulates concave polygons via ear clipping, and
+ * detects dangling open endpoints and 3+-way T-junctions.
  */
 class ClosedContourBuilder
 {
 public:
     static std::vector<ClosedContourRegion> build(const ContourSceneInput& input);
+
+    static SketchTopologyDiagnostics analyzeTopology(
+        const ContourSceneInput& input,
+        double gapTolerance = 1.5
+    );
 
     static bool pointInPolygon(const Base::Vector2d& pt, const std::vector<Base::Vector2d>& poly);
     static std::vector<std::array<int, 3>> triangulatePolygon(

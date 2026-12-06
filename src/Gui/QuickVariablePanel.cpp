@@ -49,6 +49,7 @@
 #include <Base/Quantity.h>
 #include <Gui/BitmapFactory.h>
 
+#include "QuickConfigurationPanel.h"
 #include "QuickVariablePanel.h"
 
 namespace Gui
@@ -352,7 +353,7 @@ App::VarSet* QuickVariablePanel::findOrCreateVarSet(App::Document* doc)
     App::VarSet* firstFound = nullptr;
     for (App::DocumentObject* obj : doc->getObjectsOfType(App::VarSet::getClassTypeId())) {
         auto* vs = freecad_cast<App::VarSet*>(obj);
-        if (!vs) {
+        if (!vs || QuickConfigurationPanel::isConfigStoreObject(vs)) {
             continue;
         }
         const std::string name = vs->getNameInDocument();
@@ -399,7 +400,7 @@ std::vector<QuickVariablePanel::VariableEntry> QuickVariablePanel::collectVariab
 
     for (App::DocumentObject* obj : doc->getObjectsOfType(App::VarSet::getClassTypeId())) {
         auto* vs = freecad_cast<App::VarSet*>(obj);
-        if (!vs || !vs->getNameInDocument()) {
+        if (!vs || !vs->getNameInDocument() || QuickConfigurationPanel::isConfigStoreObject(vs)) {
             continue;
         }
 

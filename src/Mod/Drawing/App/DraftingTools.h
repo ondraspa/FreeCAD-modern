@@ -277,6 +277,16 @@ public:
         double bubbleViewMmY
     );
 
+    /// Compute smart leader anchor (arrow tip on circular rim) and bubble offset outside the hole.
+    static bool computeHoleCalloutAnchor(
+        const TechDraw::DrawViewPart* viewPart,
+        const std::string& subElementName,
+        double& originViewMmX,
+        double& originViewMmY,
+        double& bubbleViewMmX,
+        double& bubbleViewMmY
+    );
+
     // --- Assembly BOM Table, Linked Balloons & Magnetic Lines ---
     /// Collect BOM rows from an Assembly::BomObject, Spreadsheet::Sheet, or directly from a 3D source hierarchy.
     static std::vector<BomRowEntry> collectBomEntries(
@@ -318,17 +328,33 @@ public:
         const TechDraw::DrawViewPart* viewPart
     );
 
-    /// Create or update a SolidWorks/ISO-styled Hole Table on a DrawPage for the given view.
+    /// Create or update an ISO-styled Hole Table on a DrawPage for the given view.
     static TechDraw::DrawViewSpreadsheet* createOrUpdateHoleTableOnPage(
         TechDraw::DrawPage* page,
         TechDraw::DrawViewPart* viewPart
     );
 
-    /// Create a SolidWorks/ISO-styled Revision Table on a DrawPage or append the next revision row.
+    /// Create an ISO-styled Revision Table on a DrawPage or append the next revision row.
     static TechDraw::DrawViewSpreadsheet* createOrUpdateRevisionTableOnPage(
         TechDraw::DrawPage* page,
         const std::string& description = {},
         const std::string& approvedBy = {}
+    );
+
+    // --- Production Export Pack (STEP + STL + BOM CSV; PDF & DXF via MDIViewPage) ---
+    struct ProductionExportResult
+    {
+        std::vector<std::string> writtenFiles;
+        std::vector<std::string> warnings;
+    };
+
+    static ProductionExportResult exportProductionModelsAndBom(
+        TechDraw::DrawPage* page,
+        const std::string& outputDir,
+        const std::string& baseName,
+        bool exportStep = true,
+        bool exportStl = true,
+        bool exportBomCsv = true
     );
 
     // --- Stepped Offset Section View ---

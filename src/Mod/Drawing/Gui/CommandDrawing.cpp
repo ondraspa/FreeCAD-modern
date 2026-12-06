@@ -21,9 +21,19 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
 #include <QFileDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPrinter>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 #include <App/Application.h>
 #include <App/Document.h>
@@ -705,6 +715,153 @@ bool CmdDrawingExportSVG::isActive()
     return activeMdiPage() != nullptr;
 }
 
+DEF_STD_CMD_A(CmdDrawingExportPack)
+
+CmdDrawingExportPack::CmdDrawingExportPack()
+    : Command("Drawing_ExportPack")
+{
+    sAppModule = "Drawing";
+    sGroup = QT_TR_NOOP("Drawing");
+    sMenuText = QT_TR_NOOP("Export Pack…");
+    sToolTipText = QT_TR_NOOP(
+        "Export a complete production package (PDF, DXF, STEP, STL, and BOM CSV) into one folder"
+    );
+    sWhatsThis = "Drawing_ExportPack";
+    sStatusTip = sToolTipText;
+    sPixmap = "Drawing_ExportAllPDF";
+}
+
+void CmdDrawingExportPack::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    auto* mdi = activeMdiPage();
+    TechDraw::DrawPage* page = mdi ? mdi->getPage() : nullptr;
+    if (!page || !page->getDocument()) {
+        return;
+    }
+
+    QDialog dlg(Gui::getMainWindow());
+    dlg.setObjectName(QStringLiteral("DrawingExportPackDialog"));
+    dlg.setWindowTitle(QObject::tr("Production Export Pack"));
+    dlg.setMinimumWidth(420);
+
+    auto* layout = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel(
+        QObject::tr("Export manufacturing deliverables from the active sheet and linked 3D models:"),
+        &dlg
+    );
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto* form = new QFormLayout();
+    auto* folderRow = new QHBoxLayout();
+    auto* dirEdit = new QLineEdit(QDir::homePath(), &dlg);
+    dirEdit->setObjectName(QStringLiteral("exportPackDirEdit"));
+    auto* browseBtn = new QPushButton(QObject::tr("Browse…"), &dlg);
+    QObject::connect(browseBtn, &QPushButton::clicked, &dlg, [&]() {
+        const QString picked = QFileDialog::getExistingDirectory(
+            &dlg,
+            QObject::tr("Choose Production Export Folder"),
+            dirEdit->text()
+        );
+        if (!picked.isEmpty()) {
+            dirEdit->setText(picked);
+        }
+    });
+    folderRow->addWidget(dirEdit, 1);
+    folderRow->addWidget(browseBtn);
+    form->addRow(QObject::tr("Output Folder:"), folderRow);
+
+    const QString defaultPrefix = QString::fromUtf8(page->getDocument()->Label.getValue());
+    auto* prefixEdit = new QLineEdit(
+        defaultPrefix.isEmpty() ? QStringLiteral("ProductionPack") : defaultPrefix,
+        &dlg
+    );
+    prefixEdit->setObjectName(QStringLiteral("exportPackPrefixEdit"));
+    form->addRow(QObject::tr("File Prefix:"), prefixEdit);
+    layout->addLayout(form);
+
+    auto* cbPdf = new QCheckBox(QObject::tr("2D Drawing PDF (.pdf)"), &dlg);
+    cbPdf->setObjectName(QStringLiteral("exportPackPdfCheck"));
+    cbPdf->setChecked(true);
+    auto* cbDxf = new QCheckBox(QObject::tr("2D CAD Drawing DXF (.dxf)"), &dlg);
+    cbDxf->setObjectName(QStringLiteral("exportPackDxfCheck"));
+    cbDxf->setChecked(true);
+    auto* cbStep = new QCheckBox(QObject::tr("3D Solid Model STEP (.step)"), &dlg);
+    cbStep->setObjectName(QStringLiteral("exportPackStepCheck"));
+    cbStep->setChecked(true);
+    auto* cbStl = new QCheckBox(QObject::tr("3D Print Mesh STL (.stl)"), &dlg);
+    cbStl->setObjectName(QStringLiteral("exportPackStlCheck"));
+    cbStl->setChecked(true);
+    auto* cbBom = new QCheckBox(QObject::tr("Bill of Materials CSV (_BOM.csv)"), &dlg);
+    cbBom->setObjectName(QStringLiteral("exportPackBomCheck"));
+    cbBom->setChecked(true);
+
+    layout->addWidget(cbPdf);
+    layout->addWidget(cbDxf);
+    layout->addWidget(cbStep);
+    layout->addWidget(cbStl);
+    layout->addWidget(cbBom);
+
+    auto* buttons
+        = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    buttons->button(QDialogButtonBox::Ok)->setText(QObject::tr("Export Pack"));
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const QString outDir = dirEdit->text().trimmed();
+    const QString prefix = prefixEdit->text().trimmed().isEmpty()
+        ? QStringLiteral("ProductionPack")
+        : prefixEdit->text().trimmed();
+    if (outDir.isEmpty()) {
+        return;
+    }
+    QDir().mkpath(outDir);
+
+    QStringList written;
+    if (cbPdf->isChecked()) {
+        const QString pdfPath = QDir(outDir).filePath(prefix + QStringLiteral(".pdf"));
+        mdi->savePDF(pdfPath.toStdString());
+        written << pdfPath;
+    }
+    if (cbDxf->isChecked()) {
+        const QString dxfPath = QDir(outDir).filePath(prefix + QStringLiteral(".dxf"));
+        mdi->saveDXF(dxfPath.toStdString());
+        written << dxfPath;
+    }
+
+    const auto packRes = Drawing::DraftingTools::exportProductionModelsAndBom(
+        page,
+        outDir.toStdString(),
+        prefix.toStdString(),
+        cbStep->isChecked(),
+        cbStl->isChecked(),
+        cbBom->isChecked()
+    );
+    for (const std::string& p : packRes.writtenFiles) {
+        written << QString::fromStdString(p);
+    }
+
+    if (auto* mw = Gui::getMainWindow()) {
+        mw->showMessage(
+            QObject::tr("Production Export Pack saved %1 file(s) to %2")
+                .arg(written.size())
+                .arg(outDir),
+            6000
+        );
+    }
+}
+
+bool CmdDrawingExportPack::isActive()
+{
+    return activeMdiPage() != nullptr;
+}
+
 //===========================================================================
 // Milestone 3 Commands — Advanced Drafting, GD&T & Assembly Documentation
 //===========================================================================
@@ -930,16 +1087,29 @@ void CmdDrawingHoleCallout::activated(int iMsg)
         return;
     }
 
+    double originX = 0.0;
+    double originY = 0.0;
+    double bubbleX = 24.0;
+    double bubbleY = 18.0;
+    Drawing::DraftingTools::computeHoleCalloutAnchor(
+        targetView,
+        subName,
+        originX,
+        originY,
+        bubbleX,
+        bubbleY
+    );
+
     App::Document* doc = page->getDocument();
     doc->openTransaction("Insert Hole Callout");
     Drawing::DraftingTools::createHoleCalloutOnPage(
         page,
         targetView,
         subName,
-        0.0,
-        0.0,
-        24.0,
-        18.0
+        originX,
+        originY,
+        bubbleX,
+        bubbleY
     );
     doc->recompute();
     doc->commitTransaction();
@@ -1315,6 +1485,7 @@ void CreateDrawingCommands()
     rcCmdMgr.addCommand(new CmdDrawingToggleShadedView());
     rcCmdMgr.addCommand(new CmdDrawingBreakAlignment());
     rcCmdMgr.addCommand(new CmdDrawingRestoreAlignment());
+    rcCmdMgr.addCommand(new CmdDrawingExportPack());
     rcCmdMgr.addCommand(new CmdDrawingExportPDF());
     rcCmdMgr.addCommand(new CmdDrawingExportAllPDF());
     rcCmdMgr.addCommand(new CmdDrawingExportDXF());

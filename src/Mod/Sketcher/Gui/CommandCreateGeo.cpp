@@ -39,6 +39,8 @@
 #include <Mod/Part/App/DatumFeature.h>
 #include <Mod/Part/App/Geometry2d.h>
 #include <Mod/Sketcher/App/Constraint.h>
+#include <Mod/Sketcher/App/ExternalGeometryExtension.h>
+#include <Mod/Sketcher/App/SketchGeometryExtension.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 
 #include "CircleEllipseConstructionMethod.h"
@@ -55,6 +57,7 @@
 #include "DrawSketchHandlerBSpline.h"
 #include "DrawSketchHandlerCarbonCopy.h"
 #include "DrawSketchHandlerCircle.h"
+#include "DrawSketchHandlerConvertEntities.h"
 #include "DrawSketchHandlerEllipse.h"
 #include "DrawSketchHandlerExtend.h"
 #include "DrawSketchHandlerExternal.h"
@@ -1964,6 +1967,209 @@ bool CmdSketcherCarbonCopy::isActive()
     return isCommandActive(getActiveGuiDocument());
 }
 
+// ======================================================================================
+// Convert Entities (1-click associative defining projection of edges or whole faces)
+// ======================================================================================
+
+DEF_STD_CMD_AU(CmdSketcherConvertEntities)
+
+CmdSketcherConvertEntities::CmdSketcherConvertEntities()
+    : Command("Sketcher_ConvertEntities")
+{
+    sAppModule = "Sketcher";
+    sGroup = "Sketcher";
+    sMenuText = QT_TR_NOOP("Convert Entities");
+    sToolTipText = QT_TR_NOOP(
+        "Project selected 3D edges or whole face boundary loops directly as defining sketch geometry"
+    );
+    sWhatsThis = "Sketcher_ConvertEntities";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_Projection";
+    eType = ForEdit;
+}
+
+CONSTRUCTION_UPDATE_ACTION(CmdSketcherConvertEntities, "Sketcher_Projection")
+
+void CmdSketcherConvertEntities::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    Gui::Document* doc = getActiveGuiDocument();
+    if (!doc) {
+        return;
+    }
+    auto* vp = dynamic_cast<SketcherGui::ViewProviderSketch*>(doc->getInEdit());
+    if (!vp || !vp->getSketchObject()) {
+        return;
+    }
+    Sketcher::SketchObject* sketch = vp->getSketchObject();
+
+    // If 3D edges or faces are already selected, convert them immediately in one click
+    const auto sels = Gui::Selection().getSelectionEx(
+        sketch->getDocument()->getName(),
+        App::DocumentObject::getClassTypeId(),
+        Gui::ResolveMode::OldStyleElement
+    );
+    int convertedCount = 0;
+    bool openedTxn = false;
+    const bool construction = (vp->getGeometryCreationMode() == GeometryCreationMode::Construction);
+    for (const auto& sel : sels) {
+        App::Document* selDoc = App::GetApplication().getDocument(sel.getDocName());
+        App::DocumentObject* obj = selDoc ? selDoc->getObject(sel.getFeatName()) : nullptr;
+        if (!obj || obj == sketch) {
+            continue;
+        }
+        for (const std::string& sub : sel.getSubNames()) {
+            if (sub.find("Edge") == std::string::npos && sub.find("Face") == std::string::npos) {
+                continue;
+            }
+            if (!openedTxn) {
+                openCommand(QT_TRANSLATE_NOOP("Command", "Convert entities"));
+                openedTxn = true;
+            }
+            convertedCount += DrawSketchHandlerConvertEntities::convertReferenceToDefining(
+                sketch,
+                obj,
+                sub,
+                construction
+            );
+        }
+    }
+    if (openedTxn) {
+        if (convertedCount > 0) {
+            commitCommand();
+            tryAutoRecomputeIfNotSolve(sketch);
+            Gui::Selection().clearSelection();
+            return;
+        }
+        abortCommand();
+    }
+
+    // Otherwise enter interactive click-to-convert mode
+    ActivateHandler(doc, std::make_unique<DrawSketchHandlerConvertEntities>());
+}
+
+bool CmdSketcherConvertEntities::isActive()
+{
+    return isCommandActive(getActiveGuiDocument());
+}
+
+// ======================================================================================
+// Break External Link (detach external defining curves into native editable geometry)
+// ======================================================================================
+
+DEF_STD_CMD_A(CmdSketcherBreakExternalLink)
+
+CmdSketcherBreakExternalLink::CmdSketcherBreakExternalLink()
+    : Command("Sketcher_BreakExternalLink")
+{
+    sAppModule = "Sketcher";
+    sGroup = "Sketcher";
+    sMenuText = QT_TR_NOOP("Break Link");
+    sToolTipText = QT_TR_NOOP(
+        "Detach selected linked external entities into independent editable sketch geometry"
+    );
+    sWhatsThis = "Sketcher_BreakExternalLink";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_Projection";
+    eType = ForEdit;
+}
+
+void CmdSketcherBreakExternalLink::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    Gui::Document* doc = getActiveGuiDocument();
+    if (!doc) {
+        return;
+    }
+    auto* vp = dynamic_cast<SketcherGui::ViewProviderSketch*>(doc->getInEdit());
+    if (!vp || !vp->getSketchObject()) {
+        return;
+    }
+    Sketcher::SketchObject* sketch = vp->getSketchObject();
+
+    std::vector<int> geoIds;
+    const auto sels = Gui::Selection().getSelectionEx(
+        sketch->getDocument()->getName(),
+        Sketcher::SketchObject::getClassTypeId()
+    );
+    for (const auto& sel : sels) {
+        if (sel.getObject() != sketch) {
+            continue;
+        }
+        for (const std::string& sub : sel.getSubNames()) {
+            if (sub.starts_with("ExternalEdge")) {
+                try {
+                    const int extIdx = std::stoi(sub.substr(12));
+                    geoIds.push_back(-2 - extIdx);
+                }
+                catch (...) {
+                }
+            }
+            else if (sub.starts_with("Edge")) {
+                try {
+                    const int id = std::stoi(sub.substr(4)) - 1;
+                    if (id >= 0) {
+                        geoIds.push_back(id);
+                    }
+                }
+                catch (...) {
+                }
+            }
+        }
+    }
+    // If nothing specific was selected, detach all external user-projected geometries
+    if (geoIds.empty()) {
+        const int extCount = sketch->getExternalGeometryCount();
+        for (int i = 0; i < extCount; ++i) {
+            geoIds.push_back(-3 - i);
+        }
+    }
+    if (geoIds.empty()) {
+        return;
+    }
+
+    std::vector<int> extIdsToRemove;
+    std::vector<std::pair<std::unique_ptr<Part::Geometry>, bool>> detachedCopies;
+    for (int id : geoIds) {
+        if (id > Sketcher::GeoEnum::RefExt) {
+            continue;
+        }
+        const Part::Geometry* extGeo = sketch->getGeometry(id);
+        if (!extGeo) {
+            continue;
+        }
+        bool isConstruction = false;
+        if (auto ext = extGeo->getExtension(Sketcher::ExternalGeometryExtension::getClassTypeId()).lock()) {
+            auto extPtr = std::static_pointer_cast<const Sketcher::ExternalGeometryExtension>(ext);
+            isConstruction = !extPtr->testFlag(Sketcher::ExternalGeometryExtension::Defining);
+        }
+        std::unique_ptr<Part::Geometry> copy(extGeo->clone());
+        if (copy) {
+            copy->deleteExtension(Sketcher::ExternalGeometryExtension::getClassTypeId());
+            copy->deleteExtension(Sketcher::SketchGeometryExtension::getClassTypeId());
+            detachedCopies.emplace_back(std::move(copy), isConstruction);
+            extIdsToRemove.push_back(id);
+        }
+    }
+    if (extIdsToRemove.empty()) {
+        return;
+    }
+
+    openCommand(QT_TRANSLATE_NOOP("Command", "Break external link"));
+    for (const auto& [copy, isConstruction] : detachedCopies) {
+        sketch->addGeometry(copy.get(), isConstruction);
+    }
+    sketch->delExternal(extIdsToRemove);
+    commitCommand();
+    tryAutoRecomputeIfNotSolve(sketch);
+    Gui::Selection().clearSelection();
+}
+
+bool CmdSketcherBreakExternalLink::isActive()
+{
+    return isCommandActive(getActiveGuiDocument());
+}
+
 void CreateSketcherCommandsCreateGeo()
 {
     Gui::CommandManager& rcCmdMgr = Gui::Application::Instance->commandManager();
@@ -2007,6 +2213,8 @@ void CreateSketcherCommandsCreateGeo()
     rcCmdMgr.addCommand(new CmdSketcherSplit());
     rcCmdMgr.addCommand(new CmdSketcherProjection());
     rcCmdMgr.addCommand(new CmdSketcherIntersection());
+    rcCmdMgr.addCommand(new CmdSketcherConvertEntities());
+    rcCmdMgr.addCommand(new CmdSketcherBreakExternalLink());
     rcCmdMgr.addCommand(new CmdSketcherCarbonCopy());
 
     // Group command must be added after its subcommands.

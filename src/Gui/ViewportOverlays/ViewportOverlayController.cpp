@@ -62,14 +62,18 @@
 #include <Gui/View3DInventorViewer.h>
 #include <Gui/ViewProviderDocumentObject.h>
 
+#include "AppearanceSwatchPanel.h"
 #include "ConfirmationCorner.h"
 #include "ContextActionRegistry.h"
 #include "ContextMiniToolbar.h"
+#include "ErrorAssistantBanner.h"
 #include "HeadsUpViewBar.h"
 #include "IsolateOverlayBar.h"
+#include "LiveSectionOverlay.h"
 #include "MouseGestureWheel.h"
 #include "QuickMeasureHud.h"
 #include "SelectionBreadcrumbs.h"
+#include "SelectionFilterBar.h"
 #include "ShortcutBarPopup.h"
 #include "ViewOrientationPopover.h"
 #include "ViewportOverlayController.h"
@@ -156,6 +160,10 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
 
     m_headsUpBar = new HeadsUpViewBar(overlayHost);
     m_isolateOverlayBar = new IsolateOverlayBar(overlayHost);
+    m_errorAssistantBanner = new ErrorAssistantBanner(overlayHost);
+    m_appearanceSwatchPanel = new AppearanceSwatchPanel(overlayHost);
+    m_liveSectionOverlay = new LiveSectionOverlay(overlayHost);
+    m_selectionFilterBar = new SelectionFilterBar(overlayHost);
     m_confirmationCorner = new ConfirmationCorner(overlayHost);
     m_selectionBreadcrumbs = new SelectionBreadcrumbs(overlayHost);
     m_quickMeasureHud = new QuickMeasureHud(overlayHost);
@@ -190,11 +198,41 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
         this,
         &ViewportOverlayController::exitIsolate
     );
+    connect(
+        m_errorAssistantBanner,
+        &ErrorAssistantBanner::fixActionRequested,
+        this,
+        [this](
+            const QString& docName,
+            const QString& objName,
+            ErrorAssistantBanner::ActionKind actionKind
+        ) { handleErrorAssistantFix(docName, objName, static_cast<int>(actionKind)); }
+    );
+    connect(m_errorAssistantBanner, &ErrorAssistantBanner::dismissed, this, [this]() {
+        repositionOverlays();
+    });
     connect(m_quickMeasureHud, &QuickMeasureHud::openMeasureRequested, this, []() {
         if (Application::Instance) {
             Application::Instance->commandManager().runCommandByName("Std_Measure");
         }
     });
+    connect(m_quickMeasureHud, &QuickMeasureHud::openMassPropertiesRequested, this, []() {
+        if (Application::Instance) {
+            Application::Instance->commandManager().runCommandByName("Std_MassProperties");
+        }
+    });
+    connect(
+        m_liveSectionOverlay,
+        &LiveSectionOverlay::activeStateChanged,
+        this,
+        [this](bool) { repositionOverlays(); }
+    );
+    connect(
+        m_selectionFilterBar,
+        &SelectionFilterBar::filterModeChanged,
+        this,
+        [this](SelectionFilterBar::FilterMode) { repositionOverlays(); }
+    );
     connect(
         m_selectionBreadcrumbs,
         &SelectionBreadcrumbs::nodeClicked,
@@ -263,6 +301,13 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
     m_connDeleteDoc = App::GetApplication().signalDeleteDocument.connect(
         [this](const App::Document& doc) {
             const std::string docName = doc.getName();
+            if (m_liveSectionOverlay && m_liveSectionOverlay->isActive()) {
+                m_liveSectionOverlay->deactivate();
+            }
+            if (m_errorAssistantBanner
+                && m_errorAssistantBanner->targetDocumentName().toStdString() == docName) {
+                m_errorAssistantBanner->clearError();
+            }
             if (m_isolating) {
                 bool matched = false;
                 for (const auto& snap : m_isolateSnapshots) {
@@ -285,6 +330,15 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
         }
     );
 
+    m_connRecomputed = App::GetApplication().signalRecomputed.connect(
+        [this](const App::Document& doc) {
+            const std::string docName = doc.getName();
+            QTimer::singleShot(0, this, [this, docName]() {
+                refreshErrorAssistant(App::GetApplication().getDocument(docName.c_str()));
+            });
+        }
+    );
+
     if (Application::Instance) {
         m_connInEdit = Application::Instance->signalInEdit.connect(
             [this](const ViewProviderDocumentObject& vp) {
@@ -292,6 +346,12 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
                 const Base::Type sketchType = Base::Type::fromName("Sketcher::SketchObject");
                 if (obj && !sketchType.isBad() && obj->isDerivedFrom(sketchType)) {
                     m_inSketchEdit = true;
+                    if (m_selectionFilterBar) {
+                        m_selectionFilterBar->setSuspended(true);
+                    }
+                    if (m_errorAssistantBanner) {
+                        m_errorAssistantBanner->hide();
+                    }
                 }
             }
         );
@@ -301,6 +361,10 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
                 const Base::Type sketchType = Base::Type::fromName("Sketcher::SketchObject");
                 if (obj && !sketchType.isBad() && obj->isDerivedFrom(sketchType)) {
                     m_inSketchEdit = false;
+                    if (m_selectionFilterBar) {
+                        m_selectionFilterBar->setSuspended(Control().activeDialog() != nullptr);
+                    }
+                    refreshErrorAssistant(obj ? obj->getDocument() : nullptr);
                 }
             }
         );
@@ -309,6 +373,12 @@ ViewportOverlayController::ViewportOverlayController(MainWindow* mainWindow)
 
 ViewportOverlayController::~ViewportOverlayController()
 {
+    if (m_liveSectionOverlay) {
+        m_liveSectionOverlay->deactivate();
+    }
+    if (m_selectionFilterBar) {
+        m_selectionFilterBar->clearFilter();
+    }
     detachFromView();
     if (m_mdiArea) {
         m_mdiArea->removeEventFilter(this);
@@ -331,6 +401,16 @@ ConfirmationCorner* ViewportOverlayController::confirmationCorner() const
 ContextMiniToolbar* ViewportOverlayController::contextMiniToolbar() const
 {
     return m_miniToolbar;
+}
+
+ErrorAssistantBanner* ViewportOverlayController::errorAssistantBanner() const
+{
+    return m_errorAssistantBanner;
+}
+
+AppearanceSwatchPanel* ViewportOverlayController::appearanceSwatchPanel() const
+{
+    return m_appearanceSwatchPanel;
 }
 
 SelectionBreadcrumbs* ViewportOverlayController::selectionBreadcrumbs() const
@@ -366,6 +446,21 @@ IsolateOverlayBar* ViewportOverlayController::isolateOverlayBar() const
 ViewOrientationPopover* ViewportOverlayController::viewOrientationPopover() const
 {
     return m_viewOrientationPopover;
+}
+
+LiveSectionOverlay* ViewportOverlayController::liveSectionOverlay() const
+{
+    return m_liveSectionOverlay;
+}
+
+SelectionFilterBar* ViewportOverlayController::selectionFilterBar() const
+{
+    return m_selectionFilterBar;
+}
+
+bool ViewportOverlayController::isModernOverlaysEnabled() const
+{
+    return m_showHeadsUpBar;
 }
 
 void ViewportOverlayController::loadPreferences()
@@ -517,6 +612,7 @@ void ViewportOverlayController::onWindowActivated(MDIView* view)
     refreshHeadsUpBar();
     refreshConfirmationCorner();
     refreshSelectionBreadcrumbs();
+    refreshErrorAssistant(view ? view->getAppDocument() : nullptr);
     repositionOverlays();
 }
 
@@ -533,6 +629,12 @@ void ViewportOverlayController::onWorkbenchActivated(const QString& workbenchNam
 
 void ViewportOverlayController::onTaskDialogShown(TaskView::TaskDialog* dialog)
 {
+    if (m_selectionFilterBar) {
+        m_selectionFilterBar->setSuspended(true);
+    }
+    if (m_errorAssistantBanner) {
+        m_errorAssistantBanner->hide();
+    }
     if (!m_confirmationCorner) {
         return;
     }
@@ -547,10 +649,14 @@ void ViewportOverlayController::onTaskDialogShown(TaskView::TaskDialog* dialog)
 
 void ViewportOverlayController::onTaskDialogClosed()
 {
+    if (m_selectionFilterBar) {
+        m_selectionFilterBar->setSuspended(m_inSketchEdit || Control().activeDialog() != nullptr);
+    }
     if (m_confirmationCorner) {
         m_confirmationCorner->setActiveDialog(Control().activeDialog());
-        repositionOverlays();
     }
+    refreshErrorAssistant(m_activeView ? m_activeView->getAppDocument() : nullptr);
+    repositionOverlays();
 }
 
 void ViewportOverlayController::refreshHeadsUpBar()
@@ -658,8 +764,7 @@ void ViewportOverlayController::refreshSelectionBreadcrumbs()
         nodes.push_back(std::move(node));
     }
 
-    // SolidWorks touch: if the selected feature has a driving Sketch ("Profile" link),
-    // expose it right beside the feature so it is 1-click selectable without digging in the tree.
+    // Expose driving Sketch ("Profile" link) right beside the feature for 1-click access.
     if (const App::Property* profileProp = obj->getPropertyByName("Profile")) {
         const App::DocumentObject* sketchObj = nullptr;
         if (const auto* linkSub = dynamic_cast<const App::PropertyLinkSub*>(profileProp)) {
@@ -693,6 +798,181 @@ void ViewportOverlayController::refreshSelectionBreadcrumbs()
     repositionOverlays();
 }
 
+void ViewportOverlayController::refreshErrorAssistant(const App::Document* doc)
+{
+    if (!m_errorAssistantBanner) {
+        return;
+    }
+    if (!isModernOverlaysEnabled() || m_inSketchEdit || Control().activeDialog() != nullptr
+        || !m_activeView || (!isView3D(m_activeView) && !isDrawingView(m_activeView))) {
+        m_errorAssistantBanner->hide();
+        return;
+    }
+
+    const App::Document* targetDoc = doc ? doc : m_activeView->getAppDocument();
+    if (!targetDoc) {
+        targetDoc = App::GetApplication().getActiveDocument();
+    }
+    if (!targetDoc) {
+        m_errorAssistantBanner->clearError();
+        return;
+    }
+
+    const auto& objs = targetDoc->getObjects();
+    const App::DocumentObject* failingObj = nullptr;
+    for (auto it = objs.rbegin(); it != objs.rend(); ++it) {
+        const App::DocumentObject* obj = *it;
+        if (obj && obj->isError()) {
+            const char* status = obj->getStatusString();
+            if (status && status[0] != '\0') {
+                failingObj = obj;
+                break;
+            }
+        }
+    }
+
+    if (!failingObj) {
+        m_errorAssistantBanner->clearError();
+        return;
+    }
+
+    m_errorAssistantBanner->showErrorForObject(
+        QString::fromUtf8(targetDoc->getName()),
+        QString::fromUtf8(failingObj->getNameInDocument()),
+        QString::fromUtf8(failingObj->Label.getValue()),
+        QString::fromUtf8(failingObj->getTypeId().getName()),
+        QString::fromUtf8(failingObj->getStatusString())
+    );
+    repositionOverlays();
+}
+
+void ViewportOverlayController::handleErrorAssistantFix(
+    const QString& docName,
+    const QString& objName,
+    int actionKindInt
+)
+{
+    App::Document* doc = App::GetApplication().getDocument(docName.toUtf8().constData());
+    if (!doc) {
+        return;
+    }
+    App::DocumentObject* obj = doc->getObject(objName.toUtf8().constData());
+    if (!obj) {
+        return;
+    }
+    Gui::Document* gdoc
+        = Application::Instance ? Application::Instance->getDocument(doc) : nullptr;
+    const auto actionKind = static_cast<ErrorAssistantBanner::ActionKind>(actionKindInt);
+
+    auto editObject = [gdoc](App::DocumentObject* target) {
+        if (!gdoc || !target) {
+            return;
+        }
+        if (auto* vp = dynamic_cast<ViewProviderDocumentObject*>(gdoc->getViewProvider(target))) {
+            gdoc->setEdit(vp);
+        }
+    };
+
+    switch (actionKind) {
+        case ErrorAssistantBanner::ActionKind::OpenSketchHighlightGaps: {
+            App::GetApplication()
+                .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Sketcher/General")
+                ->SetBool("ShowSketchGapDiagnostics", true);
+            App::DocumentObject* sketchTarget = obj;
+            const Base::Type sketchType = Base::Type::fromName("Sketcher::SketchObject");
+            if (!sketchType.isBad() && !obj->isDerivedFrom(sketchType)) {
+                if (auto* profLink = dynamic_cast<App::PropertyLinkSub*>(
+                        obj->getPropertyByName("Profile")
+                    )) {
+                    if (App::DocumentObject* linked = profLink->getValue()) {
+                        sketchTarget = linked;
+                    }
+                }
+                else if (auto* baseLink = dynamic_cast<App::PropertyLink*>(
+                             obj->getPropertyByName("Profile")
+                         )) {
+                    if (App::DocumentObject* linked = baseLink->getValue()) {
+                        sketchTarget = linked;
+                    }
+                }
+            }
+            if (m_errorAssistantBanner) {
+                m_errorAssistantBanner->hide();
+            }
+            editObject(sketchTarget);
+            break;
+        }
+        case ErrorAssistantBanner::ActionKind::EnableAllowCompound: {
+            const Base::Type bodyType = Base::Type::fromName("PartDesign::Body");
+            App::DocumentObject* bodyObj = nullptr;
+            if (!bodyType.isBad() && obj->isDerivedFrom(bodyType)) {
+                bodyObj = obj;
+            }
+            else if (!bodyType.isBad()) {
+                for (App::DocumentObject* parentObj : obj->getInList()) {
+                    if (parentObj && parentObj->isDerivedFrom(bodyType)) {
+                        bodyObj = parentObj;
+                        break;
+                    }
+                }
+            }
+            if (bodyObj) {
+                if (auto* allowProp = dynamic_cast<App::PropertyBool*>(
+                        bodyObj->getPropertyByName("AllowCompound")
+                    )) {
+                    doc->openTransaction("Enable Allow Compound");
+                    allowProp->setValue(true);
+                    doc->recompute();
+                    doc->commitTransaction();
+                }
+            }
+            break;
+        }
+        case ErrorAssistantBanner::ActionKind::MoveIntoActiveBody: {
+            const Base::Type bodyType = Base::Type::fromName("PartDesign::Body");
+            App::DocumentObject* bodyObj = nullptr;
+            if (m_activeView) {
+                bodyObj = m_activeView->getActiveObject<App::DocumentObject*>("pdbody");
+            }
+            if (!bodyObj && !bodyType.isBad()) {
+                for (App::DocumentObject* candidate : doc->getObjects()) {
+                    if (candidate && candidate->isDerivedFrom(bodyType)) {
+                        bodyObj = candidate;
+                        break;
+                    }
+                }
+            }
+            if (bodyObj && bodyObj != obj) {
+                if (auto* grp = bodyObj->getExtensionByType<App::GroupExtension>(true)) {
+                    doc->openTransaction("Move object into Body");
+                    grp->addObject(obj);
+                    doc->recompute();
+                    doc->commitTransaction();
+                }
+            }
+            break;
+        }
+        case ErrorAssistantBanner::ActionKind::OpenReferenceRepair: {
+            Selection().clearSelection();
+            Selection().addSelection(doc->getName(), obj->getNameInDocument());
+            if (Application::Instance) {
+                Application::Instance->commandManager().runCommandByName("Part_RepairReferences");
+            }
+            break;
+        }
+        case ErrorAssistantBanner::ActionKind::EditDressUpFeature:
+        case ErrorAssistantBanner::ActionKind::SelectConflictingSketch:
+        case ErrorAssistantBanner::ActionKind::EditFeature:
+            if (m_errorAssistantBanner) {
+                m_errorAssistantBanner->hide();
+            }
+            editObject(obj);
+            break;
+        case ErrorAssistantBanner::ActionKind::None:
+            break;
+    }
+}
+
 void ViewportOverlayController::repositionOverlays()
 {
     if (!m_activeView || !m_mdiArea) {
@@ -702,14 +982,21 @@ void ViewportOverlayController::repositionOverlays()
     const QPoint topLeft = m_activeView->mapTo(m_mdiArea, QPoint(0, 0));
     const QRect viewRect(topLeft, m_activeView->size());
 
+    int topStackOffset = 10;
     if (m_headsUpBar && !m_headsUpBar->isHidden()) {
         m_headsUpBar->updateGeometryInRect(viewRect);
+        topStackOffset = m_headsUpBar->geometry().bottom() - viewRect.top() + 6;
     }
     if (m_isolateOverlayBar && !m_isolateOverlayBar->isHidden()) {
-        const int topOffset = (m_headsUpBar && !m_headsUpBar->isHidden())
-            ? (m_headsUpBar->geometry().bottom() - viewRect.top() + 6)
-            : 10;
-        m_isolateOverlayBar->updateGeometryInRect(viewRect, topOffset);
+        m_isolateOverlayBar->updateGeometryInRect(viewRect, topStackOffset);
+        topStackOffset = m_isolateOverlayBar->geometry().bottom() - viewRect.top() + 6;
+    }
+    if (m_errorAssistantBanner && !m_errorAssistantBanner->isHidden()) {
+        m_errorAssistantBanner->updateGeometryInRect(viewRect, topStackOffset);
+        topStackOffset = m_errorAssistantBanner->geometry().bottom() - viewRect.top() + 6;
+    }
+    if (m_liveSectionOverlay && !m_liveSectionOverlay->isHidden()) {
+        m_liveSectionOverlay->updateGeometryInRect(viewRect, topStackOffset);
     }
     if (m_selectionBreadcrumbs && !m_selectionBreadcrumbs->isHidden()) {
         QRect crumbsRect = viewRect;
@@ -745,8 +1032,29 @@ void ViewportOverlayController::repositionOverlays()
         m_confirmationCorner->updateGeometryInRect(rightSafeRect, avoidCube);
     }
 
+    if (m_appearanceSwatchPanel && !m_appearanceSwatchPanel->isHidden()) {
+        const bool overlapsNaviCube = rightSafeRect.right() > viewRect.right() - 155;
+        const bool avoidCube = isView3D(m_activeView) && isTopRightNaviCubeVisible()
+            && overlapsNaviCube;
+        const int topOff = avoidCube ? 156 : 16;
+        m_appearanceSwatchPanel->updateGeometryInRect(rightSafeRect, topOff);
+    }
+
     if (m_quickMeasureHud && !m_quickMeasureHud->isHidden()) {
         m_quickMeasureHud->updateGeometryInRect(rightSafeRect);
+    }
+
+    if (m_selectionFilterBar && !m_selectionFilterBar->isHidden()) {
+        m_selectionFilterBar->updateGeometryInRect(viewRect);
+        if (m_quickMeasureHud && !m_quickMeasureHud->isHidden()) {
+            const QRect qmRect = m_quickMeasureHud->geometry();
+            QRect sfRect = m_selectionFilterBar->geometry();
+            if (sfRect.right() + 10 > qmRect.left()) {
+                const int shiftedX = std::max(viewRect.left() + 8, qmRect.left() - sfRect.width() - 10);
+                sfRect.moveLeft(shiftedX);
+                m_selectionFilterBar->setGeometry(sfRect);
+            }
+        }
     }
 }
 
@@ -888,6 +1196,67 @@ void ViewportOverlayController::triggerViewOrientationPopover(const QPoint& anch
     }
     const QPoint pos = anchorGlobalPos.isNull() ? QCursor::pos() : anchorGlobalPos;
     m_viewOrientationPopover->showAt(pos);
+}
+
+bool ViewportOverlayController::toggleLiveSectionView()
+{
+    if (!m_liveSectionOverlay) {
+        return false;
+    }
+    MDIView* view = resolveCurrentView();
+    auto* view3d = freecad_cast<View3DInventor*>(view);
+    if (!view3d) {
+        return false;
+    }
+    if (m_activeView != view) {
+        attachToView(view);
+        refreshHeadsUpBar();
+    }
+    m_liveSectionOverlay->toggle(view3d);
+    repositionOverlays();
+    return true;
+}
+
+void ViewportOverlayController::toggleSelectionFilterBar()
+{
+    if (!m_selectionFilterBar) {
+        return;
+    }
+    MDIView* view = resolveCurrentView();
+    if (!isView3D(view)) {
+        return;
+    }
+    if (m_activeView != view) {
+        attachToView(view);
+        refreshHeadsUpBar();
+    }
+    if (m_selectionFilterBar->isVisible()) {
+        m_selectionFilterBar->clearFilter();
+        m_selectionFilterBar->hide();
+    }
+    else {
+        m_selectionFilterBar->setSuspended(m_inSketchEdit || Control().activeDialog() != nullptr);
+        m_selectionFilterBar->show();
+        m_selectionFilterBar->raise();
+        repositionOverlays();
+    }
+}
+
+void ViewportOverlayController::toggleAppearancesPanel()
+{
+    if (!m_appearanceSwatchPanel) {
+        return;
+    }
+    MDIView* view = resolveCurrentView();
+    if (!isView3D(view)) {
+        return;
+    }
+    if (m_activeView != view) {
+        attachToView(view);
+        refreshHeadsUpBar();
+    }
+    m_appearanceSwatchPanel->setOpen(!m_appearanceSwatchPanel->isOpen());
+    repositionOverlays();
 }
 
 bool ViewportOverlayController::isIsolating() const
@@ -1189,6 +1558,12 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
             triggerViewOrientationPopover();
             return true;
         }
+        const bool isAltF = (ke->key() == Qt::Key_F && ke->modifiers() == Qt::AltModifier);
+        if (isAltF && !ke->isAutoRepeat() && !isTextInputFocused()
+            && isView3D(resolveCurrentView())) {
+            toggleSelectionFilterBar();
+            return true;
+        }
     }
 
     // Do not intercept non-shortcut MainWindow mouse/resize events
@@ -1318,9 +1693,45 @@ bool ViewportOverlayController::eventFilter(QObject* watched, QEvent* event)
                     m_mouseGestureWheel->cancelGesture();
                     return true;
                 }
+                if (m_selectionFilterBar
+                    && m_selectionFilterBar->activeFilter() != SelectionFilterBar::FilterMode::All
+                    && !m_inSketchEdit && !Control().activeDialog()) {
+                    m_selectionFilterBar->clearFilter();
+                    return true;
+                }
                 if (m_miniToolbar && m_miniToolbar->isVisible()) {
                     m_miniToolbar->dismiss();
                     break;
+                }
+            }
+            if (ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat() && isView3D(m_activeView)
+                && !m_inSketchEdit && !isTextInputFocused() && !Control().activeDialog()
+                && m_selectionFilterBar) {
+                auto triggerFilter = [this](SelectionFilterBar::FilterMode mode) {
+                    m_selectionFilterBar->setSuspended(false);
+                    m_selectionFilterBar->toggleFilterMode(mode);
+                    if (m_selectionFilterBar->activeFilter() != SelectionFilterBar::FilterMode::All
+                        && !m_selectionFilterBar->isVisible()) {
+                        m_selectionFilterBar->show();
+                        m_selectionFilterBar->raise();
+                        repositionOverlays();
+                    }
+                };
+                if (ke->key() == Qt::Key_E) {
+                    triggerFilter(SelectionFilterBar::FilterMode::Edges);
+                    return true;
+                }
+                if (ke->key() == Qt::Key_X) {
+                    triggerFilter(SelectionFilterBar::FilterMode::Faces);
+                    return true;
+                }
+                if (ke->key() == Qt::Key_B) {
+                    triggerFilter(SelectionFilterBar::FilterMode::Bodies);
+                    return true;
+                }
+                if (ke->key() == Qt::Key_V && m_selectionFilterBar->isVisible()) {
+                    triggerFilter(SelectionFilterBar::FilterMode::Vertices);
+                    return true;
                 }
             }
             if (ke->key() == Qt::Key_S && ke->modifiers() == Qt::NoModifier && !ke->isAutoRepeat()

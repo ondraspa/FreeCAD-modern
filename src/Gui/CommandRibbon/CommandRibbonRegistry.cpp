@@ -183,6 +183,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Sketcher_CreatePoint", Compact},
                     {"Sketcher_ToggleConstruction", Compact},
                     {"Sketcher_ToggleShadedContours", Compact},
+                    {"Sketcher_ToggleGapDiagnostics", Compact},
                 },
             },
             RibbonGroupDef {
@@ -190,11 +191,13 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .title = "Modify",
                 .commands = {
                     {"Sketcher_Trimming", Large},
-                    {"Sketcher_External", Large},
+                    {"Sketcher_ConvertEntities", Large},
                     {"Sketcher_Extend", Compact},
                     {"Sketcher_Offset", Compact},
                     {"Sketcher_Symmetry", Compact},
-                    {"Sketcher_Translate", Compact},
+                    {"Sketcher_LinearPattern", Compact},
+                    {"Sketcher_CircularPattern", Compact},
+                    {"Sketcher_External", Compact},
                 },
             },
             RibbonGroupDef {
@@ -271,7 +274,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Assembly_CreateJointCylindrical", Compact},
                     {"Assembly_CreateJointSlider", Compact},
                     {"Assembly_CreateJointDistance", Compact},
-                    {"Assembly_CreateJointAngle", Compact},
+                    {"Assembly_WidthMate", Compact},
                 },
             },
             RibbonGroupDef {
@@ -280,6 +283,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .commands = {
                     {"Assembly_InterferenceDetection", Large},
                     {"Assembly_CreateView", Large},
+                    {"Assembly_ExplodeScrub", Compact},
                     {"Assembly_CreateBom", Compact},
                     {"Assembly_CreateSimulation", Compact},
                 },
@@ -378,8 +382,12 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .title = "Inspect",
                 .commands = {
                     {"Std_Measure", Large},
-                    {"Part_RepairReferences", Large},
+                    {"Std_MassProperties", Large},
                     {"Std_ToggleClipPlane", Large},
+                    {"Part_RepairReferences", Compact},
+                    {"Std_ToggleSelectionFilterBar", Compact},
+                    {"Std_ToggleCenterOfMass", Compact},
+                    {"Std_ToggleAppearancesPanel", Compact},
                     {"Std_ViewFitAll", Compact},
                     {"Std_DrawStyle", Compact},
                 },

@@ -21,7 +21,7 @@
 #                                                                              #
 ################################################################################
 
-"""SolidWorks-style unified Smart Mate PropertyManager and Quick Mate floating popup."""
+"""Unified Smart Mate PropertyManager, Width/Center Mate, and Quick Mate floating popup."""
 
 import math
 
@@ -362,6 +362,174 @@ def create_smart_mate(
         joint.Proxy.flipOnePart(joint)
 
     if solve and _is_assembly_object(assembly):
+        assembly.solve()
+
+    return joint
+
+
+def _ref_world_point_and_normal(assembly, ref):
+    """Return (world_point, unit_z_normal) for an assembly joint reference."""
+    plc = compute_mate_connector_world_placement(assembly, ref)
+    if plc is None:
+        return None, None
+    pt = App.Vector(plc.Base)
+    n = plc.Rotation.multVec(App.Vector(0, 0, 1))
+    if n.Length < 1e-9:
+        return pt, None
+    n.normalize()
+    return pt, n
+
+
+def compute_width_mate_geometry(assembly, wall_ref1, wall_ref2, tab_ref1, tab_ref2=None):
+    """Compute outer channel width, inner tab width, and exact centering gap.
+
+    Returns a dict with ``outer_width``, ``tab_width``, ``gap``, ``wall_mid``,
+    ``axis``, and ``wall_p1`` or raises ValueError if references are non-parallel.
+    """
+    p_w1, n_w1 = _ref_world_point_and_normal(assembly, wall_ref1)
+    p_w2, n_w2 = _ref_world_point_and_normal(assembly, wall_ref2)
+    if p_w1 is None or p_w2 is None or n_w1 is None:
+        raise ValueError("Width mate requires two valid outer planar faces.")
+
+    axis = App.Vector(n_w1)
+    if (p_w2 - p_w1).dot(axis) < 0.0:
+        axis = -axis
+    outer_width = abs((p_w2 - p_w1).dot(axis))
+    if outer_width < 1e-6:
+        raise ValueError("Outer faces must be offset along their normal.")
+
+    if n_w2 is not None and abs(abs(n_w1.dot(n_w2)) - 1.0) > 1e-2:
+        raise ValueError("Outer width faces must be parallel.")
+
+    wall_mid = (p_w1 + p_w2) * 0.5
+
+    p_t1, n_t1 = _ref_world_point_and_normal(assembly, tab_ref1)
+    if p_t1 is None:
+        raise ValueError("Width mate requires at least one valid tab face or reference.")
+
+    tab_width = 0.0
+    if tab_ref2 is not None:
+        p_t2, n_t2 = _ref_world_point_and_normal(assembly, tab_ref2)
+        if p_t2 is None or n_t1 is None:
+            raise ValueError("Second tab reference is invalid.")
+        if n_t2 is not None and abs(abs(n_t1.dot(n_t2)) - 1.0) > 1e-2:
+            raise ValueError("Tab faces must be parallel.")
+        tab_width = abs((p_t2 - p_t1).dot(n_t1))
+
+    gap = (outer_width - tab_width) * 0.5
+    return {
+        "outer_width": outer_width,
+        "tab_width": tab_width,
+        "gap": gap,
+        "wall_mid": wall_mid,
+        "axis": axis,
+        "wall_p1": p_w1,
+    }
+
+
+def create_width_mate(
+    assembly,
+    wall_ref1,
+    wall_ref2,
+    tab_ref1,
+    tab_ref2=None,
+    solve=True,
+):
+    """Center a component symmetrically between two parallel outer faces.
+
+    Creates a native FreeCAD Assembly Distance joint (100% .FCStd-compatible)
+    whose offset equals ``(outer_width - tab_width) / 2`` and automatically
+    selects the orientation and sign so the tab midpoint aligns with the outer
+    midpoint along the channel axis.
+    """
+    if assembly is None or not wall_ref1 or not wall_ref2 or not tab_ref1:
+        return None
+
+    geom = compute_width_mate_geometry(assembly, wall_ref1, wall_ref2, tab_ref1, tab_ref2)
+    gap = geom["gap"]
+
+    joint = create_smart_mate(
+        assembly,
+        wall_ref1,
+        tab_ref1,
+        mode="Distance",
+        distance=gap,
+        solve=False,
+    )
+    if joint is None:
+        return None
+
+    joint.Label = "WidthCenter"
+    if not hasattr(joint, "WidthOuterMm"):
+        joint.addProperty(
+            "App::PropertyFloat",
+            "WidthOuterMm",
+            "Width Mate",
+            "Outer width between reference faces (mm)",
+        )
+    if not hasattr(joint, "WidthTabMm"):
+        joint.addProperty(
+            "App::PropertyFloat",
+            "WidthTabMm",
+            "Width Mate",
+            "Inner tab width (mm)",
+        )
+    joint.WidthOuterMm = float(geom["outer_width"])
+    joint.WidthTabMm = float(geom["tab_width"])
+
+    def _center_error():
+        p_w1, n_w1 = _ref_world_point_and_normal(assembly, wall_ref1)
+        p_w2, _ = _ref_world_point_and_normal(assembly, wall_ref2)
+        if p_w1 is None or p_w2 is None or n_w1 is None:
+            return 1e9
+        axis = App.Vector(n_w1)
+        if (p_w2 - p_w1).dot(axis) < 0.0:
+            axis = -axis
+        wall_mid = (p_w1 + p_w2) * 0.5
+        p_t1, _ = _ref_world_point_and_normal(assembly, tab_ref1)
+        if p_t1 is None:
+            return 1e9
+        if tab_ref2 is not None:
+            p_t2, _ = _ref_world_point_and_normal(assembly, tab_ref2)
+            if p_t2 is None:
+                return 1e9
+            tab_mid = (p_t1 + p_t2) * 0.5
+        else:
+            tab_mid = p_t1
+        return abs((tab_mid - wall_mid).dot(axis))
+
+    if solve and _is_assembly_object(assembly):
+        # Probe (sign, flipped) combinations so inward/outward face normals always center cleanly
+        best_err = 1e9
+        best_cfg = (gap, False)
+        base_off1 = App.Placement(joint.Offset1)
+        base_off2 = App.Placement(joint.Offset2)
+        saved_plcs = UtilsAssembly.saveAssemblyPartsPlacements(assembly)
+
+        for flipped in (False, True):
+            for dist_val in (gap, -gap):
+                UtilsAssembly.restoreAssemblyPartsPlacements(assembly, saved_plcs)
+                joint.Offset1 = App.Placement(base_off1)
+                joint.Offset2 = App.Placement(base_off2)
+                if flipped:
+                    joint.Proxy.flipOnePart(joint)
+                joint.Distance = dist_val
+                assembly.solve()
+                err = _center_error()
+                if err < best_err:
+                    best_err = err
+                    best_cfg = (dist_val, flipped)
+                if best_err < 1e-3:
+                    break
+            if best_err < 1e-3:
+                break
+
+        UtilsAssembly.restoreAssemblyPartsPlacements(assembly, saved_plcs)
+        joint.Offset1 = App.Placement(base_off1)
+        joint.Offset2 = App.Placement(base_off2)
+        if best_cfg[1]:
+            joint.Proxy.flipOnePart(joint)
+        joint.Distance = best_cfg[0]
         assembly.solve()
 
     return joint
@@ -1567,3 +1735,245 @@ if App.GuiUp:
             Gui.Control.showDialog(panel)
 
     Gui.addCommand("Assembly_SmartMate", CommandSmartMate())
+
+    class TaskAssemblyWidthMate:
+        """Compact task panel for Width / Center Mate (2 outer faces + 1 or 2 inner faces)."""
+
+        def __init__(self, initial_walls=None, initial_tabs=None):
+            self.assembly = UtilsAssembly.activeAssembly()
+            self.wall_refs = list(initial_walls or [])
+            self.tab_refs = list(initial_tabs or [])
+            self._selecting_slot = "wall" if len(self.wall_refs) < 2 else "tab"
+            self.created_joint = None
+
+            self.form = QtWidgets.QWidget()
+            self.form.setObjectName("TaskAssemblyWidthMateWidget")
+            self.form.setWindowTitle(translate("Assembly_WidthMate", "Width / Center Mate"))
+            lay = QtWidgets.QVBoxLayout(self.form)
+            lay.setContentsMargins(6, 6, 6, 6)
+            lay.setSpacing(6)
+
+            hint = QtWidgets.QLabel(
+                translate(
+                    "Assembly_WidthMate",
+                    "Pick 2 parallel outer faces, then 1 or 2 inner tab faces to center the component.",
+                )
+            )
+            hint.setWordWrap(True)
+            lay.addWidget(hint)
+
+            self._wall_group_btn = QtWidgets.QPushButton(
+                translate("Assembly_WidthMate", "Outer Width Faces (0 / 2)")
+            )
+            self._wall_group_btn.setCheckable(True)
+            self._wall_group_btn.clicked.connect(lambda: self._set_slot("wall"))
+            lay.addWidget(self._wall_group_btn)
+
+            self._wall_list = QtWidgets.QListWidget()
+            self._wall_list.setObjectName("widthMateWallList")
+            self._wall_list.setMaximumHeight(64)
+            lay.addWidget(self._wall_list)
+
+            self._tab_group_btn = QtWidgets.QPushButton(
+                translate("Assembly_WidthMate", "Inner Tab Faces (0 / 2)")
+            )
+            self._tab_group_btn.setCheckable(True)
+            self._tab_group_btn.clicked.connect(lambda: self._set_slot("tab"))
+            lay.addWidget(self._tab_group_btn)
+
+            self._tab_list = QtWidgets.QListWidget()
+            self._tab_list.setObjectName("widthMateTabList")
+            self._tab_list.setMaximumHeight(64)
+            lay.addWidget(self._tab_list)
+
+            self._summary_lbl = QtWidgets.QLabel("")
+            self._summary_lbl.setObjectName("widthMateSummaryLabel")
+            self._summary_lbl.setWordWrap(True)
+            lay.addWidget(self._summary_lbl)
+
+            clear_btn = QtWidgets.QPushButton(translate("Assembly_WidthMate", "Clear Selections"))
+            clear_btn.clicked.connect(self._clear_all)
+            lay.addWidget(clear_btn)
+
+            self._refresh_ui()
+            Gui.Selection.addObserver(self, Gui.Selection.ResolveMode.NoResolve)
+
+        def _set_slot(self, slot):
+            self._selecting_slot = slot
+            self._refresh_ui()
+
+        def _clear_all(self):
+            self.wall_refs.clear()
+            self.tab_refs.clear()
+            self._selecting_slot = "wall"
+            Gui.Selection.clearSelection()
+            self._refresh_ui()
+
+        def _refresh_ui(self):
+            self._wall_group_btn.setChecked(self._selecting_slot == "wall")
+            self._tab_group_btn.setChecked(self._selecting_slot == "tab")
+            self._wall_group_btn.setText(
+                translate("Assembly_WidthMate", "Outer Width Faces ({} / 2)").format(
+                    len(self.wall_refs)
+                )
+            )
+            self._tab_group_btn.setText(
+                translate("Assembly_WidthMate", "Inner Tab Faces ({} / 2)").format(
+                    len(self.tab_refs)
+                )
+            )
+            self._wall_list.clear()
+            for r in self.wall_refs:
+                self._wall_list.addItem(_friendly_ref_label(r))
+            self._tab_list.clear()
+            for r in self.tab_refs:
+                self._tab_list.addItem(_friendly_ref_label(r))
+
+            if len(self.wall_refs) == 2 and len(self.tab_refs) >= 1:
+                try:
+                    geom = compute_width_mate_geometry(
+                        self.assembly,
+                        self.wall_refs[0],
+                        self.wall_refs[1],
+                        self.tab_refs[0],
+                        self.tab_refs[1] if len(self.tab_refs) >= 2 else None,
+                    )
+                    self._summary_lbl.setText(
+                        translate(
+                            "Assembly_WidthMate",
+                            "Outer: {:.2f} mm  ·  Tab: {:.2f} mm  ·  Centered gap: {:.2f} mm",
+                        ).format(geom["outer_width"], geom["tab_width"], geom["gap"])
+                    )
+                except Exception as exc:
+                    self._summary_lbl.setText(str(exc))
+            else:
+                self._summary_lbl.setText(
+                    translate("Assembly_WidthMate", "Select 2 outer faces and 1–2 inner faces.")
+                )
+
+        def addSelection(self, doc, obj, sub, pnt):
+            if self.assembly is None or not sub:
+                return
+            sel_obj = App.getDocument(doc).getObject(obj) if App.getDocument(doc) else None
+            if sel_obj is None:
+                return
+            moving_part, new_sub = UtilsAssembly.getComponentReference(self.assembly, sel_obj, sub)
+            if moving_part is None:
+                return
+            ref = [moving_part, [new_sub, new_sub]]
+            if self._selecting_slot == "wall":
+                if len(self.wall_refs) < 2:
+                    self.wall_refs.append(ref)
+                if len(self.wall_refs) == 2:
+                    self._selecting_slot = "tab"
+            else:
+                if len(self.tab_refs) < 2:
+                    self.tab_refs.append(ref)
+            self._refresh_ui()
+
+        def accept(self):
+            Gui.Selection.removeObserver(self)
+            if self.assembly is None or len(self.wall_refs) < 2 or len(self.tab_refs) < 1:
+                return True
+            gdoc = Gui.getDocument(self.assembly.Document.Name)
+            if gdoc is not None:
+                gdoc.openCommand("Width / Center Mate")
+            try:
+                self.created_joint = create_width_mate(
+                    self.assembly,
+                    self.wall_refs[0],
+                    self.wall_refs[1],
+                    self.tab_refs[0],
+                    self.tab_refs[1] if len(self.tab_refs) >= 2 else None,
+                    solve=True,
+                )
+                self.assembly.Document.recompute()
+                if gdoc is not None:
+                    gdoc.commitCommand()
+            except Exception as exc:
+                if gdoc is not None:
+                    gdoc.abortCommand()
+                App.Console.PrintError(f"Width / Center Mate failed: {exc}\n")
+            Gui.Selection.clearSelection()
+            return True
+
+        def reject(self):
+            Gui.Selection.removeObserver(self)
+            Gui.Selection.clearSelection()
+            return True
+
+    class CommandWidthMate:
+        def GetResources(self):
+            return {
+                "Pixmap": "Assembly_CreateJointDistance",
+                "MenuText": QT_TRANSLATE_NOOP("Assembly_WidthMate", "Width / Center"),
+                "ToolTip": QT_TRANSLATE_NOOP(
+                    "Assembly_WidthMate",
+                    "Center a component symmetrically between two parallel planar faces "
+                    "(select 2 outer faces + 1 or 2 inner faces).",
+                ),
+                "CmdType": "ForEdit",
+            }
+
+        def IsActive(self):
+            return UtilsAssembly.isAssemblyCommandActive() and (
+                UtilsAssembly.assembly_has_at_least_n_parts(2)
+            )
+
+        def Activated(self):
+            assembly = UtilsAssembly.activeAssembly()
+            if assembly is None:
+                return
+
+            by_part = []
+            part_map = {}
+            for sel in Gui.Selection.getSelectionEx("*", 0):
+                for sub_name in sel.SubElementNames:
+                    moving_part, new_sub = UtilsAssembly.getComponentReference(
+                        assembly, sel.Object, sub_name
+                    )
+                    if moving_part is None:
+                        continue
+                    ref = [moving_part, [new_sub, new_sub]]
+                    if moving_part not in part_map:
+                        part_map[moving_part] = []
+                        by_part.append(moving_part)
+                    part_map[moving_part].append(ref)
+
+            if len(by_part) == 2:
+                refs_a = part_map[by_part[0]]
+                refs_b = part_map[by_part[1]]
+                walls, tabs = None, None
+                if len(refs_a) == 2 and len(refs_b) in (1, 2):
+                    walls, tabs = refs_a, refs_b
+                elif len(refs_b) == 2 and len(refs_a) in (1, 2):
+                    walls, tabs = refs_b, refs_a
+                if walls and tabs:
+                    gdoc = Gui.getDocument(assembly.Document.Name)
+                    if gdoc is not None:
+                        gdoc.openCommand("Width / Center Mate")
+                    try:
+                        create_width_mate(
+                            assembly,
+                            walls[0],
+                            walls[1],
+                            tabs[0],
+                            tabs[1] if len(tabs) >= 2 else None,
+                            solve=True,
+                        )
+                        assembly.Document.recompute()
+                        if gdoc is not None:
+                            gdoc.commitCommand()
+                        Gui.Selection.clearSelection()
+                        return
+                    except Exception as exc:
+                        if gdoc is not None:
+                            gdoc.abortCommand()
+                        App.Console.PrintError(f"Width / Center Mate failed: {exc}\n")
+
+            initial_walls = part_map[by_part[0]][:2] if len(by_part) >= 1 else []
+            initial_tabs = part_map[by_part[1]][:2] if len(by_part) >= 2 else []
+            panel = TaskAssemblyWidthMate(initial_walls=initial_walls, initial_tabs=initial_tabs)
+            Gui.Control.showDialog(panel)
+
+    Gui.addCommand("Assembly_WidthMate", CommandWidthMate())

@@ -4,7 +4,9 @@
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QToolButton>
 #include <QWidget>
@@ -19,14 +21,22 @@
 #include <Gui/CommandRibbon/CommandRibbonRegistry.h>
 #include <Gui/CommandRibbon/CommandSearchPopup.h>
 #include <Gui/ExpressionCompleter.h>
+#include <Gui/QuickConfigurationPanel.h>
 #include <Gui/QuickVariablePanel.h>
+#include <cmath>
+#include <Gui/ViewportOverlays/AppearanceSwatchPanel.h>
 #include <Gui/ViewportOverlays/ConfirmationCorner.h>
+#include <Gui/ViewportOverlays/ContextActionRegistry.h>
 #include <Gui/ViewportOverlays/ContextMiniToolbar.h>
+#include <Gui/ViewportOverlays/ErrorAssistantBanner.h>
 #include <Gui/ViewportOverlays/HeadsUpViewBar.h>
 #include <Gui/ViewportOverlays/IsolateOverlayBar.h>
+#include <Gui/ViewportOverlays/LiveSectionOverlay.h>
 #include <Gui/ViewportOverlays/MouseGestureWheel.h>
 #include <Gui/ViewportOverlays/QuickMeasureHud.h>
+#include <Gui/ViewportOverlays/SectionMeshSlicer.h>
 #include <Gui/ViewportOverlays/SelectionBreadcrumbs.h>
+#include <Gui/ViewportOverlays/SelectionFilterBar.h>
 #include <Gui/ViewportOverlays/ShortcutBarPopup.h>
 #include <Gui/ViewportOverlays/ViewOrientationPopover.h>
 
@@ -684,6 +694,429 @@ private Q_SLOTS:
         QVERIFY(!matchedHashVar);
 
         App::GetApplication().closeDocument(docName.c_str());
+    }
+
+    void testSectionMeshSlicerCubeHollowAndTilted()
+    {
+        auto appendQuad = [](Gui::SectionMeshGroup& g,
+                             const SbVec3f& p0,
+                             const SbVec3f& p1,
+                             const SbVec3f& p2,
+                             const SbVec3f& p3) {
+            g.triangles.push_back({p0, p1, p2});
+            g.triangles.push_back({p0, p2, p3});
+        };
+        auto appendBox = [&appendQuad](Gui::SectionMeshGroup& g,
+                                       float x0,
+                                       float x1,
+                                       float y0,
+                                       float y1,
+                                       float z0,
+                                       float z1) {
+            appendQuad(g, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, {x1, y0, z0});  // -Z
+            appendQuad(g, {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1});  // +Z
+            appendQuad(g, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1});  // -Y
+            appendQuad(g, {x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0});  // +Y
+            appendQuad(g, {x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0});  // -X
+            appendQuad(g, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1});  // +X
+        };
+        auto calcCapArea = [](const Gui::SectionSliceResult& res) {
+            double area = 0.0;
+            for (std::size_t i = 0; i + 3 < res.capIndices.size(); i += 4) {
+                const SbVec3f& a = res.capVertices[res.capIndices[i]];
+                const SbVec3f& b = res.capVertices[res.capIndices[i + 1]];
+                const SbVec3f& c = res.capVertices[res.capIndices[i + 2]];
+                area += 0.5 * static_cast<double>((b - a).cross(c - a).length());
+            }
+            return area;
+        };
+
+        // 1. Solid 20x20x20 cube sliced at z = 10 -> 400 mm^2 cap, 1 closed loop, hatch segments
+        Gui::SectionMeshGroup cube;
+        cube.id = "cube";
+        appendBox(cube, 0.0f, 20.0f, 0.0f, 20.0f, 0.0f, 20.0f);
+
+        const auto cubeSlice = Gui::SectionMeshSlicer::sliceGroup(
+            cube,
+            SbVec3f(10.0f, 10.0f, 10.0f),
+            SbVec3f(0.0f, 0.0f, 1.0f),
+            4.0f,
+            0.0f
+        );
+        QCOMPARE(static_cast<int>(cubeSlice.outlineVertexCounts.size()), 1);
+        QVERIFY(cubeSlice.capIndices.size() >= 8);
+        QVERIFY(std::abs(calcCapArea(cubeSlice) - 400.0) < 1e-2);
+        QVERIFY(!cubeSlice.hatchSegmentPoints.empty());
+        QCOMPARE(cubeSlice.hatchSegmentPoints.size() % 2, std::size_t {0});
+
+        // 2. Plane outside mesh returns empty result
+        const auto missSlice = Gui::SectionMeshSlicer::sliceGroup(
+            cube,
+            SbVec3f(0.0f, 0.0f, 50.0f),
+            SbVec3f(0.0f, 0.0f, 1.0f),
+            4.0f,
+            0.0f
+        );
+        QVERIFY(missSlice.capIndices.empty());
+        QVERIFY(missSlice.outlineVertexCounts.empty());
+
+        // 3. Hollow square tube (outer 20x20, inner 10x10) -> 2 outline loops & 300 mm^2 cap area
+        Gui::SectionMeshGroup hollow = cube;
+        hollow.id = "hollow";
+        appendBox(hollow, 5.0f, 15.0f, 5.0f, 15.0f, -1.0f, 21.0f);
+        const auto hollowSlice = Gui::SectionMeshSlicer::sliceGroup(
+            hollow,
+            SbVec3f(10.0f, 10.0f, 10.0f),
+            SbVec3f(0.0f, 0.0f, 1.0f),
+            3.0f,
+            0.0f
+        );
+        QCOMPARE(static_cast<int>(hollowSlice.outlineVertexCounts.size()), 2);
+        QVERIFY(std::abs(calcCapArea(hollowSlice) - 300.0) < 1.0);
+
+        // 4. Tilted plane (45 deg around X) -> 20 * 20*sqrt(2) ~= 565.685 mm^2
+        const auto tiltedSlice = Gui::SectionMeshSlicer::sliceGroup(
+            cube,
+            SbVec3f(10.0f, 10.0f, 10.0f),
+            SbVec3f(0.0f, 1.0f, 1.0f),
+            4.0f,
+            0.0f
+        );
+        QCOMPARE(static_cast<int>(tiltedSlice.outlineVertexCounts.size()), 1);
+        QVERIFY(std::abs(calcCapArea(tiltedSlice) - 400.0 * std::sqrt(2.0)) < 1.0);
+    }
+
+    void testSelectionFilterBarModesAndSuspend()
+    {
+        using Mode = Gui::SelectionFilterBar::FilterMode;
+        QVERIFY(Gui::SelectionFilterBar::matchesSubElement(Mode::All, "Part::Box", "Face1"));
+        QVERIFY(Gui::SelectionFilterBar::matchesSubElement(Mode::Faces, "Part::Box", "Face3"));
+        QVERIFY(Gui::SelectionFilterBar::matchesSubElement(Mode::Faces, "App::Link", "Body.Pad.Face12"));
+        QVERIFY(!Gui::SelectionFilterBar::matchesSubElement(Mode::Faces, "Part::Box", "Edge1"));
+        QVERIFY(Gui::SelectionFilterBar::matchesSubElement(Mode::Edges, "Part::Box", "Edge7"));
+        QVERIFY(!Gui::SelectionFilterBar::matchesSubElement(Mode::Edges, "Part::Box", "Vertex2"));
+        QVERIFY(Gui::SelectionFilterBar::matchesSubElement(Mode::Vertices, "Part::Box", "Vertex2"));
+        QVERIFY(Gui::SelectionFilterBar::matchesSubElement(Mode::Bodies, "PartDesign::Body", ""));
+        QVERIFY(Gui::SelectionFilterBar::matchesSubElement(Mode::Bodies, "Part::Box", "Face1"));
+
+        Gui::SelectionFilterBar bar;
+        QCOMPARE(bar.activeFilter(), Mode::All);
+        QVERIFY(!bar.hasActiveGate());
+
+        bar.toggleFilterMode(Mode::Edges);
+        QCOMPARE(bar.activeFilter(), Mode::Edges);
+        QVERIFY(bar.hasActiveGate());
+
+        // Suspending (e.g. Sketcher or TaskDialog opens) removes the gate without losing mode
+        bar.setSuspended(true);
+        QVERIFY(bar.isSuspended());
+        QVERIFY(!bar.hasActiveGate());
+        QCOMPARE(bar.activeFilter(), Mode::Edges);
+
+        // Resuming reinstalls the gate
+        bar.setSuspended(false);
+        QVERIFY(!bar.isSuspended());
+        QVERIFY(bar.hasActiveGate());
+
+        // Toggling same mode again returns to All and removes the gate
+        bar.toggleFilterMode(Mode::Edges);
+        QCOMPARE(bar.activeFilter(), Mode::All);
+        QVERIFY(!bar.hasActiveGate());
+    }
+
+    void testLiveSectionOverlayControlsAndState()
+    {
+        Gui::LiveSectionOverlay overlay;
+        QVERIFY(!overlay.isActive());
+        QCOMPARE(overlay.planePreset(), Gui::LiveSectionOverlay::PlanePreset::XY);
+        QVERIFY(overlay.showCap());
+        QVERIFY(overlay.showHatch());
+        QVERIFY(overlay.showGizmo());
+
+        overlay.setPlanePreset(Gui::LiveSectionOverlay::PlanePreset::XZ);
+        QCOMPARE(overlay.planePreset(), Gui::LiveSectionOverlay::PlanePreset::XZ);
+        QVERIFY(std::abs(overlay.currentNormal()[1] - (-1.0f)) < 1e-4f);
+
+        overlay.setPlanePreset(Gui::LiveSectionOverlay::PlanePreset::YZ);
+        QCOMPARE(overlay.planePreset(), Gui::LiveSectionOverlay::PlanePreset::YZ);
+        QVERIFY(std::abs(overlay.currentNormal()[0] - 1.0f) < 1e-4f);
+
+        const SbVec3f beforeFlip = overlay.currentNormal();
+        overlay.flipNormal();
+        QVERIFY(overlay.isFlipped());
+        const SbVec3f afterFlip = overlay.currentNormal();
+        QVERIFY((beforeFlip + afterFlip).length() < 1e-4f);
+
+        overlay.setOffset(12.5);
+        QVERIFY(std::abs(overlay.offset() - 12.5) < 1e-4);
+
+        overlay.setTiltAngles(15.0, -20.0);
+        QVERIFY(std::abs(overlay.tiltU() - 15.0) < 1e-4);
+        QVERIFY(std::abs(overlay.tiltV() - (-20.0)) < 1e-4);
+        QVERIFY(std::abs(overlay.currentNormal().length() - 1.0f) < 1e-4f);
+
+        overlay.setShowCap(false);
+        overlay.setShowHatch(false);
+        overlay.setShowGizmo(false);
+        QVERIFY(!overlay.showCap());
+        QVERIFY(!overlay.showHatch());
+        QVERIFY(!overlay.showGizmo());
+    }
+
+    void testQuickMeasureHudMassButtonAndEvaluateRibbon()
+    {
+        Gui::QuickMeasureHud hud;
+        hud.setMeasurement(
+            QStringLiteral("Volume: 8000 mm³, Mass: 21.6 g"),
+            {QStringLiteral("Volume: 8000 mm³"), QStringLiteral("Area: 2400 mm²")}
+        );
+        QSignalSpy massSpy(&hud, &Gui::QuickMeasureHud::openMassPropertiesRequested);
+        auto* massBtn = hud.findChild<QToolButton*>(QStringLiteral("quickMeasureMassBtn"));
+        QVERIFY(massBtn != nullptr);
+        massBtn->click();
+        QCOMPARE(massSpy.count(), 1);
+
+        // Verify Evaluate ribbon contains Phase 6 inspection actions
+        auto& ribbonReg = Gui::CommandRibbonRegistry::instance();
+        ribbonReg.ensureDefaultsRegistered();
+        const auto tabs = ribbonReg.resolveTabsForContext("PartDesignWorkbench", false, false);
+        bool foundMassProps = false;
+        bool foundSelectionFilter = false;
+        bool foundCenterOfMass = false;
+        for (const auto& tab : tabs) {
+            if (tab.id != "evaluate_tools") {
+                continue;
+            }
+            for (const auto& group : tab.groups) {
+                for (const auto& cmd : group.commands) {
+                    if (cmd.commandName == "Std_MassProperties") {
+                        foundMassProps = true;
+                    }
+                    else if (cmd.commandName == "Std_ToggleSelectionFilterBar") {
+                        foundSelectionFilter = true;
+                    }
+                    else if (cmd.commandName == "Std_ToggleCenterOfMass") {
+                        foundCenterOfMass = true;
+                    }
+                }
+            }
+        }
+        QVERIFY(foundMassProps);
+        QVERIFY(foundSelectionFilter);
+        QVERIFY(foundCenterOfMass);
+    }
+
+    void testErrorAssistantDiagnosisAndBanner()
+    {
+        using Banner = Gui::ErrorAssistantBanner;
+
+        const auto openWire = Banner::diagnoseError(
+            QStringLiteral("Pad: Failed to validate broken face (Wire is not closed)"),
+            QStringLiteral("PartDesign::Pad"),
+            QStringLiteral("Pad")
+        );
+        QVERIFY(openWire.matchedRule);
+        QCOMPARE(openWire.actionKind, Banner::ActionKind::OpenSketchHighlightGaps);
+        QVERIFY(openWire.summary.contains(QStringLiteral("open gap"), Qt::CaseInsensitive));
+
+        const auto multiSolid = Banner::diagnoseError(
+            QStringLiteral("Pad: Result has multiple solids. Only single solid is supported."),
+            QStringLiteral("PartDesign::Pad"),
+            QStringLiteral("Pad001")
+        );
+        QVERIFY(multiSolid.matchedRule);
+        QCOMPARE(multiSolid.actionKind, Banner::ActionKind::EnableAllowCompound);
+
+        const auto outScope = Banner::diagnoseError(
+            QStringLiteral("Links go out of the allowed scope"),
+            QStringLiteral("Sketcher::SketchObject"),
+            QStringLiteral("Sketch")
+        );
+        QVERIFY(outScope.matchedRule);
+        QCOMPARE(outScope.actionKind, Banner::ActionKind::MoveIntoActiveBody);
+
+        const auto filletFail = Banner::diagnoseError(
+            QStringLiteral("BRep_API: command not done"),
+            QStringLiteral("PartDesign::Fillet"),
+            QStringLiteral("Fillet")
+        );
+        QVERIFY(filletFail.matchedRule);
+        QCOMPARE(filletFail.actionKind, Banner::ActionKind::EditDressUpFeature);
+
+        const auto missingRef = Banner::diagnoseError(
+            QStringLiteral("Cannot find ?Face6 reference on BasePad"),
+            QStringLiteral("Sketcher::SketchObject"),
+            QStringLiteral("Sketch001")
+        );
+        QVERIFY(missingRef.matchedRule);
+        QCOMPARE(missingRef.actionKind, Banner::ActionKind::OpenReferenceRepair);
+
+        const QString treeTip = Banner::formatTreeErrorTooltip(
+            QStringLiteral("Failed to validate broken face"),
+            QStringLiteral("PartDesign::Pad"),
+            QStringLiteral("Pad")
+        );
+        QVERIFY(treeTip.contains(QStringLiteral("open gap"), Qt::CaseInsensitive));
+        QVERIFY(treeTip.contains(QStringLiteral("Failed to validate broken face")));
+
+        QWidget host;
+        host.resize(1000, 600);
+        Banner banner(&host);
+        QVERIFY(!banner.hasActiveError());
+
+        banner.showErrorForObject(
+            QStringLiteral("Doc"),
+            QStringLiteral("Pad"),
+            QStringLiteral("Pad"),
+            QStringLiteral("PartDesign::Pad"),
+            QStringLiteral("Wire is not closed")
+        );
+        QVERIFY(banner.hasActiveError());
+        QCOMPARE(banner.currentActionKind(), Banner::ActionKind::OpenSketchHighlightGaps);
+        QCOMPARE(banner.targetObjectName(), QStringLiteral("Pad"));
+
+        QSignalSpy fixSpy(&banner, &Banner::fixActionRequested);
+        auto* fixBtn = banner.findChild<QPushButton*>(QStringLiteral("errorAssistantFixBtn"));
+        QVERIFY(fixBtn != nullptr);
+        fixBtn->click();
+        QCOMPARE(fixSpy.count(), 1);
+
+        banner.clearError();
+        QVERIFY(!banner.hasActiveError());
+    }
+
+    void testQuickConfigurationPanelRoundTripAndSwitching()
+    {
+        App::Document* doc = App::GetApplication().newDocument("Phase9ConfigTest");
+        QVERIFY(doc != nullptr);
+
+        // Add user variable Length = 60 mm and an object with a Suppressed bool property
+        QVERIFY(Gui::QuickVariablePanel::addVariable(
+            doc,
+            QStringLiteral("Length"),
+            QStringLiteral("60 mm"),
+            Gui::QuickVariablePanel::VariableKind::Length
+        ));
+        auto* feat = doc->addObject<App::FeatureTest>("RibFeature");
+        auto* suppProp = static_cast<App::PropertyBool*>(feat->addDynamicProperty(
+            "App::PropertyBool",
+            "Suppressed",
+            "Base",
+            "Feature suppression flag"
+        ));
+        suppProp->setValue(false);
+
+        // Capture "Default" configuration (Length=60 mm, RibFeature Suppressed=false)
+        QVERIFY(Gui::QuickConfigurationPanel::captureCurrentConfiguration(
+            doc,
+            QStringLiteral("Default")
+        ));
+
+        // Modify design for "Compact" variant (Length=35 mm, RibFeature Suppressed=true)
+        App::VarSet* userVs = Gui::QuickVariablePanel::findOrCreateVarSet(doc);
+        QVERIFY(userVs != nullptr);
+        QVERIFY(!Gui::QuickConfigurationPanel::isConfigStoreObject(userVs));
+        QVERIFY(Gui::QuickVariablePanel::updateVariableValue(
+            userVs,
+            QStringLiteral("Length"),
+            QStringLiteral("35 mm")
+        ));
+        suppProp->setValue(true);
+        QVERIFY(Gui::QuickConfigurationPanel::captureCurrentConfiguration(
+            doc,
+            QStringLiteral("Compact")
+        ));
+
+        // Verify QuickVariablePanel excludes the Configurations store VarSet
+        const auto vars = Gui::QuickVariablePanel::collectVariables(doc);
+        QCOMPARE(static_cast<int>(vars.size()), 1);
+        QCOMPARE(vars[0].name, QStringLiteral("Length"));
+
+        // Switch back to Default and verify VarSet + Suppressed restore cleanly
+        QVERIFY(Gui::QuickConfigurationPanel::activateConfiguration(doc, QStringLiteral("Default")));
+        QCOMPARE(Gui::QuickConfigurationPanel::activeConfigurationName(doc), QStringLiteral("Default"));
+        auto* lenProp = dynamic_cast<App::PropertyLength*>(userVs->getPropertyByName("Length"));
+        QVERIFY(lenProp != nullptr);
+        QVERIFY(std::abs(lenProp->getValue() - 60.0) < 1e-4);
+        QCOMPARE(suppProp->getValue(), false);
+
+        // Verify full .FCStd save + reload round-trip preserves all configurations
+        QTemporaryDir tmpDir;
+        QVERIFY(tmpDir.isValid());
+        const QString fcstdPath = tmpDir.filePath(QStringLiteral("config_roundtrip.FCStd"));
+        doc->saveAs(fcstdPath.toUtf8().constData());
+        const std::string docName = doc->getName();
+        App::GetApplication().closeDocument(docName.c_str());
+
+        App::Document* reloaded = App::GetApplication().openDocument(fcstdPath.toUtf8().constData());
+        QVERIFY(reloaded != nullptr);
+        const QStringList cfgs = Gui::QuickConfigurationPanel::listConfigurations(reloaded);
+        QCOMPARE(cfgs.size(), 2);
+        QVERIFY(cfgs.contains(QStringLiteral("Default")));
+        QVERIFY(cfgs.contains(QStringLiteral("Compact")));
+
+        // Activate Compact on reloaded document and verify values & suppression switch cleanly
+        QVERIFY(Gui::QuickConfigurationPanel::activateConfiguration(
+            reloaded,
+            QStringLiteral("Compact")
+        ));
+        App::VarSet* reloadedVs = Gui::QuickVariablePanel::findOrCreateVarSet(reloaded);
+        auto* reloadedLen = dynamic_cast<App::PropertyLength*>(
+            reloadedVs ? reloadedVs->getPropertyByName("Length") : nullptr
+        );
+        QVERIFY(reloadedLen != nullptr);
+        QVERIFY(std::abs(reloadedLen->getValue() - 35.0) < 1e-4);
+        auto* reloadedFeat = reloaded->getObject("RibFeature");
+        auto* reloadedSupp = dynamic_cast<App::PropertyBool*>(
+            reloadedFeat ? reloadedFeat->getPropertyByName("Suppressed") : nullptr
+        );
+        QVERIFY(reloadedSupp != nullptr);
+        QCOMPARE(reloadedSupp->getValue(), true);
+
+        App::GetApplication().closeDocument(reloaded->getName());
+    }
+
+    void testAppearanceSwatchPanelAndStudioPresets()
+    {
+        using Panel = Gui::AppearanceSwatchPanel;
+        const auto& swatches = Panel::presets();
+        QVERIFY(swatches.size() >= 12U);
+
+        const auto* brass = Panel::findPresetById(QStringLiteral("brass_machined"));
+        QVERIFY(brass != nullptr);
+        QVERIFY(std::abs(brass->densityKgM3 - 8500.0) < 1e-3);
+
+        const auto* acrylic = Panel::findPresetById(QStringLiteral("acrylic_clear"));
+        QVERIFY(acrylic != nullptr);
+        QVERIFY(acrylic->transparency > 0.5f);
+
+        App::Document* doc = App::GetApplication().newDocument("Phase10AppearanceTest");
+        QVERIFY(doc != nullptr);
+        auto* feat = doc->addObject<App::FeatureTest>("Bracket");
+        QVERIFY(Panel::applySwatchToObject(feat, *brass));
+
+        auto* densProp = dynamic_cast<App::PropertyFloat*>(feat->getPropertyByName("ModernDensityKgM3"));
+        auto* matProp = dynamic_cast<App::PropertyString*>(feat->getPropertyByName("ModernMaterialName"));
+        QVERIFY(densProp != nullptr);
+        QVERIFY(matProp != nullptr);
+        QVERIFY(std::abs(densProp->getValue() - 8500.0) < 1e-3);
+        QCOMPARE(QString::fromUtf8(matProp->getValue()), QStringLiteral("Brass"));
+
+        Panel panel;
+        QVERIFY(!panel.isOpen());
+        panel.setOpen(true);
+        QVERIFY(panel.isOpen());
+        QVERIFY(!panel.isFaceBrushActive());
+        panel.setFaceBrushActive(true);
+        QVERIFY(panel.isFaceBrushActive());
+
+        Panel::applyStudioLightingPreset(Panel::StudioPreset::CleanStudio, nullptr);
+        auto hView = App::GetApplication().GetParameterGroupByPath(
+            "User parameter:BaseApp/Preferences/View"
+        );
+        QVERIFY(hView->GetBool("Gradient", false));
+
+        App::GetApplication().closeDocument(doc->getName());
     }
 };
 

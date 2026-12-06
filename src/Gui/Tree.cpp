@@ -65,10 +65,12 @@
 #include "Macro.h"
 #include "MainWindow.h"
 #include "MenuManager.h"
+#include "QuickConfigurationPanel.h"
 #include "QuickVariablePanel.h"
 #include "TreeParams.h"
 #include "View3DInventor.h"
 #include "ViewProviderDocumentObject.h"
+#include "ViewportOverlays/ErrorAssistantBanner.h"
 #include "Widgets.h"
 #include "Workbench.h"
 
@@ -4639,6 +4641,9 @@ TreePanel::TreePanel(const char* name, QWidget* parent)
 
     this->variablePanel = new QuickVariablePanel(this);
     pLayout->addWidget(this->variablePanel);
+
+    auto* configPanel = new QuickConfigurationPanel(this);
+    pLayout->addWidget(configPanel);
 }
 
 TreePanel::~TreePanel() = default;
@@ -6971,6 +6976,16 @@ QVariant DocumentObjectItem::data(int column, int role) const
 {
     if (column == 0 && object()) {
         if (role == Qt::ToolTipRole) {
+            if (App::DocumentObject* obj = object()->getObject(); obj && obj->isError()) {
+                const QString rawErr = QString::fromUtf8(obj->getStatusString());
+                if (!rawErr.isEmpty()) {
+                    return ErrorAssistantBanner::formatTreeErrorTooltip(
+                        rawErr,
+                        QString::fromUtf8(obj->getTypeId().getName()),
+                        QString::fromUtf8(obj->Label.getValue())
+                    );
+                }
+            }
             const QString tip = object()->getToolTip();
             if (!tip.isEmpty()) {
                 return tip;
@@ -7031,10 +7046,15 @@ void DocumentObjectItem::displayStatusInfo()
         getMainWindow()->showMessage(status);
     }
     else {
+        const QString plainTip = ErrorAssistantBanner::formatTreeErrorTooltip(
+            info,
+            QString::fromUtf8(Obj->getTypeId().getName()),
+            QString::fromUtf8(Obj->Label.getValue())
+        );
         getMainWindow()->showStatus(MainWindow::Err, status);
         QTreeWidget* tree = this->treeWidget();
         QPoint pos = tree->visualItemRect(this).topRight();
-        QToolTip::showText(tree->mapToGlobal(pos), info);
+        QToolTip::showText(tree->mapToGlobal(pos), plainTip);
     }
 }
 

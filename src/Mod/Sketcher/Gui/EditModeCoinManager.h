@@ -31,6 +31,7 @@
 #include <Mod/Sketcher/App/GeoList.h>
 #include "GeometryCreationMode.h"
 
+#include "ClosedContourBuilder.h"
 #include "EditModeCoinManagerParameters.h"
 
 
@@ -128,7 +129,8 @@ class SketcherGuiExport EditModeCoinManager
             BSplineKnotMultiplicityVisible,
             BSplinePoleWeightVisible,
             ArcCircleHelperVisible,
-            ShowShadedSketchContours
+            ShowShadedSketchContours,
+            ShowSketchGapDiagnostics
         };
 
     public:
@@ -343,6 +345,20 @@ public:
 
     void updateElementSizeParameters();
 
+    /// Returns the most recent open-endpoint and T-junction diagnostics for this sketch.
+    const SketchTopologyDiagnostics& lastTopologyDiagnostics() const
+    {
+        return lastTopologyDiag;
+    }
+
+    bool isGapDiagnosticsEnabled() const
+    {
+        return overlayParameters.showGapDiagnostics;
+    }
+
+    /// Temporarily hides Coin diagnostic rings while the user is actively mid-stroke drawing.
+    void setGapDiagnosticsSuppressed(bool suppressed);
+
 private:
     PreselectionResult detectConstraintPreselection(
         const SoPickedPointList& points,
@@ -430,6 +446,8 @@ private:
     std::unique_ptr<EditModeGeometryCoinManager> pEditModeGeometryCoinManager;
 
     bool originPointMarkerHollow = false;
+    SketchTopologyDiagnostics lastTopologyDiag;
+    bool gapDiagnosticsSuppressed = false;
 };
 
 

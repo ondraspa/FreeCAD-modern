@@ -45,15 +45,19 @@ class QWidget;
 namespace Gui
 {
 
+class AppearanceSwatchPanel;
 class CommandSearchPopup;
 class ConfirmationCorner;
 class ContextMiniToolbar;
+class ErrorAssistantBanner;
 class HeadsUpViewBar;
+class LiveSectionOverlay;
 class MDIView;
 class MainWindow;
 class MouseGestureWheel;
 class QuickMeasureHud;
 class SelectionBreadcrumbs;
+class SelectionFilterBar;
 class ShortcutBarPopup;
 class ViewOrientationPopover;
 
@@ -66,6 +70,10 @@ class TaskDialog;
  * Coordinates modern viewport overlays across active 3D and 2D MDIViews:
  * - HeadsUpViewBar (top-center viewport overlay)
  * - IsolateOverlayBar (top-center banner during Isolate mode)
+ * - ErrorAssistantBanner (plain-language recompute error banner with 1-click guided fixes)
+ * - LiveSectionOverlay (real-time capped 3D section view with 3D drag gizmo)
+ * - SelectionFilterBar (bottom-center Alt+F / E / X / V / B 3D selection filter bar)
+ * - AppearanceSwatchPanel (collapsible material swatches, face brush & studio lighting drawer)
  * - SelectionBreadcrumbs (top-left hierarchy breadcrumbs shown only on active selection)
  * - ConfirmationCorner (top-right OK / Cancel overlay during active TaskDialogs)
  * - QuickMeasureHud (bottom-right floating Live Measure Pill)
@@ -86,6 +94,8 @@ public:
     HeadsUpViewBar* headsUpViewBar() const;
     ConfirmationCorner* confirmationCorner() const;
     ContextMiniToolbar* contextMiniToolbar() const;
+    ErrorAssistantBanner* errorAssistantBanner() const;
+    AppearanceSwatchPanel* appearanceSwatchPanel() const;
     SelectionBreadcrumbs* selectionBreadcrumbs() const;
     ShortcutBarPopup* shortcutBarPopup() const;
     MouseGestureWheel* mouseGestureWheel() const;
@@ -93,10 +103,22 @@ public:
     QuickMeasureHud* quickMeasureHud() const;
     IsolateOverlayBar* isolateOverlayBar() const;
     ViewOrientationPopover* viewOrientationPopover() const;
+    LiveSectionOverlay* liveSectionOverlay() const;
+    SelectionFilterBar* selectionFilterBar() const;
 
     void triggerShortcutBarAtCursor();
     void triggerCommandSearch(const QPoint& anchorGlobalPos = QPoint());
     void triggerViewOrientationPopover(const QPoint& anchorGlobalPos = QPoint());
+
+    /// Real-time capped 3D Section View (returns false if modern overlays disabled).
+    bool isModernOverlaysEnabled() const;
+    bool toggleLiveSectionView();
+
+    /// Floating 3D Selection Filter Bar (`Alt+F`).
+    void toggleSelectionFilterBar();
+
+    /// Quick Appearance & Material Swatch + Studio Lighting Drawer.
+    void toggleAppearancesPanel();
 
     /// Isolate mode: isolates currently selected objects and shows IsolateOverlayBar.
     bool isolateSelection();
@@ -139,6 +161,12 @@ private:
     void refreshHeadsUpBar();
     void refreshConfirmationCorner();
     void refreshSelectionBreadcrumbs();
+    void refreshErrorAssistant(const App::Document* doc = nullptr);
+    void handleErrorAssistantFix(
+        const QString& docName,
+        const QString& objName,
+        int actionKind
+    );
     void maybeShowMiniToolbar(const QPoint& globalPos);
     void applyIsolateMode(IsolateOverlayBar::ContextMode mode);
 
@@ -155,6 +183,8 @@ private:
     QPointer<HeadsUpViewBar> m_headsUpBar;
     QPointer<ConfirmationCorner> m_confirmationCorner;
     QPointer<ContextMiniToolbar> m_miniToolbar;
+    QPointer<ErrorAssistantBanner> m_errorAssistantBanner;
+    QPointer<AppearanceSwatchPanel> m_appearanceSwatchPanel;
     QPointer<SelectionBreadcrumbs> m_selectionBreadcrumbs;
     QPointer<ShortcutBarPopup> m_shortcutPopup;
     QPointer<MouseGestureWheel> m_mouseGestureWheel;
@@ -162,6 +192,8 @@ private:
     QPointer<QuickMeasureHud> m_quickMeasureHud;
     QPointer<IsolateOverlayBar> m_isolateOverlayBar;
     QPointer<ViewOrientationPopover> m_viewOrientationPopover;
+    QPointer<LiveSectionOverlay> m_liveSectionOverlay;
+    QPointer<SelectionFilterBar> m_selectionFilterBar;
 
     std::string m_activeWorkbench;
     bool m_inSketchEdit {false};
@@ -191,6 +223,7 @@ private:
     fastsignals::scoped_connection m_connInEdit;
     fastsignals::scoped_connection m_connResetEdit;
     fastsignals::scoped_connection m_connDeleteDoc;
+    fastsignals::scoped_connection m_connRecomputed;
 };
 
 }  // namespace Gui

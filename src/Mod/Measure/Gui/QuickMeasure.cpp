@@ -205,20 +205,64 @@ static QString angleStr(double value)
     return QString::fromStdString(dist.getUserString());
 }
 
+static QString massStr(double kg)
+{
+    Base::Quantity mass(kg, Base::Unit::Mass);
+    return QString::fromStdString(mass.getUserString());
+}
+
+static QString volumeStr(double mm3)
+{
+    Base::Quantity vol(mm3, Base::Unit::Volume);
+    return QString::fromStdString(Base::UnitsApi::toUnicodeSuperscript(vol.getUserString()));
+}
+
 void QuickMeasure::printResult()
 {
     MeasureType mtype = measurement->getType();
     if (mtype == MeasureType::Surfaces) {
         print(tr("Total area: %1").arg(areaStr(measurement->area())));
     }
-    /* deactivated because computing the volumes/area of solids makes a significant
-    slow down in selection of complex solids.
     else if (mtype == MeasureType::Volumes) {
-        Base::Quantity area(measurement->area(), Base::Unit::Area);
-        Base::Quantity vol(measurement->volume(), Base::Unit::Volume);
-        print(tr("Volume: %1, Area:
-    %2").arg(vol.getSafeUserString()).arg(area.getSafeUserString()));
-    }*/
+        // Compute solid volume/area/CoM quickly for moderately sized solids (skip huge assemblies)
+        std::size_t totalFaces = 0;
+        double densityKgPerM3 = 0.0;
+        bool hasDensity = false;
+        auto selObjs = Gui::Selection().getSelectionEx(
+            nullptr,
+            App::DocumentObject::getClassTypeId(),
+            Gui::ResolveMode::NoResolve
+        );
+        for (const auto& selObj : selObjs) {
+            if (const auto* pf = dynamic_cast<const Part::Feature*>(selObj.getObject())) {
+                totalFaces += pf->Shape.getShape().countSubElements("Face");
+                if (!hasDensity) {
+                    if (const auto* dProp = dynamic_cast<const App::PropertyFloat*>(
+                            pf->getPropertyByName("ModernDensityKgM3")
+                        )) {
+                        if (dProp->getValue() > 0.0) {
+                            densityKgPerM3 = dProp->getValue();
+                            hasDensity = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (totalFaces > 0 && totalFaces <= 600) {
+            const double volMm3 = measurement->volume();
+            const double areaMm2 = measurement->area();
+            if (hasDensity && volMm3 > 0.0) {
+                const double massKg = (volMm3 * 1e-9) * densityKgPerM3;
+                print(tr("Volume: %1, Mass: %2").arg(volumeStr(volMm3), massStr(massKg)));
+            }
+            else {
+                print(tr("Volume: %1, Area: %2").arg(volumeStr(volMm3), areaStr(areaMm2)));
+            }
+        }
+        else {
+            print(QStringLiteral(""));
+        }
+    }
     else if (mtype == MeasureType::TwoPlanes) {
         print(tr("Nominal distance: %1").arg(lengthStr(measurement->planePlaneDistance())));
     }
@@ -346,12 +390,23 @@ void QuickMeasure::print(const QString& message)
     QStringList details;
     if (!message.trimmed().isEmpty() && measurement) {
         const MeasureType mtype = measurement->getType();
-        if (mtype == MeasureType::PointToPoint || mtype == MeasureType::TwoPlanes
-            || mtype == MeasureType::TwoDiscs || mtype == MeasureType::TwoCylinders
-            || mtype == MeasureType::TwoCircles || mtype == MeasureType::TwoParallelLines
-            || mtype == MeasureType::PointToEdge || mtype == MeasureType::PointToSurface
-            || mtype == MeasureType::PointToCylinder || mtype == MeasureType::PointToCircle
-            || mtype == MeasureType::Line) {
+        if (mtype == MeasureType::Volumes) {
+            try {
+                const Base::Vector3d com = measurement->massCenter();
+                if (std::isfinite(com.x) && std::isfinite(com.y) && std::isfinite(com.z)) {
+                    details << tr("CoM X: %1").arg(lengthStr(com.x))
+                            << tr("CoM Y: %1").arg(lengthStr(com.y))
+                            << tr("CoM Z: %1").arg(lengthStr(com.z))
+                            << tr("Area: %1").arg(areaStr(measurement->area()));
+                }
+            }
+            catch (...) {
+                // Omit CoM details if shape has no finite center of mass
+            }
+        }
+        else if (mtype == MeasureType::PointToPoint || mtype == MeasureType::PointToEdge
+            || mtype == MeasureType::PointToSurface || mtype == MeasureType::PointToCylinder
+            || mtype == MeasureType::PointToCircle || mtype == MeasureType::Edges) {
             try {
                 const Base::Vector3d d = measurement->delta();
                 if (std::isfinite(d.x) && std::isfinite(d.y) && std::isfinite(d.z)

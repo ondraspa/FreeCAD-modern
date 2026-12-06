@@ -21,6 +21,7 @@
 
 
 #include <boost/core/ignore_unused.hpp>
+#include <QApplication>
 #include <QMessageBox>
 #include <QTimer>
 #include <QMenu>
@@ -524,6 +525,12 @@ bool ViewProviderAssembly::tryMouseMove(const SbVec2s& cursorPos, Gui::View3DInv
     if (canStartDragging) {
         canStartDragging = false;
 
+        const bool ctrlHeld
+            = ctrlPressed || ((QApplication::keyboardModifiers() & Qt::ControlModifier) != 0);
+        if (ctrlHeld && enableMovement && tryCtrlDragDuplicateAndStartMove(cursorPos, viewer)) {
+            return false;
+        }
+
         if (enableMovement && getSelectedObjectsWithinAssembly()) {
             initMove(cursorPos, viewer);
         }
@@ -809,6 +816,116 @@ bool ViewProviderAssembly::canDragObjectIn3d(App::DocumentObject* obj) const
     if (assemblyPart->isPartGrounded(obj)) {
         return false;
     }
+    return true;
+}
+
+App::DocumentObject* ViewProviderAssembly::duplicateComponentInAssembly(App::DocumentObject* srcObj)
+{
+    auto* assemblyPart = getObject<AssemblyObject>();
+    if (!assemblyPart || !srcObj) {
+        return nullptr;
+    }
+    App::Document* doc = assemblyPart->getDocument();
+    if (!doc) {
+        return nullptr;
+    }
+    // Exclude joints / non-movable helpers
+    if (srcObj->getPropertyByName("ObjectToGround") || srcObj->getPropertyByName("JointType")) {
+        return nullptr;
+    }
+    auto* srcPlcProp = srcObj->getPlacementProperty();
+    if (!srcPlcProp) {
+        return nullptr;
+    }
+
+    // Link directly to the underlying source when duplicating an App::Link to avoid Link-to-Link nesting
+    App::DocumentObject* targetObj = srcObj;
+    if (auto* existingLink = dynamic_cast<App::Link*>(srcObj)) {
+        if (App::DocumentObject* linked = existingLink->getLinkedObject(false)) {
+            targetObj = linked;
+        }
+    }
+
+    auto* newLink = doc->addObject<App::Link>(targetObj->getNameInDocument());
+    if (!newLink) {
+        return nullptr;
+    }
+    newLink->setLink(0, targetObj);
+    newLink->Label.setValue(std::string(srcObj->Label.getValue()) + " Copy");
+    newLink->Placement.setValue(srcPlcProp->getValue());
+    assemblyPart->addObject(newLink);
+    newLink->recomputeFeature();
+    return newLink;
+}
+
+bool ViewProviderAssembly::tryCtrlDragDuplicateAndStartMove(
+    const SbVec2s& cursorPos,
+    Gui::View3DInventorViewer* viewer
+)
+{
+    auto* assemblyPart = getObject<AssemblyObject>();
+    if (!assemblyPart || !viewer) {
+        return false;
+    }
+
+    // Prefer hovered/preselected component (including grounded parts!), falling back to single selection
+    App::DocumentObject* candidate = nullptr;
+    if (Gui::Selection().hasPreselection()) {
+        App::DocumentObject* selRoot = Gui::Selection().getPreselection().Object.getObject();
+        std::string sub = Gui::Selection().getPreselection().pSubName;
+        candidate = getMovingPartFromSel(assemblyPart, selRoot, sub);
+    }
+    if (!candidate) {
+        const auto sels = Gui::Selection().getSelectionEx(
+            "",
+            App::DocumentObject::getClassTypeId(),
+            Gui::ResolveMode::NoResolve
+        );
+        for (const auto& selObj : sels) {
+            App::DocumentObject* selRoot = const_cast<App::DocumentObject*>(selObj.getObject());
+            for (const auto& sub : selObj.getSubNames()) {
+                if (auto* part = getMovingPartFromSel(assemblyPart, selRoot, sub)) {
+                    candidate = part;
+                    break;
+                }
+            }
+            if (candidate) {
+                break;
+            }
+        }
+    }
+
+    if (!candidate || !assemblyPart->hasObject(candidate, true) || !candidate->getPlacementProperty()
+        || candidate->getPropertyByName("ObjectToGround")
+        || candidate->getPropertyByName("JointType")) {
+        return false;
+    }
+
+    if (moveInCommand && getDocument() && !getDocument()->hasPendingCommand()) {
+        getDocument()->openCommand(tr("Duplicate and move part").toStdString().c_str());
+    }
+
+    App::DocumentObject* dupObj = duplicateComponentInAssembly(candidate);
+    if (!dupObj) {
+        if (moveInCommand && getDocument() && getDocument()->hasPendingCommand()) {
+            getDocument()->abortCommand();
+        }
+        return false;
+    }
+
+    docsToMove.clear();
+    const Base::Placement dupPlc = dupObj->getPlacementProperty()->getValue();
+    const std::string dupSub = std::string(dupObj->getNameInDocument()) + ".";
+    docsToMove.emplace_back(dupObj, dupPlc, assemblyPart, dupSub);
+
+    Gui::Selection().clearSelection();
+    Gui::Selection().addSelection(
+        assemblyPart->getDocument()->getName(),
+        assemblyPart->getNameInDocument(),
+        dupSub.c_str()
+    );
+
+    initMove(cursorPos, viewer);
     return true;
 }
 
@@ -1175,7 +1292,7 @@ void ViewProviderAssembly::tryInitMove(const SbVec2s& cursorPos, Gui::View3DInve
         prevPosition = initialPosition;
     }
 
-    if (moveInCommand) {
+    if (moveInCommand && !getDocument()->hasPendingCommand()) {
         getDocument()->openCommand(tr("Move part").toStdString().c_str());
     }
     partMoving = true;

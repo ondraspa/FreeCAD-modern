@@ -172,6 +172,13 @@ void TaskFilletParameters::onLengthChanged(double len)
     }
 }
 
+void TaskFilletParameters::applySuggestedSize(double maxSize)
+{
+    if (maxSize > 0.0 && ui && ui->filletRadius) {
+        ui->filletRadius->setValue(maxSize);
+    }
+}
+
 double TaskFilletParameters::getLength() const
 {
     return ui->filletRadius->value().getValue();

@@ -26,14 +26,18 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <map>
 #include <numbers>
 #include <set>
 #include <sstream>
 
+#include <BRep_Builder.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <TopoDS_Compound.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
@@ -176,20 +180,6 @@ std::string getEnumOrStringProp(const App::DocumentObject* obj, const char* name
     return {};
 }
 
-bool isHoleLikeFeature(const App::DocumentObject* obj)
-{
-    if (!obj) {
-        return false;
-    }
-    const Base::Type holeType = Base::Type::fromName("PartDesign::Hole");
-    if (!holeType.isBad() && obj->isDerivedFrom(holeType)) {
-        return true;
-    }
-    return obj->getPropertyByName("Threaded") != nullptr
-        && obj->getPropertyByName("HoleCutType") != nullptr
-        && obj->getPropertyByName("Diameter") != nullptr;
-}
-
 int countHoleInstancesInProfile(const App::DocumentObject* holeObj)
 {
     if (!holeObj) {
@@ -218,41 +208,6 @@ int countHoleInstancesInProfile(const App::DocumentObject* holeObj)
         return edgeCount;
     }
     return 1;
-}
-
-const App::DocumentObject* findHoleFeatureRecursive(
-    const App::DocumentObject* root,
-    std::set<const App::DocumentObject*>& visited
-)
-{
-    if (!root || visited.contains(root)) {
-        return nullptr;
-    }
-    visited.insert(root);
-    if (isHoleLikeFeature(root)) {
-        return root;
-    }
-    if (auto* link = dynamic_cast<const App::Link*>(root)) {
-        if (const auto* linked = link->getLinkedObject(true)) {
-            if (const auto* found = findHoleFeatureRecursive(linked, visited)) {
-                return found;
-            }
-        }
-    }
-    if (auto* groupProp = dynamic_cast<const App::PropertyLinkList*>(root->getPropertyByName("Group"))) {
-        const auto& children = groupProp->getValues();
-        for (auto it = children.rbegin(); it != children.rend(); ++it) {
-            if (const auto* found = findHoleFeatureRecursive(*it, visited)) {
-                return found;
-            }
-        }
-    }
-    for (const App::DocumentObject* child : root->getOutList()) {
-        if (const auto* found = findHoleFeatureRecursive(child, visited)) {
-            return found;
-        }
-    }
-    return nullptr;
 }
 
 std::string extractObjectMaterial(const App::DocumentObject* obj)
@@ -1055,47 +1010,105 @@ HoleCalloutInfo DraftingTools::inspectViewForHoleCallout(
         return {};
     }
 
-    // 1. Search the 3D source object hierarchy for a PartDesign::Hole feature
-    std::set<const App::DocumentObject*> visited;
-    for (const App::DocumentObject* src : viewPart->getAllSources()) {
-        if (const App::DocumentObject* holeObj = findHoleFeatureRecursive(src, visited)) {
-            return extractHoleCalloutFromFeature(holeObj);
-        }
-    }
-
-    // 2. Fallback: inspect the clicked 2D circular/arc edge on the DrawViewPart
-    HoleCalloutInfo info;
-    info.throughAll = true;
     const double viewScale = std::max(1e-6, viewPart->getScale());
 
+    // 1. Resolve the clicked 2D circular/arc edge (or first visible circle if none selected)
     TechDraw::BaseGeomPtr targetGeom;
     if (!subElementName.empty()) {
         targetGeom = const_cast<TechDraw::DrawViewPart*>(viewPart)->getEdge(subElementName);
     }
     if (!targetGeom) {
         for (const auto& geom : viewPart->getEdgeGeometry()) {
-            if (geom && (geom->getGeomType() == TechDraw::GeomType::CIRCLE
-                         || geom->getGeomType() == TechDraw::GeomType::ARCOFCIRCLE)) {
+            if (geom && geom->getHlrVisible()
+                && (geom->getGeomType() == TechDraw::GeomType::CIRCLE
+                    || geom->getGeomType() == TechDraw::GeomType::ARCOFCIRCLE)) {
                 targetGeom = geom;
                 break;
             }
         }
     }
 
+    // Count unique circular hole centers with the same radius (deduplicating concentric edges)
+    int uniqueSameRadiusCount = 0;
+    double targetDiamMm = 0.0;
     if (auto circleGeom = std::dynamic_pointer_cast<TechDraw::Circle>(targetGeom)) {
-        const double radiusModelMm = circleGeom->radius / viewScale;
-        info.diameterMm = radiusModelMm * 2.0;
-
-        // Count coaxial or identical-radius circles in the same view
-        int sameRadiusCount = 0;
+        targetDiamMm = (circleGeom->radius * 2.0) / viewScale;
+        std::vector<Base::Vector3d> uniqueCenters;
         for (const auto& geom : viewPart->getEdgeGeometry()) {
+            if (!geom || !geom->getHlrVisible()) {
+                continue;
+            }
             if (auto c = std::dynamic_pointer_cast<TechDraw::Circle>(geom)) {
-                if (std::abs(c->radius - circleGeom->radius) < 1e-2) {
-                    ++sameRadiusCount;
+                if (std::abs(c->radius - circleGeom->radius) <= std::max(0.05 * viewScale, 1e-2)) {
+                    bool seen = false;
+                    for (const auto& prev : uniqueCenters) {
+                        if (std::hypot(prev.x - c->center.x, prev.y - c->center.y)
+                            <= std::max(0.2 * viewScale, 0.05)) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen) {
+                        uniqueCenters.push_back(c->center);
+                    }
                 }
             }
         }
-        info.count = std::max(1, sameRadiusCount);
+        uniqueSameRadiusCount = static_cast<int>(uniqueCenters.size());
+    }
+
+    // 2. Search 3D source hierarchy for a matching PartDesign::Hole feature
+    const Base::Type holeType = Base::Type::fromName("PartDesign::Hole");
+    const App::DocumentObject* matchedHoleObj = nullptr;
+    const App::DocumentObject* firstHoleObj = nullptr;
+    if (!holeType.isBad()) {
+        std::set<const App::DocumentObject*> scanned;
+        for (const App::DocumentObject* src : viewPart->getAllSources()) {
+            if (!src) {
+                continue;
+            }
+            std::vector<App::DocumentObject*> candidates = src->getOutListRecursive();
+            candidates.push_back(const_cast<App::DocumentObject*>(src));
+            for (const App::DocumentObject* obj : candidates) {
+                if (!obj || !scanned.insert(obj).second || !obj->isDerivedFrom(holeType)) {
+                    continue;
+                }
+                if (!firstHoleObj) {
+                    firstHoleObj = obj;
+                }
+                if (targetDiamMm > 0.0) {
+                    const HoleCalloutInfo probe = extractHoleCalloutFromFeature(obj);
+                    if (std::abs(probe.diameterMm - targetDiamMm) < 0.25
+                        || (probe.hasCounterbore
+                            && std::abs(probe.counterboreDiameterMm - targetDiamMm) < 0.25)
+                        || (probe.hasCountersink
+                            && std::abs(probe.countersinkDiameterMm - targetDiamMm) < 0.25)) {
+                        matchedHoleObj = obj;
+                        break;
+                    }
+                }
+            }
+            if (matchedHoleObj) {
+                break;
+            }
+        }
+    }
+
+    if (const App::DocumentObject* holeObj = matchedHoleObj ? matchedHoleObj : (targetDiamMm <= 0.0 ? firstHoleObj : nullptr)) {
+        HoleCalloutInfo info = extractHoleCalloutFromFeature(holeObj);
+        if (uniqueSameRadiusCount > info.count) {
+            info.count = uniqueSameRadiusCount;
+            info.formattedCallout = formatHoleCalloutText(info);
+        }
+        return info;
+    }
+
+    // 3. Fallback: build callout directly from the clicked circular 2D edge
+    HoleCalloutInfo info;
+    info.throughAll = true;
+    if (targetDiamMm > 0.0) {
+        info.diameterMm = targetDiamMm;
+        info.count = std::max(1, uniqueSameRadiusCount);
     }
     else {
         info.diameterMm = 10.0;
@@ -1103,6 +1116,72 @@ HoleCalloutInfo DraftingTools::inspectViewForHoleCallout(
 
     info.formattedCallout = formatHoleCalloutText(info);
     return info;
+}
+
+bool DraftingTools::computeHoleCalloutAnchor(
+    const TechDraw::DrawViewPart* viewPart,
+    const std::string& subElementName,
+    double& originViewMmX,
+    double& originViewMmY,
+    double& bubbleViewMmX,
+    double& bubbleViewMmY
+)
+{
+    if (!viewPart) {
+        return false;
+    }
+
+    TechDraw::BaseGeomPtr targetGeom;
+    if (!subElementName.empty()) {
+        targetGeom = const_cast<TechDraw::DrawViewPart*>(viewPart)->getEdge(subElementName);
+    }
+    if (!targetGeom) {
+        for (const auto& geom : viewPart->getEdgeGeometry()) {
+            if (geom && geom->getHlrVisible()
+                && (geom->getGeomType() == TechDraw::GeomType::CIRCLE
+                    || geom->getGeomType() == TechDraw::GeomType::ARCOFCIRCLE)) {
+                targetGeom = geom;
+                break;
+            }
+        }
+    }
+
+    auto circleGeom = std::dynamic_pointer_cast<TechDraw::Circle>(targetGeom);
+    if (!circleGeom) {
+        return false;
+    }
+
+    // TechDraw projected edges have +Y downward; balloon view-local coordinates have +Y upward.
+    const double cx = circleGeom->center.x;
+    const double cy = -circleGeom->center.y;
+    const double r = std::max(0.5, circleGeom->radius);
+
+    // Point leader outward from view center (defaulting to upper-right 45 deg for centered holes)
+    double ux = (std::abs(cx) > 1e-2 || std::abs(cy) > 1e-2) ? cx : 1.0;
+    double uy = (std::abs(cx) > 1e-2 || std::abs(cy) > 1e-2) ? cy : 1.0;
+    const double len = std::hypot(ux, uy);
+    ux = (len > 1e-6) ? (ux / len) : 0.70710678;
+    uy = (len > 1e-6) ? (uy / len) : 0.70710678;
+
+    originViewMmX = cx + ux * r;
+    originViewMmY = cy + uy * r;
+
+    // Ensure the callout label lands clearly outside the view's projected outline
+    const double scale = std::max(0.05, viewPart->getScale());
+    const double halfW = (viewPart->getBoxX() / scale) * 0.5;
+    const double halfH = (viewPart->getBoxY() / scale) * 0.5;
+    double leaderLen = std::max(24.0, std::max(halfW, halfH) * 0.45);
+    if (std::abs(ux) > 1e-3 && halfW > 0.0) {
+        const double clearX = (halfW + 14.0 - std::abs(originViewMmX)) / std::abs(ux);
+        leaderLen = std::max(leaderLen, clearX);
+    }
+    if (std::abs(uy) > 1e-3 && halfH > 0.0) {
+        const double clearY = (halfH + 10.0 - std::abs(originViewMmY)) / std::abs(uy);
+        leaderLen = std::max(leaderLen, clearY);
+    }
+    bubbleViewMmX = originViewMmX + ux * leaderLen;
+    bubbleViewMmY = originViewMmY + uy * leaderLen;
+    return true;
 }
 
 TechDraw::DrawViewBalloon* DraftingTools::createHoleCalloutOnPage(
@@ -2277,6 +2356,130 @@ TechDraw::DrawComplexSection* DraftingTools::createSteppedSectionFrom2DPoints(
     page->addView(sec, false);
     sec->recomputeFeature();
     return sec;
+}
+
+DraftingTools::ProductionExportResult DraftingTools::exportProductionModelsAndBom(
+    TechDraw::DrawPage* page,
+    const std::string& outputDir,
+    const std::string& baseName,
+    bool exportStep,
+    bool exportStl,
+    bool exportBomCsv
+)
+{
+    ProductionExportResult result;
+    if (!page || !page->getDocument() || outputDir.empty()) {
+        result.warnings.emplace_back("Invalid drawing page or output directory.");
+        return result;
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(fs::path(outputDir), ec);
+    const std::string stem = baseName.empty() ? std::string(page->Label.getValue()) : baseName;
+    App::Document* doc = page->getDocument();
+
+    // Gather unique 3D source shapes referenced by views on this page
+    if (exportStep || exportStl) {
+        std::set<const App::DocumentObject*> seenSources;
+        TopoDS_Compound compound;
+        BRep_Builder builder;
+        builder.MakeCompound(compound);
+        int shapeCount = 0;
+
+        auto appendObjShape = [&](App::DocumentObject* obj) {
+            if (!obj || !seenSources.insert(obj).second) {
+                return;
+            }
+            const TopoDS_Shape sh = Part::Feature::getShape(
+                obj,
+                Part::ShapeOption::NeedSubElement | Part::ShapeOption::ResolveLink
+                    | Part::ShapeOption::Transform
+            );
+            if (!sh.IsNull()) {
+                builder.Add(compound, sh);
+                ++shapeCount;
+            }
+        };
+
+        for (App::DocumentObject* viewObj : page->Views.getValues()) {
+            if (auto* dvp = dynamic_cast<TechDraw::DrawViewPart*>(viewObj)) {
+                for (App::DocumentObject* src : dvp->getAllSources()) {
+                    appendObjShape(src);
+                }
+            }
+        }
+        if (shapeCount == 0) {
+            for (App::DocumentObject* obj : doc->getObjectsOfType(Part::Feature::getClassTypeId())) {
+                appendObjShape(obj);
+            }
+        }
+
+        if (shapeCount > 0) {
+            Part::TopoShape topo(compound);
+            if (exportStep) {
+                const std::string stepPath = (fs::path(outputDir) / (stem + ".step")).string();
+                try {
+                    topo.exportStep(stepPath.c_str());
+                    result.writtenFiles.push_back(stepPath);
+                }
+                catch (const std::exception& e) {
+                    result.warnings.push_back(std::string("STEP export failed: ") + e.what());
+                }
+            }
+            if (exportStl) {
+                const std::string stlPath = (fs::path(outputDir) / (stem + ".stl")).string();
+                try {
+                    topo.exportStl(stlPath.c_str(), 0.1);
+                    result.writtenFiles.push_back(stlPath);
+                }
+                catch (const std::exception& e) {
+                    result.warnings.push_back(std::string("STL export failed: ") + e.what());
+                }
+            }
+        }
+        else {
+            result.warnings.emplace_back("No 3D solid sources found for STEP/STL export.");
+        }
+    }
+
+    if (exportBomCsv) {
+        const std::string csvPath = (fs::path(outputDir) / (stem + "_BOM.csv")).string();
+        const auto rows = collectBomEntries(doc);
+        auto csvEscape = [](const std::string& val) {
+            if (val.find_first_of(",\"\n\r") == std::string::npos) {
+                return val;
+            }
+            std::string out = "\"";
+            for (char ch : val) {
+                if (ch == '"') {
+                    out += "\"\"";
+                }
+                else {
+                    out.push_back(ch);
+                }
+            }
+            out.push_back('"');
+            return out;
+        };
+
+        std::ofstream ofs(csvPath, std::ios::out | std::ios::trunc);
+        if (ofs.is_open()) {
+            ofs << "Item,Part Number,Quantity,Material,Description\n";
+            for (const auto& r : rows) {
+                ofs << csvEscape(r.itemNumber) << "," << csvEscape(r.partNumber) << ","
+                    << r.quantity << "," << csvEscape(r.material) << ","
+                    << csvEscape(r.description) << "\n";
+            }
+            ofs.close();
+            result.writtenFiles.push_back(csvPath);
+        }
+        else {
+            result.warnings.push_back("Could not open BOM CSV for writing: " + csvPath);
+        }
+    }
+
+    return result;
 }
 
 }  // namespace Drawing

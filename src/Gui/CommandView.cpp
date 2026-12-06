@@ -696,6 +696,14 @@ void StdCmdToggleClipPlane::activated(int iMsg)
     if (!doc) {
         return;
     }
+    if (auto* mw = getMainWindow()) {
+        if (auto* overlays = mw->viewportOverlayController();
+            overlays && overlays->isModernOverlaysEnabled()) {
+            if (overlays->toggleLiveSectionView()) {
+                return;
+            }
+        }
+    }
     garbageCollect();  // remove dead pointers
     if (!hasClipping(doc)) {
         auto view = qobject_cast<View3DInventor*>(getMainWindow()->activeWindow());
@@ -703,6 +711,75 @@ void StdCmdToggleClipPlane::activated(int iMsg)
             clippings.push_back(std::make_pair(doc, Gui::Dialog::Clipping::makeDockWidget(view, doc)));
         }
     }
+}
+
+//===========================================================================
+// Std_ToggleSelectionFilterBar
+//===========================================================================
+
+DEF_STD_CMD_A(StdCmdToggleSelectionFilterBar)
+
+StdCmdToggleSelectionFilterBar::StdCmdToggleSelectionFilterBar()
+    : Command("Std_ToggleSelectionFilterBar")
+{
+    sGroup = "Standard-View";
+    sMenuText = QT_TR_NOOP("Selection &Filter Bar");
+    sToolTipText = QT_TR_NOOP("Toggle 3D Selection Filter Bar (Faces, Edges, Vertices, Bodies)");
+    sWhatsThis = "Std_ToggleSelectionFilterBar";
+    sStatusTip = sToolTipText;
+    sPixmap = "edit-select-all";
+    sAccel = "Alt+F";
+    eType = Alter3DView;
+}
+
+void StdCmdToggleSelectionFilterBar::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    if (auto* mw = getMainWindow()) {
+        if (auto* overlays = mw->viewportOverlayController()) {
+            overlays->toggleSelectionFilterBar();
+        }
+    }
+}
+
+bool StdCmdToggleSelectionFilterBar::isActive()
+{
+    return qobject_cast<View3DInventor*>(getMainWindow()->activeWindow()) != nullptr;
+}
+
+//===========================================================================
+// Std_ToggleAppearancesPanel
+//===========================================================================
+
+DEF_STD_CMD_A(StdCmdToggleAppearancesPanel)
+
+StdCmdToggleAppearancesPanel::StdCmdToggleAppearancesPanel()
+    : Command("Std_ToggleAppearancesPanel")
+{
+    sGroup = "Standard-View";
+    sMenuText = QT_TR_NOOP("Appearances && Studio");
+    sToolTipText = QT_TR_NOOP(
+        "Toggle Quick Material Swatches, Face Paint Brush, and Studio Lighting Presets"
+    );
+    sWhatsThis = "Std_ToggleAppearancesPanel";
+    sStatusTip = sToolTipText;
+    sPixmap = "Std_SetAppearance";
+    eType = Alter3DView;
+}
+
+void StdCmdToggleAppearancesPanel::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    if (auto* mw = getMainWindow()) {
+        if (auto* overlays = mw->viewportOverlayController()) {
+            overlays->toggleAppearancesPanel();
+        }
+    }
+}
+
+bool StdCmdToggleAppearancesPanel::isActive()
+{
+    return qobject_cast<View3DInventor*>(getMainWindow()->activeWindow()) != nullptr;
 }
 
 bool StdCmdToggleClipPlane::isActive()
@@ -4374,6 +4451,8 @@ void CreateViewStdCommands()
     rcCmdMgr.addCommand(new StdOrthographicCamera());
     rcCmdMgr.addCommand(new StdPerspectiveCamera());
     rcCmdMgr.addCommand(new StdCmdToggleClipPlane());
+    rcCmdMgr.addCommand(new StdCmdToggleSelectionFilterBar());
+    rcCmdMgr.addCommand(new StdCmdToggleAppearancesPanel());
     rcCmdMgr.addCommand(new StdCmdDrawStyle());
     rcCmdMgr.addCommand(new StdCmdViewSaveCamera());
     rcCmdMgr.addCommand(new StdCmdViewRestoreCamera());

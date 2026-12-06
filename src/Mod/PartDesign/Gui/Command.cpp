@@ -1096,6 +1096,19 @@ void prepareProfileBased(
             }
         }
 
+        if (selection.size() == 1) {
+            App::DocumentObject* selObj = selection.front().getObject();
+            const bool autoAdoptLooseSketch = selObj && selObj->isDerivedFrom<Part::Part2DObject>()
+                && !PartDesign::Body::findBodyOf(selObj)
+                && App::GetApplication()
+                       .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/PartDesign")
+                       ->GetBool("AutoCreateBody", false);
+            if (autoAdoptLooseSketch) {
+                cmd->openCommand(QT_TRANSLATE_NOOP("Command", "Move sketch into Body"));
+                pcActiveBody->addObject(selObj);
+            }
+        }
+
         bool onlyAllowed = true;
         for (const auto& it : selection) {
             if (PartDesign::Body::findBodyOf(it.getObject())
@@ -1182,6 +1195,22 @@ void prepareProfileBased(
         != status.end();
 
     // TODO Clean this up (2015-10-20, Fat-Zer)
+    if (pcActiveBody && !bNoSketchWasSelected && extReference) {
+        // In Modern CAD mode, seamlessly adopt a loose sketch (not owned by any Body) into the
+        // active Body instead of interrupting Pad/Pocket/Revolution with a blocking copy dialog.
+        const bool autoAdoptLooseSketch
+            = !sketches.empty() && !PartDesign::Body::findBodyOf(sketches[0])
+            && App::GetApplication()
+                   .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/PartDesign")
+                   ->GetBool("AutoCreateBody", false);
+        if (autoAdoptLooseSketch) {
+            cmd->openCommand(QT_TRANSLATE_NOOP("Command", "Move sketch into Body"));
+            pcActiveBody->addObject(sketches[0]);
+            firstFreeSketch = sketches.begin();
+            extReference = false;
+        }
+    }
+
     if (pcActiveBody && !bNoSketchWasSelected && extReference) {
 
         // Hint: In an older version the function expected the body to be inside
@@ -2505,8 +2534,20 @@ void CmdPartDesignLinearPattern::activated(int iMsg)
                         << Gui::Command::getObjectCmd(pcActiveBody->getOrigin()->getY()) << ",[''])"
                 );
             }
-            FCMD_OBJ_CMD(Feat, "Length = 100");
-            FCMD_OBJ_CMD(Feat, "Occurrences = 2");
+            const bool defaultSpacing = App::GetApplication()
+                                            .GetParameterGroupByPath(
+                                                "User parameter:BaseApp/Preferences/Mod/PartDesign"
+                                            )
+                                            ->GetBool("PatternDefaultSpacing", false);
+            if (defaultSpacing) {
+                FCMD_OBJ_CMD(Feat, "Mode = 'Spacing'");
+                FCMD_OBJ_CMD(Feat, "Offset = 20");
+                FCMD_OBJ_CMD(Feat, "Occurrences = 3");
+            }
+            else {
+                FCMD_OBJ_CMD(Feat, "Length = 100");
+                FCMD_OBJ_CMD(Feat, "Occurrences = 2");
+            }
 
             finishTransformed(cmd, Feat);
         };

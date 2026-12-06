@@ -100,7 +100,10 @@
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopTools_ListOfListOfShape.hxx>
 
+#include <Inventor/nodes/SoOrthographicCamera.h>
 #include <Mod/Part/Gui/SoFCShapeObject.h>
+
+#include "SketchDiagnosticsPill.h"
 
 
 // clang-format off
@@ -892,6 +895,7 @@ void ViewProviderSketch::setSketchMode(SketchMode mode)
     if (Mode == STATUS_NONE && snapManager) {
         snapManager->clearSnapFeedback();
     }
+    updateDiagnosticsOverlay();
     Gui::Application::Instance->commandManager().testActive();
 }
 
@@ -3783,6 +3787,8 @@ void ViewProviderSketch::draw(bool temp /*=false*/, bool rebuildinformationoverl
         editCoinManager->updateColor(geolistfacade);
     }
 
+    updateDiagnosticsOverlay();
+
     Gui::MDIView* mdi = this->getActiveView();
     if (mdi && mdi->isDerivedFrom<Gui::View3DInventor>()) {
         static_cast<Gui::View3DInventor*>(mdi)->getViewer()->redraw();
@@ -4745,12 +4751,31 @@ void ViewProviderSketch::setEditViewer(Gui::View3DInventorViewer* viewer, int Mo
             }
         });
     }
+
+    if (diagnosticsPill) {
+        delete diagnosticsPill;
+    }
+    diagZoomIndex = 0;
+    diagnosticsPill = new SketchDiagnosticsPill(viewer);
+    QObject::connect(diagnosticsPill, &SketchDiagnosticsPill::zoomNextRequested, [this]() {
+        zoomToNextTopologyDefect();
+    });
+    QObject::connect(diagnosticsPill, &SketchDiagnosticsPill::fixGapsRequested, [this]() {
+        fixCloseableSketchGaps();
+    });
+    updateDiagnosticsOverlay();
 }
 
 void ViewProviderSketch::unsetEditViewer(Gui::View3DInventorViewer* viewer)
 {
     if (getEditingMode() != ViewProviderSketch::Default) {
         return PartGui::ViewProvider2DObject::unsetEditViewer(viewer);
+    }
+
+    if (diagnosticsPill) {
+        diagnosticsPill->hide();
+        delete diagnosticsPill;
+        diagnosticsPill = nullptr;
     }
 
     auto dataPtr = static_cast<VPRender*>(cameraSensor.getData());
@@ -4766,6 +4791,163 @@ void ViewProviderSketch::unsetEditViewer(Gui::View3DInventorViewer* viewer)
     blockContextMenu = false;
 
     QObject::disconnect(screenChangeConnection);
+}
+
+void ViewProviderSketch::updateDiagnosticsOverlay()
+{
+    if (!editCoinManager) {
+        return;
+    }
+    const bool suppressed = (Mode == STATUS_SKETCH_UseHandler || Mode == STATUS_SKETCH_Drag);
+    editCoinManager->setGapDiagnosticsSuppressed(suppressed);
+
+    if (!diagnosticsPill) {
+        return;
+    }
+    if (suppressed || !editCoinManager->isGapDiagnosticsEnabled()) {
+        diagnosticsPill->hide();
+        return;
+    }
+    const auto& diag = editCoinManager->lastTopologyDiagnostics();
+    diagnosticsPill->setDiagnostics(
+        static_cast<int>(diag.openEndpoints.size()),
+        static_cast<int>(diag.tJunctions.size()),
+        static_cast<int>(diag.closeableGaps.size())
+    );
+}
+
+void ViewProviderSketch::zoomToNextTopologyDefect()
+{
+    if (!editCoinManager || !isInEditMode()) {
+        return;
+    }
+    const auto& diag = editCoinManager->lastTopologyDiagnostics();
+    std::vector<Base::Vector2d> targets;
+    targets.reserve(diag.openEndpoints.size() + diag.tJunctions.size());
+    targets.insert(targets.end(), diag.openEndpoints.begin(), diag.openEndpoints.end());
+    targets.insert(targets.end(), diag.tJunctions.begin(), diag.tJunctions.end());
+    if (targets.empty()) {
+        return;
+    }
+
+    const Base::Vector2d pt2d = targets[diagZoomIndex % targets.size()];
+    ++diagZoomIndex;
+
+    auto* mdi = this->getActiveView();
+    if (!mdi || !mdi->isDerivedFrom<Gui::View3DInventor>()) {
+        return;
+    }
+    Gui::View3DInventorViewer* viewer = static_cast<Gui::View3DInventor*>(mdi)->getViewer();
+    if (!viewer) {
+        return;
+    }
+    SoCamera* camera = viewer->getSoRenderManager()->getCamera();
+    if (!camera) {
+        return;
+    }
+
+    const Base::Placement plm = getEditingPlacement();
+    Base::Vector3d worldPt;
+    plm.multVec(Base::Vector3d(pt2d.x, pt2d.y, 0.0), worldPt);
+    SbVec3f viewDir(0.0f, 0.0f, -1.0f);
+    camera->orientation.getValue().multVec(SbVec3f(0.0f, 0.0f, -1.0f), viewDir);
+    const SbVec3f targetVec(
+        static_cast<float>(worldPt.x),
+        static_cast<float>(worldPt.y),
+        static_cast<float>(worldPt.z)
+    );
+    camera->position.setValue(targetVec - viewDir * camera->focalDistance.getValue());
+    if (auto* ortho = dynamic_cast<SoOrthographicCamera*>(camera)) {
+        const float curH = ortho->height.getValue();
+        ortho->height.setValue(std::clamp(curH * 0.45f, 8.0f, 30.0f));
+    }
+    viewer->redraw();
+}
+
+void ViewProviderSketch::fixCloseableSketchGaps()
+{
+    if (!editCoinManager || !isInEditMode()) {
+        return;
+    }
+    Sketcher::SketchObject* sk = getSketchObject();
+    if (!sk || !sk->getDocument()) {
+        return;
+    }
+    const auto gaps = editCoinManager->lastTopologyDiagnostics().closeableGaps;
+    if (gaps.empty()) {
+        return;
+    }
+
+    struct EndpointRef
+    {
+        int geoId;
+        Sketcher::PointPos pos;
+        Base::Vector2d pt;
+    };
+    std::vector<EndpointRef> endpoints;
+    const auto& geoms = sk->getInternalGeometry();
+    for (int geoId = 0; geoId < static_cast<int>(geoms.size()); ++geoId) {
+        const Part::Geometry* geo = geoms[static_cast<std::size_t>(geoId)];
+        if (!geo || Sketcher::GeometryFacade::getConstruction(geo)
+            || !Sketcher::GeometryFacade::isInternalType(geo, Sketcher::InternalType::None)) {
+            continue;
+        }
+        if (geo->isDerivedFrom<Part::GeomTrimmedCurve>()) {
+            const Base::Vector3d s = sk->getPoint(geoId, Sketcher::PointPos::start);
+            const Base::Vector3d e = sk->getPoint(geoId, Sketcher::PointPos::end);
+            endpoints.push_back(EndpointRef {geoId, Sketcher::PointPos::start, Base::Vector2d(s.x, s.y)});
+            endpoints.push_back(EndpointRef {geoId, Sketcher::PointPos::end, Base::Vector2d(e.x, e.y)});
+        }
+    }
+
+    auto findMatchingEndpoint = [&](const Base::Vector2d& target, int excludeGeoId) -> int {
+        int bestIdx = -1;
+        double bestDist = 0.25;
+        for (std::size_t i = 0; i < endpoints.size(); ++i) {
+            if (endpoints[i].geoId == excludeGeoId) {
+                continue;
+            }
+            const double d = (endpoints[i].pt - target).Length();
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = static_cast<int>(i);
+            }
+        }
+        return bestIdx;
+    };
+
+    std::vector<Sketcher::Constraint*> toAdd;
+    for (const auto& gap : gaps) {
+        const int idx1 = findMatchingEndpoint(gap.p1, Sketcher::GeoEnum::GeoUndef);
+        if (idx1 < 0) {
+            continue;
+        }
+        const int idx2 = findMatchingEndpoint(gap.p2, endpoints[static_cast<std::size_t>(idx1)].geoId);
+        if (idx2 < 0) {
+            continue;
+        }
+        auto* c = new Sketcher::Constraint();
+        c->Type = Sketcher::Coincident;
+        c->First = endpoints[static_cast<std::size_t>(idx1)].geoId;
+        c->FirstPos = endpoints[static_cast<std::size_t>(idx1)].pos;
+        c->Second = endpoints[static_cast<std::size_t>(idx2)].geoId;
+        c->SecondPos = endpoints[static_cast<std::size_t>(idx2)].pos;
+        toAdd.push_back(c);
+    }
+
+    if (toAdd.empty()) {
+        return;
+    }
+
+    sk->getDocument()->openTransaction(QT_TRANSLATE_NOOP("Command", "Fix Open Sketch Gaps"));
+    sk->addConstraints(toAdd);
+    for (auto* c : toAdd) {
+        delete c;
+    }
+    sk->solve();
+    sk->getDocument()->commitTransaction();
+    sk->getDocument()->recomputeFeature(sk);
+    draw();
 }
 
 void ViewProviderSketch::camSensDeleteCB(void* data, SoSensor *s)

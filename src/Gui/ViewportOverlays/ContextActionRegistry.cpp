@@ -136,6 +136,7 @@ void ContextActionRegistry::registerDefaultRules()
             "PartDesign_Chamfer",
             "PartDesign_Draft",
             "PartDesign_Thickness",
+            "Part_SelectCoplanarFaces",
             "Std_IsolateSelection",
             "Std_ClarifySelection",
             "Std_ToggleVisibility",
@@ -150,6 +151,7 @@ void ContextActionRegistry::registerDefaultRules()
         .commands = {
             "PartDesign_Fillet",
             "PartDesign_Chamfer",
+            "Part_SelectLoop",
             "Part_DatumPlane",
             "Std_Measure",
             "Std_ClarifySelection",

@@ -30,6 +30,9 @@
 #include <string_view>
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRepFilletAPI_MakeChamfer.hxx>
+#include <BRepFilletAPI_MakeFillet.hxx>
 #include <BRep_Tool.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -40,11 +43,23 @@
 #include <gp_Pnt.hxx>
 #include <gp_Vec.hxx>
 
+#include <Inventor/nodes/SoAnnotation.h>
+#include <Inventor/nodes/SoCoordinate3.h>
+#include <Inventor/nodes/SoDrawStyle.h>
+#include <Inventor/nodes/SoGroup.h>
+#include <Inventor/nodes/SoLightModel.h>
+#include <Inventor/nodes/SoLineSet.h>
+#include <Inventor/nodes/SoMaterial.h>
+#include <Inventor/nodes/SoSeparator.h>
+
 #include <QAction>
 #include <QCheckBox>
+#include <QFrame>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QListWidgetItem>
 #include <QPushButton>
+#include <QVBoxLayout>
 
 #include <App/Application.h>
 #include <App/Document.h>
@@ -52,9 +67,14 @@
 #include <App/ElementNamingUtils.h>
 #include <App/Transactions.h>
 #include <Gui/Command.h>
+#include <Gui/MainWindow.h>
 #include <Gui/Selection/Selection.h>
 #include <Gui/Tools.h>
+#include <Gui/View3DInventor.h>
+#include <Gui/View3DInventorViewer.h>
 #include <Mod/PartDesign/App/Body.h>
+#include <Mod/PartDesign/App/FeatureChamfer.h>
+#include <Mod/PartDesign/App/FeatureFillet.h>
 #include <Mod/PartDesign/Gui/ReferenceSelection.h>
 
 #include "TaskDressUpParameters.h"
@@ -95,6 +115,7 @@ TaskDressUpParameters::TaskDressUpParameters(
 
 TaskDressUpParameters::~TaskDressUpParameters()
 {
+    clearFailingEdgeOverlay();
     // make sure to remove selection gate in all cases
     Gui::Selection().rmvSelectionGate();
 }
@@ -698,6 +719,75 @@ void TaskDressUpParameters::setupSolidWorksHelpers(QListWidget* parentList)
     row->addWidget(removeMissingButton);
 
     groupLayout()->addWidget(bar);
+
+    trackedListWidget = parentList;
+
+    safetyNetBanner = new QFrame(this);
+    safetyNetBanner->setObjectName(QStringLiteral("DressUpSafetyNetBanner"));
+    safetyNetBanner->setFrameShape(QFrame::StyledPanel);
+    safetyNetBanner->setStyleSheet(QStringLiteral(
+        "QFrame#DressUpSafetyNetBanner {"
+        "  background-color: rgba(254, 242, 242, 238);"
+        "  border: 1px solid rgba(239, 68, 68, 170);"
+        "  border-radius: 8px;"
+        "}"
+        "QFrame#DressUpSafetyNetBanner QLabel {"
+        "  color: #7f1d1d;"
+        "  font-size: 11px;"
+        "  font-weight: 600;"
+        "  background: transparent;"
+        "}"
+        "QFrame#DressUpSafetyNetBanner QPushButton {"
+        "  background-color: rgba(255, 255, 255, 235);"
+        "  color: #0f172a;"
+        "  border: 1px solid rgba(148, 163, 184, 180);"
+        "  border-radius: 5px;"
+        "  padding: 2px 8px;"
+        "  font-size: 11px;"
+        "  font-weight: 600;"
+        "}"
+        "QFrame#DressUpSafetyNetBanner QPushButton:hover {"
+        "  background-color: #dbeafe;"
+        "  border-color: #3b82f6;"
+        "}"
+        "QFrame#DressUpSafetyNetBanner QPushButton#safetyNetUseMaxBtn {"
+        "  background-color: #2563eb;"
+        "  color: #ffffff;"
+        "  border-color: #1d4ed8;"
+        "}"
+    ));
+    auto* bannerLayout = new QVBoxLayout(safetyNetBanner);
+    bannerLayout->setContentsMargins(8, 6, 8, 6);
+    bannerLayout->setSpacing(4);
+
+    safetyNetLabel = new QLabel(safetyNetBanner);
+    safetyNetLabel->setObjectName(QStringLiteral("safetyNetLabel"));
+    safetyNetLabel->setWordWrap(true);
+    bannerLayout->addWidget(safetyNetLabel);
+
+    auto* btnRow = new QHBoxLayout();
+    btnRow->setContentsMargins(0, 0, 0, 0);
+    btnRow->setSpacing(6);
+
+    safetyNetUseMaxBtn = new QPushButton(tr("Use Max Size"), safetyNetBanner);
+    safetyNetUseMaxBtn->setObjectName(QStringLiteral("safetyNetUseMaxBtn"));
+    connect(safetyNetUseMaxBtn, &QPushButton::clicked, this, [this]() {
+        if (lastSuggestedMaxSize > 0.0) {
+            applySuggestedSize(lastSuggestedMaxSize);
+        }
+    });
+    btnRow->addWidget(safetyNetUseMaxBtn);
+
+    safetyNetDropBtn = new QPushButton(tr("Drop Failing Edge"), safetyNetBanner);
+    safetyNetDropBtn->setObjectName(QStringLiteral("safetyNetDropBtn"));
+    connect(safetyNetDropBtn, &QPushButton::clicked, this, [this]() { dropFailingEdges(); });
+    btnRow->addWidget(safetyNetDropBtn);
+    btnRow->addStretch(1);
+    bannerLayout->addLayout(btnRow);
+
+    safetyNetBanner->hide();
+    groupLayout()->addWidget(safetyNetBanner);
+
     highlightMissingReferences(parentList);
 }
 
@@ -964,6 +1054,444 @@ void TaskDressUpParameters::hideOnError()
 {
     App::DocumentObject* dressup = DressUpView->getObject();
     DressUpView->setErrorState(dressup->isError());
+    updateSafetyNetBanner();
+}
+
+namespace
+{
+
+bool testDressUpEdgesOCCT(
+    const TopoDS_Shape& baseShape,
+    const TopTools_IndexedMapOfShape& edgeMap,
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeToFaces,
+    const std::vector<int>& edgeIndices,
+    double size,
+    bool isChamfer
+)
+{
+    if (baseShape.IsNull() || edgeIndices.empty() || size <= 1e-4) {
+        return false;
+    }
+    try {
+        if (isChamfer) {
+            BRepFilletAPI_MakeChamfer mkChamfer(baseShape);
+            int added = 0;
+            for (int idx : edgeIndices) {
+                if (idx < 1 || idx > edgeMap.Extent()) {
+                    continue;
+                }
+                const TopoDS_Edge& edge = TopoDS::Edge(edgeMap.FindKey(idx));
+                if (edgeToFaces.Contains(edge) && !edgeToFaces.FindFromKey(edge).IsEmpty()) {
+                    const TopoDS_Face& face = TopoDS::Face(edgeToFaces.FindFromKey(edge).First());
+                    mkChamfer.Add(size, size, edge, face);
+                    ++added;
+                }
+            }
+            if (added == 0) {
+                return false;
+            }
+            mkChamfer.Build();
+            if (!mkChamfer.IsDone()) {
+                return false;
+            }
+            const TopoDS_Shape res = mkChamfer.Shape();
+            return !res.IsNull() && BRepCheck_Analyzer(res, false).IsValid();
+        }
+        else {
+            BRepFilletAPI_MakeFillet mkFillet(baseShape);
+            int added = 0;
+            for (int idx : edgeIndices) {
+                if (idx < 1 || idx > edgeMap.Extent()) {
+                    continue;
+                }
+                mkFillet.Add(size, TopoDS::Edge(edgeMap.FindKey(idx)));
+                ++added;
+            }
+            if (added == 0) {
+                return false;
+            }
+            mkFillet.Build();
+            if (!mkFillet.IsDone()) {
+                return false;
+            }
+            const TopoDS_Shape res = mkFillet.Shape();
+            return !res.IsNull() && BRepCheck_Analyzer(res, false).IsValid();
+        }
+    }
+    catch (...) {
+        return false;
+    }
+}
+
+}  // namespace
+
+TaskDressUpParameters::SafetyNetResult TaskDressUpParameters::probeDressUpSafetyNet(
+    const TopoDS_Shape& baseShape,
+    const std::vector<std::string>& edgeNames,
+    double requestedSize,
+    bool isChamfer
+)
+{
+    SafetyNetResult result;
+    result.requestedSize = requestedSize;
+    if (baseShape.IsNull() || edgeNames.empty() || requestedSize <= 1e-4) {
+        return result;
+    }
+
+    TopTools_IndexedMapOfShape edgeMap;
+    TopExp::MapShapes(baseShape, TopAbs_EDGE, edgeMap);
+    TopTools_IndexedDataMapOfShapeListOfShape edgeToFaces;
+    if (isChamfer) {
+        TopExp::MapShapesAndAncestors(baseShape, TopAbs_EDGE, TopAbs_FACE, edgeToFaces);
+    }
+
+    std::vector<int> edgeIndices;
+    std::vector<std::string> validEdgeNames;
+    for (const std::string& sub : edgeNames) {
+        const auto dot = sub.rfind('.');
+        const std::string leaf = (dot != std::string::npos) ? sub.substr(dot + 1) : sub;
+        if (!leaf.starts_with("Edge")) {
+            continue;
+        }
+        try {
+            const int idx = std::stoi(leaf.substr(4));
+            if (idx >= 1 && idx <= edgeMap.Extent()) {
+                edgeIndices.push_back(idx);
+                validEdgeNames.push_back(sub);
+            }
+        }
+        catch (...) {
+        }
+    }
+    if (edgeIndices.empty()) {
+        return result;
+    }
+
+    if (testDressUpEdgesOCCT(baseShape, edgeMap, edgeToFaces, edgeIndices, requestedSize, isChamfer)) {
+        result.failed = false;
+        result.maxValidSize = requestedSize;
+        return result;
+    }
+
+    result.failed = true;
+
+    // Step 1: Isolate failing edge(s) for manageable selection sizes (<= 24 edges)
+    if (edgeIndices.size() == 1) {
+        result.failingEdges.push_back(validEdgeNames.front());
+    }
+    else if (edgeIndices.size() <= 24) {
+        for (std::size_t i = 0; i < edgeIndices.size(); ++i) {
+            if (!testDressUpEdgesOCCT(
+                    baseShape,
+                    edgeMap,
+                    edgeToFaces,
+                    {edgeIndices[i]},
+                    requestedSize,
+                    isChamfer
+                )) {
+                result.failingEdges.push_back(validEdgeNames[i]);
+            }
+        }
+        // If every edge succeeds individually, check leave-one-out to spot conflicting pair
+        if (result.failingEdges.empty() && edgeIndices.size() <= 12) {
+            for (std::size_t i = 0; i < edgeIndices.size(); ++i) {
+                std::vector<int> subset;
+                subset.reserve(edgeIndices.size() - 1);
+                for (std::size_t j = 0; j < edgeIndices.size(); ++j) {
+                    if (j != i) {
+                        subset.push_back(edgeIndices[j]);
+                    }
+                }
+                if (testDressUpEdgesOCCT(
+                        baseShape,
+                        edgeMap,
+                        edgeToFaces,
+                        subset,
+                        requestedSize,
+                        isChamfer
+                    )) {
+                    result.failingEdges.push_back(validEdgeNames[i]);
+                    break;
+                }
+            }
+        }
+    }
+
+    // Step 2: Bounded binary search (<= 8 probes) for max valid radius/size across all selected edges
+    double lo = 0.0;
+    double hi = requestedSize;
+    constexpr double kMinProbe = 0.05;
+    if (testDressUpEdgesOCCT(baseShape, edgeMap, edgeToFaces, edgeIndices, kMinProbe, isChamfer)) {
+        lo = kMinProbe;
+        for (int iter = 0; iter < 8; ++iter) {
+            const double mid = 0.5 * (lo + hi);
+            if (testDressUpEdgesOCCT(baseShape, edgeMap, edgeToFaces, edgeIndices, mid, isChamfer)) {
+                lo = mid;
+            }
+            else {
+                hi = mid;
+            }
+        }
+        // Round down slightly (2% safety margin) to 0.05 mm precision so OCCT succeeds reliably
+        const double safe = std::floor((lo * 0.98) * 20.0) / 20.0;
+        result.maxValidSize = std::max(kMinProbe, safe);
+    }
+
+    return result;
+}
+
+void TaskDressUpParameters::updateSafetyNetBanner()
+{
+    if (!safetyNetBanner || DressUpView.expired()) {
+        return;
+    }
+
+    auto* dressup = DressUpView->getObject<PartDesign::DressUp>();
+    if (!dressup || !dressup->isError()) {
+        safetyNetBanner->hide();
+        lastSuggestedMaxSize = 0.0;
+        lastFailingEdges.clear();
+        clearFailingEdgeOverlay();
+        if (trackedListWidget) {
+            highlightMissingReferences(trackedListWidget);
+        }
+        return;
+    }
+
+    bool isChamfer = false;
+    double reqSize = 0.0;
+    if (auto* fillet = dynamic_cast<PartDesign::Fillet*>(dressup)) {
+        isChamfer = false;
+        reqSize = fillet->Radius.getValue();
+    }
+    else if (auto* chamfer = dynamic_cast<PartDesign::Chamfer*>(dressup)) {
+        isChamfer = true;
+        reqSize = chamfer->Size.getValue();
+    }
+    else {
+        safetyNetBanner->hide();
+        clearFailingEdgeOverlay();
+        return;
+    }
+
+    Part::Feature* baseFeat = getBase();
+    if (!baseFeat) {
+        safetyNetBanner->hide();
+        clearFailingEdgeOverlay();
+        return;
+    }
+
+    const TopoDS_Shape baseShape = baseFeat->Shape.getValue();
+    const std::vector<std::string> refs = dressup->Base.getSubValues();
+    const SafetyNetResult probe = probeDressUpSafetyNet(baseShape, refs, reqSize, isChamfer);
+    if (!probe.failed) {
+        safetyNetBanner->hide();
+        clearFailingEdgeOverlay();
+        return;
+    }
+
+    lastSuggestedMaxSize = probe.maxValidSize;
+    lastFailingEdges = probe.failingEdges;
+
+    const QString kind = isChamfer ? tr("Chamfer") : tr("Radius");
+    QString edgeDesc;
+    if (!probe.failingEdges.empty()) {
+        edgeDesc = QString::fromStdString(probe.failingEdges.front());
+        if (probe.failingEdges.size() > 1) {
+            edgeDesc += tr(" (+%1 more)").arg(probe.failingEdges.size() - 1);
+        }
+    }
+
+    QString msg;
+    if (!edgeDesc.isEmpty() && probe.maxValidSize > 0.0) {
+        msg = tr("%1 %2 mm fails on %3 (max %4 mm)")
+                  .arg(kind)
+                  .arg(reqSize, 0, 'f', 2)
+                  .arg(edgeDesc)
+                  .arg(probe.maxValidSize, 0, 'f', 2);
+    }
+    else if (probe.maxValidSize > 0.0) {
+        msg = tr("%1 %2 mm exceeds geometry limit (max %3 mm)")
+                  .arg(kind)
+                  .arg(reqSize, 0, 'f', 2)
+                  .arg(probe.maxValidSize, 0, 'f', 2);
+    }
+    else if (!edgeDesc.isEmpty()) {
+        msg = tr("%1 %2 mm failed on %3").arg(kind).arg(reqSize, 0, 'f', 2).arg(edgeDesc);
+    }
+    else {
+        msg = tr("%1 %2 mm could not be built on the selected edges")
+                  .arg(kind)
+                  .arg(reqSize, 0, 'f', 2);
+    }
+
+    safetyNetLabel->setText(msg);
+    safetyNetUseMaxBtn->setVisible(probe.maxValidSize > 0.0);
+    if (probe.maxValidSize > 0.0) {
+        safetyNetUseMaxBtn->setText(tr("Use %1 mm").arg(probe.maxValidSize, 0, 'f', 2));
+    }
+    const bool canDrop = !probe.failingEdges.empty() && refs.size() > probe.failingEdges.size();
+    safetyNetDropBtn->setVisible(canDrop);
+    if (canDrop) {
+        safetyNetDropBtn->setText(
+            tr("Drop %1").arg(QString::fromStdString(probe.failingEdges.front()))
+        );
+    }
+    safetyNetBanner->show();
+
+    // Highlight failing edges in list widget and 3D scene
+    if (trackedListWidget) {
+        const std::set<std::string> failSet(probe.failingEdges.begin(), probe.failingEdges.end());
+        for (int i = 0; i < trackedListWidget->count(); ++i) {
+            if (QListWidgetItem* item = trackedListWidget->item(i)) {
+                if (failSet.contains(item->text().toStdString())) {
+                    item->setForeground(QColor(220, 38, 38));
+                    item->setBackground(QColor(254, 226, 226));
+                    item->setToolTip(tr("Failing edge at requested size"));
+                }
+                else {
+                    item->setData(Qt::BackgroundRole, QVariant());
+                }
+            }
+        }
+    }
+
+    highlightFailingEdgesIn3D(baseShape, probe.failingEdges);
+}
+
+void TaskDressUpParameters::highlightFailingEdgesIn3D(
+    const TopoDS_Shape& baseShape,
+    const std::vector<std::string>& failingEdges
+)
+{
+    clearFailingEdgeOverlay();
+    if (baseShape.IsNull() || failingEdges.empty()) {
+        return;
+    }
+
+    auto* view = qobject_cast<Gui::View3DInventor*>(Gui::getMainWindow()->activeWindow());
+    if (!view || !view->getViewer()) {
+        return;
+    }
+    auto* sceneRoot = dynamic_cast<SoGroup*>(view->getViewer()->getSceneGraph());
+    if (!sceneRoot) {
+        return;
+    }
+
+    TopTools_IndexedMapOfShape edgeMap;
+    TopExp::MapShapes(baseShape, TopAbs_EDGE, edgeMap);
+
+    std::vector<SbVec3f> pts;
+    std::vector<int32_t> counts;
+    for (const std::string& sub : failingEdges) {
+        const auto dot = sub.rfind('.');
+        const std::string leaf = (dot != std::string::npos) ? sub.substr(dot + 1) : sub;
+        if (!leaf.starts_with("Edge")) {
+            continue;
+        }
+        int idx = 0;
+        try {
+            idx = std::stoi(leaf.substr(4));
+        }
+        catch (...) {
+            continue;
+        }
+        if (idx < 1 || idx > edgeMap.Extent()) {
+            continue;
+        }
+        BRepAdaptor_Curve curve(TopoDS::Edge(edgeMap.FindKey(idx)));
+        const double u0 = curve.FirstParameter();
+        const double u1 = curve.LastParameter();
+        if (!std::isfinite(u0) || !std::isfinite(u1) || u1 <= u0) {
+            continue;
+        }
+        constexpr int kSteps = 24;
+        for (int s = 0; s <= kSteps; ++s) {
+            const double u = u0 + (u1 - u0) * static_cast<double>(s) / static_cast<double>(kSteps);
+            const gp_Pnt p = curve.Value(u);
+            pts.emplace_back(
+                static_cast<float>(p.X()),
+                static_cast<float>(p.Y()),
+                static_cast<float>(p.Z())
+            );
+        }
+        counts.push_back(kSteps + 1);
+    }
+
+    if (pts.empty() || counts.empty()) {
+        return;
+    }
+
+    failingEdgeOverlay = new SoSeparator();
+    failingEdgeOverlay->ref();
+    auto* anno = new SoAnnotation();
+    auto* light = new SoLightModel();
+    light->model.setValue(SoLightModel::BASE_COLOR);
+    anno->addChild(light);
+    auto* style = new SoDrawStyle();
+    style->lineWidth.setValue(5.0f);
+    anno->addChild(style);
+    auto* mat = new SoMaterial();
+    mat->diffuseColor.setValue(SbColor(0.95f, 0.12f, 0.12f));
+    anno->addChild(mat);
+    auto* coords = new SoCoordinate3();
+    coords->point.setValues(0, static_cast<int>(pts.size()), pts.data());
+    anno->addChild(coords);
+    auto* lines = new SoLineSet();
+    lines->numVertices.setValues(0, static_cast<int>(counts.size()), counts.data());
+    anno->addChild(lines);
+    failingEdgeOverlay->addChild(anno);
+
+    failingEdgeHost = sceneRoot;
+    failingEdgeHost->ref();
+    failingEdgeHost->addChild(failingEdgeOverlay);
+}
+
+void TaskDressUpParameters::clearFailingEdgeOverlay()
+{
+    if (failingEdgeHost && failingEdgeOverlay
+        && failingEdgeHost->findChild(failingEdgeOverlay) >= 0) {
+        failingEdgeHost->removeChild(failingEdgeOverlay);
+    }
+    if (failingEdgeHost) {
+        failingEdgeHost->unref();
+        failingEdgeHost = nullptr;
+    }
+    if (failingEdgeOverlay) {
+        failingEdgeOverlay->unref();
+        failingEdgeOverlay = nullptr;
+    }
+}
+
+void TaskDressUpParameters::dropFailingEdges()
+{
+    if (DressUpView.expired() || lastFailingEdges.empty()) {
+        return;
+    }
+    auto* pcDressUp = DressUpView->getObject<PartDesign::DressUp>();
+    if (!pcDressUp) {
+        return;
+    }
+
+    const std::set<std::string> failSet(lastFailingEdges.begin(), lastFailingEdges.end());
+    std::vector<std::string> refs = pcDressUp->Base.getSubValues();
+    std::erase_if(refs, [&](const std::string& r) { return failSet.contains(r); });
+    if (refs.empty()) {
+        return;
+    }
+
+    if (trackedListWidget) {
+        QSignalBlocker block(trackedListWidget);
+        for (int i = trackedListWidget->count() - 1; i >= 0; --i) {
+            if (QListWidgetItem* item = trackedListWidget->item(i)) {
+                if (failSet.contains(item->text().toStdString())) {
+                    delete trackedListWidget->takeItem(i);
+                }
+            }
+        }
+    }
+
+    updateFeature(pcDressUp, refs);
 }
 
 ViewProviderDressUp* TaskDressUpParameters::getDressUpView() const

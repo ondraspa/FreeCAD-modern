@@ -28,6 +28,7 @@
 #include <Inventor/sensors/SoNodeSensor.h>
 #include <QCoreApplication>
 #include <QMetaObject>
+#include <QPointer>
 #include <fastsignals/signal.h>
 #include <memory>
 
@@ -1098,6 +1099,13 @@ private:
 
     SoNodeSensor cameraSensor;
     int viewOrientationFactor;  // stores if sketch viewed from front or back
+
+    void updateDiagnosticsOverlay();
+    void zoomToNextTopologyDefect();
+    void fixCloseableSketchGaps();
+
+    QPointer<class SketchDiagnosticsPill> diagnosticsPill;
+    std::size_t diagZoomIndex = 0;
 
     bool blockContextMenu;
     std::stringstream sketchBackup;

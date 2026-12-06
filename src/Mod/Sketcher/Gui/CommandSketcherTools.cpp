@@ -59,6 +59,8 @@
 
 
 #include "DrawSketchHandlerTranslate.h"
+#include "DrawSketchHandlerLinearPattern.h"
+#include "DrawSketchHandlerCircularPattern.h"
 #include "DrawSketchHandlerOffset.h"
 #include "DrawSketchHandlerRotate.h"
 #include "DrawSketchHandlerScale.h"
@@ -2605,6 +2607,116 @@ bool CmdSketcherTranslate::isActive()
     return isCommandNeedingGeometryActive(getActiveGuiDocument());
 }
 
+// ======================================================================================
+// Interactive Sketch Linear Pattern (Phase 7.3)
+// ======================================================================================
+
+DEF_STD_CMD_A(CmdSketcherLinearPattern)
+
+CmdSketcherLinearPattern::CmdSketcherLinearPattern()
+    : Command("Sketcher_LinearPattern")
+{
+    sAppModule = "Sketcher";
+    sGroup = "Sketcher";
+    sMenuText = QT_TR_NOOP("Linear Pattern");
+    sToolTipText = QT_TR_NOOP(
+        "Creates an interactive linear pattern of selected sketch geometry with live preview"
+    );
+    sWhatsThis = "Sketcher_LinearPattern";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_RectangularArray";
+    eType = ForEdit;
+}
+
+void CmdSketcherLinearPattern::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    std::vector<int> listOfGeoIds = getListOfSelectedGeoIds(true);
+    if (listOfGeoIds.empty()) {
+        Gui::Document* doc = getActiveGuiDocument();
+        if (auto* vp = doc ? dynamic_cast<SketcherGui::ViewProviderSketch*>(doc->getInEdit())
+                           : nullptr) {
+            if (auto* sk = vp->getSketchObject()) {
+                const int count = sk->getHighestCurveIndex() + 1;
+                for (int i = 0; i < count && listOfGeoIds.size() < 64; ++i) {
+                    const Part::Geometry* g = sk->getGeometry(i);
+                    if (g && !Sketcher::GeometryFacade::getConstruction(g)
+                        && Sketcher::GeometryFacade::isInternalType(g, Sketcher::InternalType::None)) {
+                        listOfGeoIds.push_back(i);
+                    }
+                }
+            }
+        }
+    }
+    if (!listOfGeoIds.empty()) {
+        ActivateHandler(
+            getActiveGuiDocument(),
+            std::make_unique<DrawSketchHandlerLinearPattern>(listOfGeoIds)
+        );
+    }
+    getSelection().clearSelection();
+}
+
+bool CmdSketcherLinearPattern::isActive()
+{
+    return isCommandNeedingGeometryActive(getActiveGuiDocument());
+}
+
+// ======================================================================================
+// Interactive Sketch Circular Pattern (Phase 7.3)
+// ======================================================================================
+
+DEF_STD_CMD_A(CmdSketcherCircularPattern)
+
+CmdSketcherCircularPattern::CmdSketcherCircularPattern()
+    : Command("Sketcher_CircularPattern")
+{
+    sAppModule = "Sketcher";
+    sGroup = "Sketcher";
+    sMenuText = QT_TR_NOOP("Circular Pattern");
+    sToolTipText = QT_TR_NOOP(
+        "Creates an interactive circular (polar) pattern of selected sketch geometry with live preview"
+    );
+    sWhatsThis = "Sketcher_CircularPattern";
+    sStatusTip = sToolTipText;
+    sPixmap = "Sketcher_Rotate";
+    eType = ForEdit;
+}
+
+void CmdSketcherCircularPattern::activated(int iMsg)
+{
+    Q_UNUSED(iMsg);
+    std::vector<int> listOfGeoIds = getListOfSelectedGeoIds(true);
+    if (listOfGeoIds.empty()) {
+        Gui::Document* doc = getActiveGuiDocument();
+        if (auto* vp = doc ? dynamic_cast<SketcherGui::ViewProviderSketch*>(doc->getInEdit())
+                           : nullptr) {
+            if (auto* sk = vp->getSketchObject()) {
+                const int count = sk->getHighestCurveIndex() + 1;
+                for (int i = 0; i < count && listOfGeoIds.size() < 64; ++i) {
+                    const Part::Geometry* g = sk->getGeometry(i);
+                    if (g && !Sketcher::GeometryFacade::getConstruction(g)
+                        && Sketcher::GeometryFacade::isInternalType(g, Sketcher::InternalType::None)) {
+                        listOfGeoIds.push_back(i);
+                    }
+                }
+            }
+        }
+    }
+    if (!listOfGeoIds.empty()) {
+        ActivateHandler(
+            getActiveGuiDocument(),
+            std::make_unique<DrawSketchHandlerCircularPattern>(listOfGeoIds)
+        );
+    }
+    getSelection().clearSelection();
+}
+
+bool CmdSketcherCircularPattern::isActive()
+{
+    return isCommandNeedingGeometryActive(getActiveGuiDocument());
+}
+
 void CreateSketcherCommandsConstraintAccel()
 {
     Gui::CommandManager& rcCmdMgr = Gui::Application::Instance->commandManager();
@@ -2621,6 +2733,8 @@ void CreateSketcherCommandsConstraintAccel()
     rcCmdMgr.addCommand(new CmdSketcherSelectElementsWithDoFs());
     rcCmdMgr.addCommand(new CmdSketcherRestoreInternalAlignmentGeometry());
     rcCmdMgr.addCommand(new CmdSketcherTranslate());
+    rcCmdMgr.addCommand(new CmdSketcherLinearPattern());
+    rcCmdMgr.addCommand(new CmdSketcherCircularPattern());
     rcCmdMgr.addCommand(new CmdSketcherOffset());
     rcCmdMgr.addCommand(new CmdSketcherRotate());
     rcCmdMgr.addCommand(new CmdSketcherScale());

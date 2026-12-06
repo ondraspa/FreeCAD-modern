@@ -73,6 +73,7 @@ public:
 Q_SIGNALS:
     void valueCopied(const QString& value);
     void openMeasureRequested();
+    void openMassPropertiesRequested();
 
 private Q_SLOTS:
     void onToggleExpanded();
