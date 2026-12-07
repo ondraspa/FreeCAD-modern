@@ -35,7 +35,7 @@ set(Assembly_Scripts
     CommandCreateSimulation.py
     CommandCreateSnapshot.py
     CommandExportASMT.py
-    TestAssemblyWorkbench.py
+    TestAssemblyApp.py
     JointObject.py
     Preferences.py
     AssemblyImport.py
@@ -44,7 +44,7 @@ set(Assembly_Scripts
 )
 
 if(BUILD_GUI)
-    list (APPEND Assembly_Scripts InitGui.py)
+    list (APPEND Assembly_Scripts InitGui.py TestAssemblyGui.py)
 endif(BUILD_GUI)
 
 INSTALL(

@@ -132,7 +132,8 @@ For manual CMake builds without Pixi, see the upstream [Developers Handbook – 
 [Documentation](https://wiki.freecad.org) •
 [Forum](https://forum.freecad.org/) •
 [Upstream Git repository](https://github.com/FreeCAD/FreeCAD) •
-[Developers Handbook](https://freecad.github.io/DevelopersHandbook/)
+[Developers Handbook](https://www.freecad.org/dev) •
+[Blog](https://www.freecad.org/news/)
 
 ### Contributing
 
@@ -140,8 +141,6 @@ Read the [contribution process](CONTRIBUTING.md) and the [contributor guidelines
 
 ---
 
-<p>Upstream FreeCAD receives infrastructure support from
-  <a href="https://www.digitalocean.com/">
-    <img src="https://opensource.nyc3.cdn.digitaloceanspaces.com/attribution/assets/SVG/DO_Logo_horizontal_blue.svg" width="91px">
-  </a> and <a href="https://www.kipro-pcb.com/">KiCad Services Corp.</a>
+<p>Upstream FreeCAD receives generous infrastructure support from
+  <a href="https://www.kipro-pcb.com/">KiCad Services Corp.</a>
 </p>

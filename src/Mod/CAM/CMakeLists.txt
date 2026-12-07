@@ -99,7 +99,6 @@ SET(PathPythonMain_SRCS
 
 SET(PathPythonMainGui_SRCS
     Path/Main/Gui/__init__.py
-    Path/Main/Gui/Camotics.py
     Path/Main/Gui/Editor.py
     Path/Main/Gui/Fixture.py
     Path/Main/Gui/Inspect.py
@@ -245,7 +244,6 @@ SET(PathPythonToolsToolBitModels_SRCS
 
 SET(PathPythonToolsToolBitSerializers_SRCS
     Path/Tool/toolbit/serializers/__init__.py
-    Path/Tool/toolbit/serializers/camotics.py
     Path/Tool/toolbit/serializers/fctb.py
     Path/Tool/toolbit/serializers/yaml.py
 )
@@ -270,6 +268,12 @@ SET(PathPythonToolsLibrary_SRCS
     Path/Tool/library/util.py
 )
 
+SET(PathPythonToolsHolder_SRCS
+    Path/Tool/holder/__init__.py
+    Path/Tool/holder/models.py
+    Path/Tool/holder/sketch.py
+)
+
 SET(PathPythonToolsLibraryModels_SRCS
     Path/Tool/library/models/__init__.py
     Path/Tool/library/models/library.py
@@ -278,7 +282,6 @@ SET(PathPythonToolsLibraryModels_SRCS
 SET(PathPythonToolsLibrarySerializers_SRCS
     Path/Tool/library/serializers/__init__.py
     Path/Tool/library/serializers/fctl.py
-    Path/Tool/library/serializers/camotics.py
     Path/Tool/library/serializers/linuxcnc.py
 )
 
@@ -535,6 +538,11 @@ SET(Tools_Bit_SRCS
     Tools/Bit/slittingsaw.fctb
 )
 
+FILE(GLOB Tools_ToolHolder_SRCS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tools/ToolHolder/*.fcholder"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Tools/ToolHolder/*.FCStd"
+)
+
 SET(Tools_Library_SRCS
     Tools/Library/Default.fctl
 )
@@ -678,6 +686,7 @@ SET(Tests_SRCS
     CAMTests/TestPathToolAssetStore.py
     CAMTests/TestPathToolAssetManager.py
     CAMTests/TestPathToolBit.py
+    CAMTests/TestPathToolHolder.py
     CAMTests/TestPathToolBitSerializer.py
     CAMTests/TestPathToolBitBrowserWidget.py
     CAMTests/TestPathToolBitEditorWidget.py
@@ -815,6 +824,7 @@ SET(all_files
     ${PathPythonToolsToolBitSerializers_SRCS}
     ${PathPythonToolsToolBitUi_SRCS}
     ${PathPythonToolsLibrary_SRCS}
+    ${PathPythonToolsHolder_SRCS}
     ${PathPythonToolsLibraryModels_SRCS}
     ${PathPythonToolsLibrarySerializers_SRCS}
     ${PathPythonToolsLibraryUi_SRCS}
@@ -824,6 +834,7 @@ SET(all_files
     ${PathPythonGui_SRCS}
     ${Tools_SRCS}
     ${Tools_Bit_SRCS}
+    ${Tools_ToolHolder_SRCS}
     ${Tools_Library_SRCS}
     ${Tools_Shape_SRCS}
     ${Path_Images}
@@ -1090,6 +1101,13 @@ INSTALL(
 
 INSTALL(
     FILES
+        ${PathPythonToolsHolder_SRCS}
+    DESTINATION
+        Mod/CAM/Path/Tool/holder
+)
+
+INSTALL(
+    FILES
         ${PathPythonToolsLibraryModels_SRCS}
     DESTINATION
         Mod/CAM/Path/Tool/library/models
@@ -1185,6 +1203,13 @@ INSTALL(
         ${Tools_Bit_SRCS}
     DESTINATION
         Mod/CAM/Tools/Bit
+)
+
+INSTALL(
+    FILES
+        ${Tools_ToolHolder_SRCS}
+    DESTINATION
+        Mod/CAM/Tools/ToolHolder
 )
 
 INSTALL(
