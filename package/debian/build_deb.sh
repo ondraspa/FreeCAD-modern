@@ -476,7 +476,7 @@ Installed-Size: ${INSTALLED_KB}
 Maintainer: FreeCAD-modern Contributors <https://github.com/ondraspa/FreeCAD-modern>
 Homepage: https://github.com/ondraspa/FreeCAD-modern
 Depends: libc6 (>= 2.35), libgl1, libegl1, libdrm2, libx11-6, libxcb1, libxkbcommon0, libfontconfig1, libdbus-1-3, desktop-file-utils, shared-mime-info
-Recommends: xdg-desktop-portal
+Recommends: xdg-desktop-portal, openfoam
 Description: Modern UX fork of FreeCAD parametric 3D CAD modeler
  FreeCAD-modern layers compact desktop CAD ergonomics on top of FreeCAD's
  parametric modeling kernel while maintaining 100% compatibility with

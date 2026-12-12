@@ -291,6 +291,181 @@ void CommandRibbonRegistry::registerDefaultContexts()
         },
     });
 
+    // FEM Analysis tab (Modern Parts & Assemblies workflow: Study, Fixtures & Loads, Mesh, Solve, Results)
+    registerTab(RibbonTabDef {
+        .id = "fem_analysis",
+        .title = "FEM",
+        .workbenchName = "FemWorkbench",
+        .groups = {
+            RibbonGroupDef {
+                .id = "fem_study",
+                .title = "Study",
+                .commands = {
+                    {"FEM_ModernNewStudy", Large, "New"},
+                    {"FEM_ModernStudyInspector", Large, "Inspector"},
+                    {"FEM_MaterialSolid", Compact, "Material"},
+                    {"FEM_ModernAutoContacts", Compact, "Contacts"},
+                    {"FEM_ModernSolverHealth", Compact, "Solvers"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "fem_loads",
+                .title = "Fixtures & Loads",
+                .commands = {
+                    {"FEM_ConstraintFixed", Large, "Fixed"},
+                    {"FEM_ConstraintForce", Large, "Force"},
+                    {"FEM_ConstraintPressure", Large, "Pressure"},
+                    {"FEM_ConstraintDisplacement", Compact, "Displace"},
+                    {"FEM_ConstraintContact", Compact, "Contact"},
+                    {"FEM_ConstraintTie", Compact, "Tie"},
+                    {"FEM_ConstraintSelfWeight", Compact, "Gravity"},
+                    {"FEM_ConstraintTemperature", Compact, "Temp."},
+                    {"FEM_ConstraintHeatflux", Compact, "Heat Flux"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "fem_mesh",
+                .title = "Mesh",
+                .commands = {
+                    {"FEM_ModernAutoMesh", Large, "Auto-Mesh"},
+                    {"FEM_MeshGmshFromShape", Large, "Gmsh"},
+                    {"FEM_MeshRegion", Compact, "Region"},
+                    {"FEM_MeshGroup", Compact, "Group"},
+                    {"FEM_MeshNetgenFromShape", Compact, "Netgen"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "fem_solve",
+                .title = "Solve",
+                .commands = {
+                    {"FEM_ModernQuickSolve", Large, "Run"},
+                    {"FEM_SolverRun", Compact, "CCX"},
+                    {"FEM_CompSolvers", Compact, "Solver"},
+                    {"FEM_SolverControl", Compact, "Control"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "fem_results",
+                .title = "Results",
+                .commands = {
+                    {"FEM_ModernResultsHud", Large, "Results"},
+                    {"FEM_PostPipelineFromResult", Large, "Pipeline"},
+                    {"FEM_PostFilterWarp", Compact, "Warp"},
+                    {"FEM_PostFilterContours", Compact, "Contours"},
+                    {"FEM_ResultsPurge", Compact, "Purge"},
+                },
+            },
+        },
+    });
+
+    // Fluids / CFD tab (Open & Closed Flow Simulation via OpenFOAM + Gmsh + VTK)
+    registerTab(RibbonTabDef {
+        .id = "fem_fluids",
+        .title = "Fluids",
+        .workbenchName = "FemWorkbench",
+        .groups = {
+            RibbonGroupDef {
+                .id = "cfd_study",
+                .title = "Flow Study",
+                .commands = {
+                    {"FEM_CfdNewStudy", Large, "Flow Wizard"},
+                    {"FEM_MaterialFluid", Large, "Fluid"},
+                    {"FEM_ModernSolverHealth", Compact, "Solvers"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "cfd_closed",
+                .title = "Closed Flow",
+                .commands = {
+                    {"FEM_CfdCreateLids", Large, "Create Lids"},
+                    {"FEM_CfdExtractFluid", Large, "Extract Fluid"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "cfd_open",
+                .title = "Open Flow",
+                .commands = {
+                    {"FEM_CfdWindTunnel", Large, "Wind Tunnel"},
+                    {"FEM_MeshBoundaryLayer", Compact, "Bnd. Layer"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "cfd_bcs",
+                .title = "Boundaries",
+                .commands = {
+                    {"FEM_ConstraintFlowVelocity", Large, "Inlet"},
+                    {"FEM_ConstraintPressure", Large, "Outlet"},
+                    {"FEM_ConstraintFluidBoundary", Compact, "Wall"},
+                    {"FEM_ConstraintTemperature", Compact, "Thermal"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "cfd_solve",
+                .title = "Solve & View",
+                .commands = {
+                    {"FEM_CfdMeshAndSolve", Large, "Run CFD"},
+                    {"FEM_CfdStreamlines", Large, "Streamlines"},
+                    {"FEM_CfdCutPlane", Compact, "Cut-Plane"},
+                },
+            },
+        },
+    });
+
+    // Reverse Topology & Compliant Mechanism tab
+    registerTab(RibbonTabDef {
+        .id = "fem_topology",
+        .title = "Topology",
+        .workbenchName = "FemWorkbench",
+        .groups = {
+            RibbonGroupDef {
+                .id = "topopt_study",
+                .title = "Study",
+                .commands = {
+                    {"FEM_TopOptNewStudy", Large, "New Study"},
+                    {"FEM_TopOptRoleInspector", Large, "Inspector"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "topopt_roles",
+                .title = "Mechanism Roles",
+                .commands = {
+                    {"FEM_TopOptTagPiezo", Large, "Piezo"},
+                    {"FEM_TopOptTagLocked", Large, "Locked"},
+                    {"FEM_TopOptTagPreload", Large, "Preload"},
+                    {"FEM_TopOptTagDomain", Large, "Multiplier"},
+                    {"FEM_TopOptTagStylus", Large, "Stylus"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "topopt_synthesize",
+                .title = "Synthesize",
+                .commands = {
+                    {"FEM_TopOptEvaluate", Large, "Evaluate"},
+                    {"FEM_TopOptRun", Large, "Optimize"},
+                    {"FEM_TopOptExportCad", Large, "Export CAD"},
+                },
+            },
+        },
+    });
+
+    // Drawing entry tab shown in 3D workflow contexts; clicking it activates DrawingWorkbench
+    // (or TechDrawWorkbench fallback) and expands into Drawing's View Layout & Annotation tabs.
+    registerTab(RibbonTabDef {
+        .id = "drawing_entry",
+        .title = "Drawing",
+        .workbenchName = "DrawingWorkbench",
+        .groups = {
+            RibbonGroupDef {
+                .id = "drw_entry_sheet",
+                .title = "Sheet",
+                .commands = {
+                    {"Drawing_NewSheet", Large},
+                    {"TechDraw_NewPage", Large},
+                },
+            },
+        },
+    });
+
     // Drawing View Layout tab (overridable by Drawing workbench module)
     registerTab(RibbonTabDef {
         .id = "drawing_views",
@@ -415,32 +590,61 @@ void CommandRibbonRegistry::registerDefaultContexts()
         },
     });
 
-    // Register primary CAD contexts (keep tab order stable between Features and Sketch)
+    // Register primary adapted CAD contexts with a unified, spatially stable tab order:
+    // Part creation (Features, Sketch, Reference) -> Assembly -> FEM -> Drawing -> Evaluate.
+    const std::vector<std::string> primaryTabs = primary3DTabIds();
+
     registerContext(RibbonContextDef {
         .id = "part_context",
         .matchWorkbench = "PartDesignWorkbench",
-        .tabIds = {"part_features", "sketch_tools", "reference_geometry", "evaluate_tools"},
+        .tabIds = primaryTabs,
         .defaultTabId = "part_features",
     });
 
     registerContext(RibbonContextDef {
         .id = "sketch_context",
         .matchWorkbench = "SketcherWorkbench",
-        .tabIds = {"part_features", "sketch_tools", "reference_geometry", "evaluate_tools"},
+        .tabIds = primaryTabs,
         .defaultTabId = "sketch_tools",
     });
 
     registerContext(RibbonContextDef {
         .id = "assembly_context",
         .matchWorkbench = "AssemblyWorkbench",
-        .tabIds = {"assembly_tools", "reference_geometry", "evaluate_tools"},
+        .tabIds = primaryTabs,
         .defaultTabId = "assembly_tools",
+    });
+
+    registerContext(RibbonContextDef {
+        .id = "fem_context",
+        .matchWorkbench = "FemWorkbench",
+        .tabIds = {
+            "part_features",
+            "sketch_tools",
+            "reference_geometry",
+            "assembly_tools",
+            "fem_analysis",
+            "fem_fluids",
+            "fem_topology",
+            "drawing_entry",
+            "evaluate_tools",
+        },
+        .defaultTabId = "fem_analysis",
     });
 
     registerContext(RibbonContextDef {
         .id = "techdraw_context",
         .matchWorkbench = "TechDrawWorkbench",
-        .tabIds = {"drawing_views", "drawing_annotations", "evaluate_tools"},
+        .tabIds = {
+            "part_features",
+            "sketch_tools",
+            "reference_geometry",
+            "assembly_tools",
+            "fem_analysis",
+            "drawing_views",
+            "drawing_annotations",
+            "evaluate_tools",
+        },
         .defaultTabId = "drawing_views",
     });
 }
@@ -460,6 +664,26 @@ const RibbonContextDef* CommandRibbonRegistry::findContextForWorkbench(
 bool CommandRibbonRegistry::hasContext(const std::string& workbenchName) const
 {
     return findContextForWorkbench(workbenchName) != nullptr;
+}
+
+bool CommandRibbonRegistry::isAdaptedWorkbench(const std::string& workbenchName) const
+{
+    return workbenchName == "PartDesignWorkbench" || workbenchName == "SketcherWorkbench"
+        || workbenchName == "AssemblyWorkbench" || workbenchName == "FemWorkbench"
+        || workbenchName == "DrawingWorkbench";
+}
+
+std::vector<std::string> CommandRibbonRegistry::primary3DTabIds() const
+{
+    return {
+        "part_features",
+        "sketch_tools",
+        "reference_geometry",
+        "assembly_tools",
+        "fem_analysis",
+        "drawing_entry",
+        "evaluate_tools",
+    };
 }
 
 const RibbonTabDef* CommandRibbonRegistry::findTab(const std::string& tabId) const

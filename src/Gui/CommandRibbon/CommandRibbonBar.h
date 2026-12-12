@@ -85,6 +85,9 @@ public:
     /// Populate the "+ More" workbenches menu.
     void rebuildMoreWorkbenchesMenu();
 
+    /// Dropdown menu listing additional (non-adapted) workbenches.
+    QMenu* moreWorkbenchesMenu() const;
+
     /// Compact search button in the top-right ribbon header (opens Command Search).
     QToolButton* searchButton() const;
 

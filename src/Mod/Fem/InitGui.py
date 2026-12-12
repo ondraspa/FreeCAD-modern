@@ -71,13 +71,21 @@ class FemWorkbench(Workbench):
         import FemGui
         import femcommands.commands
         import fempreferencepages
+        import femmodern.commands
+        import femtopopt.commands
+        import femcfd.commands
+        from femmodern.solver_discovery import ensure_configured_solvers
 
+        ensure_configured_solvers()
         FreeCADGui.addPreferencePage(fempreferencepages.DlgSettingsNetgen, "FEM")
 
         # dummy usage to get flake8 and lgtm quiet
         False if Fem.__name__ else True
         False if FemGui.__name__ else True
         False if femcommands.commands.__name__ else True
+        False if femmodern.commands.__name__ else True
+        False if femtopopt.commands.__name__ else True
+        False if femcfd.commands.__name__ else True
 
         # check vtk version to potentially find missmatchs
         if "BUILD_FEM_VTK_PYTHON" in FreeCAD.__cmake__:

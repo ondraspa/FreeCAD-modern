@@ -406,6 +406,7 @@ SET(FemTestsApp_SRCS
     femtest/app/test_solver_mystran.py
     femtest/app/test_solver_z88.py
     femtest/app/test_gmsh.py
+    femtest/app/test_modern_sim.py
 )
 
 SET(FemTestsFiles_SRCS
@@ -610,6 +611,33 @@ SET(FemTools_SRCS
     femtools/tokrules.py
 )
 
+SET(FemModern_SRCS
+    femmodern/__init__.py
+    femmodern/auto_contacts.py
+    femmodern/auto_mesh.py
+    femmodern/material_presets.py
+    femmodern/solver_discovery.py
+    femmodern/study_manager.py
+)
+
+SET(FemTopOpt_SRCS
+    femtopopt/__init__.py
+    femtopopt/baseline_eval.py
+    femtopopt/cad_reconstruct.py
+    femtopopt/compliant_simp.py
+    femtopopt/mechanism_roles.py
+    femtopopt/piezo_model.py
+)
+
+SET(FemCfd_SRCS
+    femcfd/__init__.py
+    femcfd/cfd_post.py
+    femcfd/fluid_domain.py
+    femcfd/fluid_presets.py
+    femcfd/openfoam_case.py
+    femcfd/openfoam_runner.py
+)
+
 SET(FemAllScripts
     ${FemBaseModules_SRCS}
     ${FemCommands_SRCS}
@@ -617,6 +645,9 @@ SET(FemAllScripts
     ${FemExampleMeshes_SRCS}
     ${FemInOut_SRCS}
     ${FemMesh_SRCS}
+    ${FemModern_SRCS}
+    ${FemTopOpt_SRCS}
+    ${FemCfd_SRCS}
     ${FemObjects_SRCS}
     ${FemResult_SRCS}
     ${FemSolver_SRCS}
@@ -658,6 +689,9 @@ INSTALL(FILES ${FemExamples_SRCS} DESTINATION Mod/Fem/femexamples)
 INSTALL(FILES ${FemExampleMeshes_SRCS} DESTINATION Mod/Fem/femexamples/meshes)
 INSTALL(FILES ${FemInOut_SRCS} DESTINATION Mod/Fem/feminout)
 INSTALL(FILES ${FemMesh_SRCS} DESTINATION Mod/Fem/femmesh)
+INSTALL(FILES ${FemModern_SRCS} DESTINATION Mod/Fem/femmodern)
+INSTALL(FILES ${FemTopOpt_SRCS} DESTINATION Mod/Fem/femtopopt)
+INSTALL(FILES ${FemCfd_SRCS} DESTINATION Mod/Fem/femcfd)
 INSTALL(FILES ${FemObjects_SRCS} DESTINATION Mod/Fem/femobjects)
 INSTALL(FILES ${FemResult_SRCS} DESTINATION Mod/Fem/femresult)
 INSTALL(FILES ${FemSolver_SRCS} DESTINATION Mod/Fem/femsolver)
@@ -837,6 +871,21 @@ SET(FemGuiPreferencePages_SRCS
     fempreferencepages/dlg_settings_netgen.py
 )
 
+SET(FemGuiModern_SRCS
+    femmodern/commands.py
+    femmodern/ui_panels.py
+)
+
+SET(FemGuiTopOpt_SRCS
+    femtopopt/commands.py
+    femtopopt/ui_panels.py
+)
+
+SET(FemGuiCfd_SRCS
+    femcfd/commands.py
+    femcfd/ui_panels.py
+)
+
 SET(FemAllGuiScripts
     ${FemGuiBaseModules_SRCS}
     ${FemGuiObjects_SRCS}
@@ -845,6 +894,9 @@ SET(FemAllGuiScripts
     ${FemGuiUtils_SRCS}
     ${FemGuiViewProvider_SRCS}
     ${FemGuiPreferencePages_SRCS}
+    ${FemGuiModern_SRCS}
+    ${FemGuiTopOpt_SRCS}
+    ${FemGuiCfd_SRCS}
 )
 
 if(BUILD_GUI)
@@ -862,4 +914,7 @@ if(BUILD_GUI)
     INSTALL(FILES ${FemGuiUtils_SRCS} DESTINATION Mod/Fem/femguiutils/)
     INSTALL(FILES ${FemGuiViewProvider_SRCS} DESTINATION Mod/Fem/femviewprovider/)
     INSTALL(FILES ${FemGuiPreferencePages_SRCS} DESTINATION Mod/Fem/fempreferencepages/)
+    INSTALL(FILES ${FemGuiModern_SRCS} DESTINATION Mod/Fem/femmodern/)
+    INSTALL(FILES ${FemGuiTopOpt_SRCS} DESTINATION Mod/Fem/femtopopt/)
+    INSTALL(FILES ${FemGuiCfd_SRCS} DESTINATION Mod/Fem/femcfd/)
 endif(BUILD_GUI)

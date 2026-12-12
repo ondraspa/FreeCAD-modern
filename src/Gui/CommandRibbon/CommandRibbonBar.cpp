@@ -44,8 +44,12 @@
 #include <Base/Type.h>
 #include <Gui/Application.h>
 #include <Gui/Command.h>
+#include <Gui/Dialogs/DlgPreferencesImp.h>
+#include <Gui/Document.h>
 #include <Gui/MDIView.h>
+#include <Gui/MainWindow.h>
 #include <Gui/ToolBarManager.h>
+#include <Gui/View3DInventor.h>
 #include <Gui/ViewProviderDocumentObject.h>
 #include <Gui/WorkbenchManager.h>
 
@@ -67,7 +71,27 @@ bool isStandardUtilityToolbar(const std::string& name)
 {
     return name == "File" || name == "Edit" || name == "Clipboard" || name == "Workbench"
         || name == "Macro" || name == "View" || name == "Individual views"
-        || name == "Structure" || name == "Help";
+        || name == "Individual Views" || name == "Structure" || name == "Help";
+}
+
+bool isTabWorkbenchAvailable(const std::string& workbenchName, const QStringList& available)
+{
+    if (workbenchName.empty() || available.isEmpty()) {
+        return true;
+    }
+    const QString wb = QString::fromStdString(workbenchName);
+    if (available.contains(wb)) {
+        return true;
+    }
+    if (workbenchName == "DrawingWorkbench" && available.contains(QStringLiteral("TechDrawWorkbench"))) {
+        return true;
+    }
+    return false;
+}
+
+bool isDrawingWorkbenchName(const std::string& workbenchName)
+{
+    return workbenchName == "DrawingWorkbench" || workbenchName == "TechDrawWorkbench";
 }
 
 void lockToolBarToNaturalSize(QToolBar* bar)
@@ -309,6 +333,7 @@ void CommandRibbonBar::setFallbackToolBarItems(
             group.commands.push_back(RibbonCommandEntry {
                 .commandName = cmdItem->command(),
                 .size = RibbonButtonSize::Large,
+                .label = {},
             });
         }
         if (!group.commands.empty()) {
@@ -335,6 +360,10 @@ void CommandRibbonBar::refreshContext(
     bool isDrawingView
 )
 {
+    const bool sameContext = (workbenchName == m_currentWorkbench && inSketchEdit == m_inSketchEdit
+                              && isDrawingView == m_isDrawingView);
+    const std::string prevActiveTabId = activeTabId();
+
     m_currentWorkbench = workbenchName;
     m_inSketchEdit = inSketchEdit;
     m_isDrawingView = isDrawingView;
@@ -344,10 +373,22 @@ void CommandRibbonBar::refreshContext(
 
     m_visibleTabs = registry.resolveTabsForContext(workbenchName, inSketchEdit, isDrawingView);
     std::string targetTabId = registry.resolveActiveTabId(workbenchName, inSketchEdit, isDrawingView);
+    if (sameContext && !prevActiveTabId.empty()) {
+        const bool stillVisible = std::any_of(
+            m_visibleTabs.begin(),
+            m_visibleTabs.end(),
+            [&prevActiveTabId](const RibbonTabDef& t) { return t.id == prevActiveTabId; }
+        );
+        if (stillVisible) {
+            targetTabId = prevActiveTabId;
+        }
+    }
 
-    // For workbenches without an explicit curated context (CAM, FEM, BIM, Draft, Addons),
-    // synthesize a clean ribbon tab from their registered toolbars + Evaluate tab.
-    if (m_visibleTabs.empty() && !workbenchName.empty() && workbenchName != "NoneWorkbench") {
+    // For other workbenches chosen from "+ More" (CAM, BIM, Draft, Part, Mesh, Addons),
+    // keep the adapted CAD tabs visible and show the active workbench as a temporary tab
+    // right before Evaluate so users can return to Part/Assembly/FEM/Drawing in one click.
+    if (!registry.hasContext(workbenchName) && !isDrawingView && !workbenchName.empty()
+        && workbenchName != "NoneWorkbench") {
         RibbonTabDef fallbackTab;
         fallbackTab.id = "fallback_" + workbenchName;
         fallbackTab.workbenchName = workbenchName;
@@ -361,12 +402,33 @@ void CommandRibbonBar::refreshContext(
             fallbackTab.title = workbenchName;
         }
         fallbackTab.groups = buildFallbackGroupsFromToolBars();
+
+        m_visibleTabs.clear();
+        for (const auto& tabId : registry.primary3DTabIds()) {
+            if (tabId == "evaluate_tools") {
+                continue;
+            }
+            if (const auto* tab = registry.findTab(tabId)) {
+                m_visibleTabs.push_back(*tab);
+            }
+        }
+        const std::string fallbackTabId = fallbackTab.id;
         m_visibleTabs.push_back(std::move(fallbackTab));
         if (const auto* evalTab = registry.findTab("evaluate_tools")) {
             m_visibleTabs.push_back(*evalTab);
         }
         if (targetTabId.empty()) {
-            targetTabId = m_visibleTabs.front().id;
+            targetTabId = fallbackTabId;
+        }
+    }
+
+    // Filter out tabs whose owning workbench is not installed/built in this session.
+    if (Application::Instance) {
+        const QStringList available = Application::Instance->workbenches();
+        if (!available.isEmpty()) {
+            std::erase_if(m_visibleTabs, [&available](const RibbonTabDef& tab) {
+                return !isTabWorkbenchAvailable(tab.workbenchName, available);
+            });
         }
     }
 
@@ -461,19 +523,37 @@ void CommandRibbonBar::onTabBarCurrentChanged(int index)
     const RibbonTabDef selectedTab = m_visibleTabs[static_cast<std::size_t>(index)];
 
     // Lazy-activate the owning workbench when clicking a cross-workbench tab
-    // (e.g., clicking "Sketch" while in PartDesign) without losing tab selection.
-    if (Application::Instance && !selectedTab.workbenchName.empty()
-        && selectedTab.workbenchName != m_currentWorkbench) {
+    // (e.g., clicking "Assembly", "FEM", or "Drawing" while in PartDesign).
+    if (Application::Instance && !selectedTab.workbenchName.empty()) {
         const QStringList available = Application::Instance->workbenches();
-        const QString targetWb = QString::fromStdString(selectedTab.workbenchName);
-        if (available.contains(targetWb)) {
-            Application::Instance->activateWorkbench(selectedTab.workbenchName.c_str());
+        std::string targetWbName = selectedTab.workbenchName;
+        if (targetWbName == "DrawingWorkbench"
+            && !available.contains(QStringLiteral("DrawingWorkbench"))
+            && available.contains(QStringLiteral("TechDrawWorkbench"))) {
+            targetWbName = "TechDrawWorkbench";
+        }
+
+        const bool switchOutOfDrawing = m_isDrawingView && !isDrawingWorkbenchName(targetWbName);
+        if (switchOutOfDrawing) {
+            m_isDrawingView = false;
+            if (Gui::Document* guiDoc = Application::Instance->activeDocument()) {
+                const auto views3d = guiDoc->getMDIViewsOfType(View3DInventor::getClassTypeId());
+                if (!views3d.empty() && getMainWindow()) {
+                    getMainWindow()->setActiveWindow(views3d.front());
+                }
+            }
+        }
+
+        const QString targetWb = QString::fromStdString(targetWbName);
+        if (available.contains(targetWb)
+            && (targetWbName != m_currentWorkbench || switchOutOfDrawing)) {
+            Application::Instance->activateWorkbench(targetWbName.c_str());
             selectTabById(selectedTab.id);
         }
     }
 
     buildActiveTabContent();
-    Q_EMIT tabActivated(QString::fromStdString(selectedTab.id));
+    Q_EMIT tabActivated(QString::fromStdString(activeTabId()));
 }
 
 void CommandRibbonBar::onCollapseToggled(bool checked)
@@ -554,8 +634,18 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
     controlsRow->setSpacing(1);
 
     QToolBar* largeBar = nullptr;
-    std::vector<std::string> compactBatch;
+    std::vector<RibbonCommandEntry> compactBatch;
     int addedCommands = 0;
+
+    auto applyLabelOverride = [](QToolBar* bar, int prevActionCount, const RibbonCommandEntry& entry) {
+        if (entry.label.empty() || !bar) {
+            return;
+        }
+        const QList<QAction*> acts = bar->actions();
+        if (acts.size() > prevActionCount && acts.last()) {
+            acts.last()->setIconText(QCoreApplication::translate("CommandRibbon", entry.label.c_str()));
+        }
+    };
 
     auto finishLargeBar = [&]() {
         if (largeBar) {
@@ -575,7 +665,7 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
         colLayout->setSpacing(0);
 
         int maxRowWidth = 0;
-        for (const auto& cmdName : compactBatch) {
+        for (const auto& entry : compactBatch) {
             auto* rowBar = new QToolBar(colWidget);
             rowBar->setObjectName(QStringLiteral("*ribbonCompactRow"));
             rowBar->setProperty("ribbonDensity", QStringLiteral("compact"));
@@ -583,7 +673,9 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
             rowBar->setFloatable(false);
             rowBar->setIconSize(QSize(kCompactRibbonIconPx, kCompactRibbonIconPx));
             rowBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            if (cmdMgr.addTo(cmdName.c_str(), rowBar)) {
+            const int prevCount = rowBar->actions().size();
+            if (cmdMgr.addTo(entry.commandName.c_str(), rowBar)) {
+                applyLabelOverride(rowBar, prevCount, entry);
                 lockToolBarToNaturalSize(rowBar);
                 maxRowWidth = std::max(maxRowWidth, rowBar->minimumWidth());
                 colLayout->addWidget(rowBar);
@@ -617,13 +709,15 @@ QWidget* CommandRibbonBar::createGroupWidget(const RibbonGroupDef& group)
                 largeBar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
                 controlsRow->addWidget(largeBar);
             }
+            const int prevCount = largeBar->actions().size();
             if (cmdMgr.addTo(entry.commandName.c_str(), largeBar)) {
+                applyLabelOverride(largeBar, prevCount, entry);
                 ++addedCommands;
             }
         }
         else {
             finishLargeBar();
-            compactBatch.push_back(entry.commandName);
+            compactBatch.push_back(entry);
             if (static_cast<int>(compactBatch.size()) >= kCompactRowsPerColumn) {
                 flushCompactColumn();
             }
@@ -657,18 +751,39 @@ void CommandRibbonBar::rebuildMoreWorkbenchesMenu()
         return;
     }
 
-    QStringList workbenches = Application::Instance->workbenches();
-    workbenches.sort(Qt::CaseInsensitive);
+    const auto& registry = CommandRibbonRegistry::instance();
+    const QStringList workbenches = Application::Instance->workbenches();
+    const bool hasModernDrawing = workbenches.contains(QStringLiteral("DrawingWorkbench"));
+
+    std::vector<std::pair<QString, QString>> otherWorkbenches;
+    otherWorkbenches.reserve(static_cast<std::size_t>(workbenches.size()));
 
     for (const QString& wbName : workbenches) {
-        if (wbName == QStringLiteral("NoneWorkbench")) {
+        const std::string wbStd = wbName.toStdString();
+        if (wbStd == "NoneWorkbench" || registry.isAdaptedWorkbench(wbStd)) {
+            continue;
+        }
+        if (!hasModernDrawing && wbStd == "TechDrawWorkbench") {
             continue;
         }
         QString label = Application::Instance->workbenchMenuText(wbName);
         if (label.isEmpty()) {
             label = wbName;
         }
+        otherWorkbenches.emplace_back(label, wbName);
+    }
+
+    std::sort(
+        otherWorkbenches.begin(),
+        otherWorkbenches.end(),
+        [](const auto& lhs, const auto& rhs) {
+            return QString::compare(lhs.first, rhs.first, Qt::CaseInsensitive) < 0;
+        }
+    );
+
+    for (const auto& [label, wbName] : otherWorkbenches) {
         QAction* act = m_moreMenu->addAction(QIcon(Application::Instance->workbenchIcon(wbName)), label);
+        act->setData(wbName);
         act->setCheckable(true);
         act->setChecked(wbName.toStdString() == m_currentWorkbench);
         connect(act, &QAction::triggered, this, [wbName]() {
@@ -677,6 +792,21 @@ void CommandRibbonBar::rebuildMoreWorkbenchesMenu()
             }
         });
     }
+
+    if (!otherWorkbenches.empty()) {
+        m_moreMenu->addSeparator();
+    }
+    QAction* prefsAct = m_moreMenu->addAction(tr("Workbench Preferences..."));
+    connect(prefsAct, &QAction::triggered, this, []() {
+        Gui::Dialog::DlgPreferencesImp dlg(getMainWindow());
+        dlg.activateGroupPage(QStringLiteral("Workbenches"), 0);
+        dlg.exec();
+    });
+}
+
+QMenu* CommandRibbonBar::moreWorkbenchesMenu() const
+{
+    return m_moreMenu;
 }
 
 QToolButton* CommandRibbonBar::searchButton() const
@@ -690,7 +820,7 @@ void CommandRibbonBar::retranslateUi()
         m_searchButton->setToolTip(tr("Search Commands (Alt+C / Ctrl+K)"));
     }
     m_moreButton->setText(tr("+ More"));
-    m_moreButton->setToolTip(tr("Switch to another FreeCAD workbench"));
+    m_moreButton->setToolTip(tr("Other workbenches (not pinned in the ribbon)"));
     m_collapseButton->setText(m_collapsed ? QStringLiteral("▾") : QStringLiteral("▴"));
     m_collapseButton->setToolTip(
         m_collapsed ? tr("Expand Command Ribbon") : tr("Collapse Command Ribbon")

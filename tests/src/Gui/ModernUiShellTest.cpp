@@ -60,15 +60,46 @@ private Q_SLOTS:
         ribbon.refreshContext("PartDesignWorkbench", false, false);
 
         const auto tabs = ribbon.visibleTabIds();
-        QCOMPARE(static_cast<int>(tabs.size()), 4);
+        QCOMPARE(static_cast<int>(tabs.size()), 7);
+        QCOMPARE(tabs[0], std::string("part_features"));
+        QCOMPARE(tabs[1], std::string("sketch_tools"));
+        QCOMPARE(tabs[2], std::string("reference_geometry"));
+        QCOMPARE(tabs[3], std::string("assembly_tools"));
+        QCOMPARE(tabs[4], std::string("fem_analysis"));
+        QCOMPARE(tabs[5], std::string("drawing_entry"));
+        QCOMPARE(tabs[6], std::string("evaluate_tools"));
         QCOMPARE(ribbon.activeTabId(), std::string("part_features"));
+
+        QVERIFY(ribbon.selectTabById("fem_analysis"));
+        QCOMPARE(ribbon.activeTabId(), std::string("fem_analysis"));
 
         QVERIFY(ribbon.selectTabById("evaluate_tools"));
         QCOMPARE(ribbon.activeTabId(), std::string("evaluate_tools"));
 
+        // FemWorkbench expands FEM slot in-place into FEM | Fluids | Topology
+        ribbon.refreshContext("FemWorkbench", false, false);
+        const auto femTabs = ribbon.visibleTabIds();
+        QCOMPARE(static_cast<int>(femTabs.size()), 9);
+        QCOMPARE(femTabs[4], std::string("fem_analysis"));
+        QCOMPARE(femTabs[5], std::string("fem_fluids"));
+        QCOMPARE(femTabs[6], std::string("fem_topology"));
+        QCOMPARE(ribbon.activeTabId(), std::string("fem_analysis"));
+
         // Auto-switch to sketch tab during sketch edit
         ribbon.refreshContext("PartDesignWorkbench", true, false);
         QCOMPARE(ribbon.activeTabId(), std::string("sketch_tools"));
+
+        // Non-adapted workbench keeps adapted workflow tabs visible and adds a temporary active tab
+        ribbon.refreshContext("DraftWorkbench", false, false);
+        const auto draftTabs = ribbon.visibleTabIds();
+        QCOMPARE(static_cast<int>(draftTabs.size()), 8);
+        QCOMPARE(draftTabs[0], std::string("part_features"));
+        QCOMPARE(draftTabs[3], std::string("assembly_tools"));
+        QCOMPARE(draftTabs[4], std::string("fem_analysis"));
+        QCOMPARE(draftTabs[5], std::string("drawing_entry"));
+        QCOMPARE(draftTabs[6], std::string("fallback_DraftWorkbench"));
+        QCOMPARE(draftTabs[7], std::string("evaluate_tools"));
+        QCOMPARE(ribbon.activeTabId(), std::string("fallback_DraftWorkbench"));
 
         // Collapse / expand state
         QSignalSpy collapseSpy(&ribbon, &Gui::CommandRibbonBar::collapsedChanged);
@@ -334,7 +365,7 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
 
         QCOMPARE(ribbon.activeTabId(), std::string("part_features"));
-        QCOMPARE(static_cast<int>(ribbon.visibleTabIds().size()), 4);
+        QCOMPARE(static_cast<int>(ribbon.visibleTabIds().size()), 7);
 
         // Compact ribbon search button emits searchRequested cleanly
         QVERIFY(ribbon.searchButton() != nullptr);

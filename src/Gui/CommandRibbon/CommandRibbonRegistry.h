@@ -41,6 +41,7 @@ struct RibbonCommandEntry
 {
     std::string commandName;
     RibbonButtonSize size {RibbonButtonSize::Large};
+    std::string label {};
 };
 
 struct RibbonGroupDef
@@ -88,6 +89,8 @@ public:
     void registerDefaultContexts();
 
     bool hasContext(const std::string& workbenchName) const;
+    bool isAdaptedWorkbench(const std::string& workbenchName) const;
+    std::vector<std::string> primary3DTabIds() const;
     const RibbonTabDef* findTab(const std::string& tabId) const;
 
     std::vector<RibbonTabDef> resolveTabsForContext(

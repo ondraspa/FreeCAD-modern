@@ -149,7 +149,7 @@ void Workbench::registerModernUiIntegrations()
 
     ribbon.registerTab(Gui::RibbonTabDef {
         .id = "drawing_cosmetic",
-        .title = "Sketch / Cosmetic",
+        .title = "Cosmetic",
         .workbenchName = "DrawingWorkbench",
         .groups = {
             Gui::RibbonGroupDef {
@@ -214,6 +214,11 @@ void Workbench::registerModernUiIntegrations()
         .id = "drawing_modern",
         .matchWorkbench = "DrawingWorkbench",
         .tabIds = {
+            "part_features",
+            "sketch_tools",
+            "reference_geometry",
+            "assembly_tools",
+            "fem_analysis",
             "drawing_view_layout",
             "drawing_annotation",
             "drawing_cosmetic",
