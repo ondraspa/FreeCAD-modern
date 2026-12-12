@@ -1,0 +1,707 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+"""Docked Tensile Inspector and New Tent / Membrane Wizard dialogs."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any, Dict, Optional
+
+import FreeCAD
+import FreeCADGui
+from PySide import QtCore, QtWidgets
+
+from tensile_core.cad_builder import (
+    create_or_update_tensile_study,
+    get_active_tensile_study,
+    load_mesh_from_study,
+)
+from tensile_core.form_finding import FormFindingResult, solve_form_finding
+from tensile_core.materials import (
+    CABLE_MATERIALS,
+    MEMBRANE_MATERIALS,
+    POLE_MATERIALS,
+    get_membrane_material,
+)
+from tensile_core.presets import PRESET_CATALOG, generate_from_custom_boundary, generate_preset
+
+
+_INSPECTOR_DOCK: Optional["TensileInspectorDock"] = None
+
+
+def _ensure_doc():
+    doc = FreeCAD.ActiveDocument
+    if doc is None:
+        doc = FreeCAD.newDocument("TensileProject")
+    return doc
+
+
+def _fit_view():
+    try:
+        v = FreeCADGui.ActiveDocument.ActiveView
+        if v:
+            v.viewIsometric()
+            v.fitAll()
+    except Exception:
+        pass
+
+
+class NewTentWizardDialog(QtWidgets.QDialog):
+    """Parametric wizard for creating any of the 5 tensile tent structure families."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent or FreeCADGui.getMainWindow())
+        self.setWindowTitle("New Tent & Tensile Membrane")
+        self.setMinimumWidth(470)
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        hdr = QtWidgets.QLabel(
+            "<b>Create Parametric Tent / Tensile Membrane Structure</b><br>"
+            "<span style='color:#94a3b8'>Generates initial topology, runs FDM + Nonlinear DR "
+            "form-finding, and builds 3D steel masts, poles, cables &amp; anchor plates.</span>"
+        )
+        hdr.setWordWrap(True)
+        layout.addWidget(hdr)
+
+        form = QtWidgets.QFormLayout()
+        form.setSpacing(7)
+
+        self.preset_combo = QtWidgets.QComboBox()
+        for key, title, family in PRESET_CATALOG:
+            self.preset_combo.addItem(f"{title}  [{family}]", key)
+        self.preset_combo.addItem("Custom Selected 3D Wire / Edges  [CAD Boundary]", "custom_boundary")
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+        form.addRow("Structure Type:", self.preset_combo)
+
+        self.mat_combo = QtWidgets.QComboBox()
+        for m in MEMBRANE_MATERIALS:
+            self.mat_combo.addItem(f"{m.name} (Roll {m.roll_width_m:.2f} m)", m.id)
+        self.mat_combo.setCurrentIndex(2)  # PVC Type III 1002 S2
+        form.addRow("Membrane Fabric:", self.mat_combo)
+
+        self.cable_combo = QtWidgets.QComboBox()
+        for c in CABLE_MATERIALS:
+            self.cable_combo.addItem(c.name, c.id)
+        self.cable_combo.setCurrentIndex(2)  # D10 mm
+        form.addRow("Structural Cable:", self.cable_combo)
+
+        self.pole_combo = QtWidgets.QComboBox()
+        for p in POLE_MATERIALS:
+            self.pole_combo.addItem(p.name, p.id)
+        self.pole_combo.setCurrentIndex(1)  # Steel CHS 139.7
+        form.addRow("Mast / Arch / Pole:", self.pole_combo)
+
+        self.span_x_spin = QtWidgets.QDoubleSpinBox()
+        self.span_x_spin.setRange(1.5, 80.0)
+        self.span_x_spin.setValue(8.0)
+        self.span_x_spin.setSuffix(" m")
+        form.addRow("Span X / Diameter:", self.span_x_spin)
+
+        self.span_y_spin = QtWidgets.QDoubleSpinBox()
+        self.span_y_spin.setRange(1.5, 80.0)
+        self.span_y_spin.setValue(8.0)
+        self.span_y_spin.setSuffix(" m")
+        form.addRow("Span Y / Length:", self.span_y_spin)
+
+        self.high_z_spin = QtWidgets.QDoubleSpinBox()
+        self.high_z_spin.setRange(0.5, 30.0)
+        self.high_z_spin.setValue(4.4)
+        self.high_z_spin.setSuffix(" m")
+        form.addRow("Peak / High Height:", self.high_z_spin)
+
+        self.low_z_spin = QtWidgets.QDoubleSpinBox()
+        self.low_z_spin.setRange(0.0, 20.0)
+        self.low_z_spin.setValue(2.0)
+        self.low_z_spin.setSuffix(" m")
+        form.addRow("Eave / Low Height:", self.low_z_spin)
+
+        self.sag_spin = QtWidgets.QDoubleSpinBox()
+        self.sag_spin.setRange(2.0, 20.0)
+        self.sag_spin.setValue(8.0)
+        self.sag_spin.setSuffix(" %")
+        form.addRow("Cable Scallop Sag:", self.sag_spin)
+
+        self.prestress_spin = QtWidgets.QDoubleSpinBox()
+        self.prestress_spin.setRange(0.1, 20.0)
+        self.prestress_spin.setValue(3.0)
+        self.prestress_spin.setSuffix(" kN/m")
+        form.addRow("Target Prestress:", self.prestress_spin)
+
+        self.pressure_spin = QtWidgets.QDoubleSpinBox()
+        self.pressure_spin.setRange(0.0, 2500.0)
+        self.pressure_spin.setValue(350.0)
+        self.pressure_spin.setSuffix(" Pa")
+        form.addRow("Internal Pressure:", self.pressure_spin)
+
+        self.count_spin = QtWidgets.QSpinBox()
+        self.count_spin.setRange(2, 12)
+        self.count_spin.setValue(6)
+        form.addRow("Points / Bays / Masts:", self.count_spin)
+
+        self.style_combo = QtWidgets.QComboBox()
+        self.style_combo.addItem("Crossed-Pole Geodesic Dome", "dome")
+        self.style_combo.addItem("Multi-Hoop Tunnel Tent", "tunnel")
+        form.addRow("Camping Pole Style:", self.style_combo)
+
+        self.double_layer_check = QtWidgets.QCheckBox("Double-layer ETFE pneumatic cushion (upper + lower foil)")
+        self.double_layer_check.setChecked(True)
+        form.addRow("", self.double_layer_check)
+
+        self.auto_ff_check = QtWidgets.QCheckBox("Run FDM + Dynamic Relaxation form-finding immediately")
+        self.auto_ff_check.setChecked(True)
+        form.addRow("", self.auto_ff_check)
+
+        layout.addLayout(form)
+
+        btns = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
+        )
+        btns.button(QtWidgets.QDialogButtonBox.Ok).setText("Create Tent")
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+
+        self._on_preset_changed()
+
+    def _select_combo_data(self, combo: QtWidgets.QComboBox, target: str) -> None:
+        idx = combo.findData(target)
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+
+    def _on_preset_changed(self):
+        key = self.preset_combo.currentData()
+        self.pressure_spin.setEnabled(key == "pneumatic_cushion")
+        self.double_layer_check.setEnabled(key == "pneumatic_cushion")
+        self.style_combo.setEnabled(key == "bending_active_tent")
+
+        # Smart engineering defaults per structure family
+        if key == "hypar":
+            self.span_x_spin.setValue(8.0)
+            self.span_y_spin.setValue(8.0)
+            self.high_z_spin.setValue(4.2)
+            self.low_z_spin.setValue(2.0)
+            self.prestress_spin.setValue(3.0)
+            self._select_combo_data(self.mat_combo, "pvc_type3_1002")
+            self._select_combo_data(self.pole_combo, "steel_chs_139")
+        elif key == "star_sail":
+            self.span_x_spin.setValue(11.0)
+            self.high_z_spin.setValue(3.8)
+            self.low_z_spin.setValue(2.1)
+            self.count_spin.setValue(6)
+            self.prestress_spin.setValue(1.0)
+            self._select_combo_data(self.mat_combo, "hdpe_commercial_95")
+            self._select_combo_data(self.pole_combo, "steel_chs_88")
+        elif key == "conic":
+            self.span_x_spin.setValue(13.0)
+            self.high_z_spin.setValue(6.2)
+            self.low_z_spin.setValue(2.6)
+            self.count_spin.setValue(8)
+            self.prestress_spin.setValue(3.0)
+            self._select_combo_data(self.mat_combo, "pvc_type3_1002")
+            self._select_combo_data(self.pole_combo, "steel_chs_193")
+        elif key == "ridge_valley":
+            self.span_x_spin.setValue(12.0)
+            self.span_y_spin.setValue(10.0)
+            self.high_z_spin.setValue(4.8)
+            self.low_z_spin.setValue(2.6)
+            self.count_spin.setValue(3)
+            self.prestress_spin.setValue(3.0)
+            self._select_combo_data(self.mat_combo, "pvc_type3_1002")
+        elif key == "arch_vault":
+            self.span_x_spin.setValue(10.0)
+            self.span_y_spin.setValue(14.0)
+            self.high_z_spin.setValue(4.6)
+            self.low_z_spin.setValue(1.2)
+            self.count_spin.setValue(3)
+            self.prestress_spin.setValue(3.0)
+            self._select_combo_data(self.mat_combo, "pvc_type3_1002")
+            self._select_combo_data(self.pole_combo, "alu_arch_100")
+        elif key == "pneumatic_cushion":
+            self.span_x_spin.setValue(8.0)
+            self.span_y_spin.setValue(5.0)
+            self.high_z_spin.setValue(1.1)
+            self.pressure_spin.setValue(350.0)
+            self.prestress_spin.setValue(0.6)
+            self._select_combo_data(self.mat_combo, "etfe_250um")
+            self._select_combo_data(self.pole_combo, "alu_arch_100")
+        elif key == "bending_active_tent":
+            self.span_x_spin.setValue(3.2)
+            self.span_y_spin.setValue(3.2)
+            self.high_z_spin.setValue(1.55)
+            self.low_z_spin.setValue(0.0)
+            self.count_spin.setValue(3)
+            self.prestress_spin.setValue(0.035)
+            self._select_combo_data(self.mat_combo, "ripstop_40d_silnylon")
+            self._select_combo_data(self.cable_combo, "cable_dyneema_4")
+            self._select_combo_data(self.pole_combo, "gfrp_pole_9_5")
+
+    def build_mesh(self):
+        key = self.preset_combo.currentData()
+        mat_id = self.mat_combo.currentData()
+        cable_id = self.cable_combo.currentData()
+        pole_id = self.pole_combo.currentData()
+        ps = self.prestress_spin.value()
+
+        if key == "custom_boundary":
+            pts = _extract_selected_boundary_points_m()
+            return generate_from_custom_boundary(
+                pts,
+                cable_sag_pct=self.sag_spin.value(),
+                material_id=mat_id,
+                cable_id=cable_id,
+                pole_id=pole_id,
+                prestress_kn_m=ps,
+            )
+        if key == "hypar":
+            return generate_preset(
+                "hypar",
+                span_x_m=self.span_x_spin.value(),
+                span_y_m=self.span_y_spin.value(),
+                high_z_m=self.high_z_spin.value(),
+                low_z_m=self.low_z_spin.value(),
+                cable_sag_pct=self.sag_spin.value(),
+                material_id=mat_id,
+                cable_id=cable_id,
+                pole_id=pole_id,
+                prestress_kn_m=ps,
+            )
+        if key == "star_sail":
+            return generate_preset(
+                "star_sail",
+                n_points=self.count_spin.value(),
+                radius_m=0.5 * self.span_x_spin.value(),
+                high_z_m=self.high_z_spin.value(),
+                low_z_m=self.low_z_spin.value(),
+                cable_sag_pct=self.sag_spin.value(),
+                material_id=mat_id,
+                cable_id=cable_id,
+                pole_id=pole_id,
+                prestress_kn_m=ps,
+            )
+        if key == "conic":
+            return generate_preset(
+                "conic",
+                radius_m=0.5 * self.span_x_spin.value(),
+                peak_z_m=self.high_z_spin.value(),
+                eave_z_m=self.low_z_spin.value(),
+                n_perimeter_masts=self.count_spin.value(),
+                cable_sag_pct=self.sag_spin.value(),
+                material_id=mat_id,
+                cable_id=cable_id,
+                pole_id=pole_id,
+                prestress_kn_m=ps,
+            )
+        if key == "ridge_valley":
+            bays = max(1, min(6, self.count_spin.value()))
+            return generate_preset(
+                "ridge_valley",
+                n_bays=bays,
+                bay_width_m=self.span_x_spin.value() / float(bays),
+                span_y_m=self.span_y_spin.value(),
+                ridge_z_m=self.high_z_spin.value(),
+                valley_z_m=max(self.low_z_spin.value() + 0.3, 0.5 * (self.high_z_spin.value() + self.low_z_spin.value())),
+                eave_z_m=self.low_z_spin.value(),
+                cable_sag_pct=self.sag_spin.value(),
+                material_id=mat_id,
+                cable_id=cable_id,
+                pole_id=pole_id,
+                prestress_kn_m=ps,
+            )
+        if key == "arch_vault":
+            return generate_preset(
+                "arch_vault",
+                span_x_m=self.span_x_spin.value(),
+                length_y_m=self.span_y_spin.value(),
+                arch_height_m=self.high_z_spin.value(),
+                eave_z_m=self.low_z_spin.value(),
+                n_arches=max(2, self.count_spin.value()),
+                cable_sag_pct=self.sag_spin.value(),
+                material_id=mat_id,
+                cable_id=cable_id,
+                pole_id=pole_id,
+                prestress_kn_m=ps,
+            )
+        if key == "pneumatic_cushion":
+            return generate_preset(
+                "pneumatic_cushion",
+                span_x_m=self.span_x_spin.value(),
+                span_y_m=self.span_y_spin.value(),
+                rise_m=self.high_z_spin.value(),
+                internal_pressure_pa=self.pressure_spin.value(),
+                double_layer=self.double_layer_check.isChecked(),
+                material_id=mat_id,
+                pole_id=pole_id,
+                prestress_kn_m=ps,
+            )
+        return generate_preset(
+            "bending_active_tent",
+            style=self.style_combo.currentData(),
+            span_x_m=self.span_x_spin.value(),
+            span_y_m=self.span_y_spin.value(),
+            arch_height_m=self.high_z_spin.value(),
+            n_hoops=max(2, self.count_spin.value()),
+            material_id=mat_id,
+            cable_id=cable_id,
+            pole_id=pole_id,
+            prestress_kn_m=ps,
+        )
+
+
+def _extract_selected_boundary_points_m():
+    """Extract ordered 3D corner points (meters) from currently selected FreeCAD wire/edges, with safe fallback."""
+    pts = []
+    try:
+        sel = FreeCADGui.Selection.getSelectionEx()
+        for sx in sel:
+            shp = getattr(sx.Object, "Shape", None)
+            if shp is None:
+                continue
+            verts = shp.OrderedVertexes if hasattr(shp, "OrderedVertexes") and shp.OrderedVertexes else shp.Vertexes
+            for v in verts:
+                pt = (v.Point.x / 1000.0, v.Point.y / 1000.0, v.Point.z / 1000.0)
+                if not pts or (abs(pt[0] - pts[-1][0]) + abs(pt[1] - pts[-1][1]) + abs(pt[2] - pts[-1][2]) > 1e-3):
+                    pts.append(pt)
+    except Exception:
+        pass
+    if len(pts) < 3:
+        # Clean asymmetric 5-point architectural courtyard canopy fallback
+        return [
+            (-4.0, -3.5, 4.2),
+            (4.0, -3.0, 2.2),
+            (5.0, 2.5, 4.5),
+            (0.0, 4.8, 2.1),
+            (-4.5, 2.0, 3.6),
+        ]
+    return pts
+
+
+class TensileInspectorDock(QtWidgets.QDockWidget):
+    """Docked Tent & Tensile Membrane Engineering Inspector."""
+
+    def __init__(self, parent=None):
+        super().__init__("Tensile Membrane Inspector", parent or FreeCADGui.getMainWindow())
+        self.setObjectName("TensileInspectorDock")
+        self.setAllowedAreas(QtCore.Qt.LeftDockWidgetArea | QtCore.Qt.RightDockWidgetArea)
+        self.setMinimumWidth(305)
+        self._last_ff: Optional[FormFindingResult] = None
+        self._last_fea: Any = None
+        self._last_patterns: Any = None
+        self._build_ui()
+        self.refresh()
+
+    def _build_ui(self):
+        self.setStyleSheet(
+            """
+            #TensileInspectorDock QGroupBox {
+                margin-top: 16px;
+                margin-left: 0px;
+                margin-right: 0px;
+                padding: 8px;
+            }
+            #TensileInspectorDock QGroupBox::title {
+                subcontrol-origin: margin;
+                subcontrol-position: top left;
+                left: 6px;
+                top: 0px;
+                padding: 0 3px;
+            }
+            """
+        )
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+
+        container = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(container)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
+
+        # 1. Quick Preset & Study Header
+        preset_box = QtWidgets.QGroupBox("1. Tent Structure && Fabric")
+        pf = QtWidgets.QFormLayout(preset_box)
+        pf.setSpacing(6)
+
+        self.preset_combo = QtWidgets.QComboBox()
+        for key, title, _ in PRESET_CATALOG:
+            self.preset_combo.addItem(title, key)
+        pf.addRow("Preset:", self.preset_combo)
+
+        self.mat_combo = QtWidgets.QComboBox()
+        for m in MEMBRANE_MATERIALS:
+            self.mat_combo.addItem(f"{m.category}: {m.id}", m.id)
+        self.mat_combo.setCurrentIndex(2)
+        pf.addRow("Fabric:", self.mat_combo)
+
+        self.prestress_spin = QtWidgets.QDoubleSpinBox()
+        self.prestress_spin.setRange(0.1, 20.0)
+        self.prestress_spin.setValue(3.0)
+        self.prestress_spin.setSuffix(" kN/m")
+        pf.addRow("Prestress:", self.prestress_spin)
+
+        btn_row1 = QtWidgets.QHBoxLayout()
+        self.create_btn = QtWidgets.QPushButton("Create Preset")
+        self.create_btn.clicked.connect(self.create_quick_preset)
+        self.wizard_btn = QtWidgets.QPushButton("Wizard...")
+        self.wizard_btn.clicked.connect(self.open_wizard)
+        btn_row1.addWidget(self.create_btn)
+        btn_row1.addWidget(self.wizard_btn)
+        pf.addRow(btn_row1)
+        layout.addWidget(preset_box)
+
+        # 2. Form-Finding & Curvature Diagnostics
+        ff_box = QtWidgets.QGroupBox("2. Form-Finding && Curvature")
+        ff_l = QtWidgets.QVBoxLayout(ff_box)
+        ff_l.setSpacing(6)
+
+        ff_btns = QtWidgets.QHBoxLayout()
+        self.ff_btn = QtWidgets.QPushButton("Solve FDM + DR")
+        self.ff_btn.clicked.connect(self.run_form_finding)
+        self.curv_btn = QtWidgets.QPushButton("Curvature Map")
+        self.curv_btn.clicked.connect(self.toggle_curvature_map)
+        ff_btns.addWidget(self.ff_btn)
+        ff_btns.addWidget(self.curv_btn)
+        ff_l.addLayout(ff_btns)
+
+        self.ff_status = QtWidgets.QLabel("No active Tensile study yet. Create a preset above.")
+        self.ff_status.setWordWrap(True)
+        ff_l.addWidget(self.ff_status)
+        layout.addWidget(ff_box)
+
+        # 3. Structural FEA & Wind / Snow Loads (Phase 20)
+        fea_box = QtWidgets.QGroupBox("3. Structural FEA && Wind CFD")
+        fea_l = QtWidgets.QVBoxLayout(fea_box)
+        fea_l.setSpacing(6)
+
+        self.load_case_combo = QtWidgets.QComboBox()
+        self.load_case_combo.addItem("Eurocode 1 Snow (0.85 kN/m2)", "ec1_snow")
+        self.load_case_combo.addItem("Eurocode 1 Wind Uplift (26 m/s)", "ec1_wind_uplift")
+        self.load_case_combo.addItem("Eurocode 1 Wind Downward (26 m/s)", "ec1_wind_down")
+        self.load_case_combo.addItem("ASCE 7 Wind Uplift (45 m/s)", "asce7_wind_uplift")
+        self.load_case_combo.addItem("Prestress + Self-Weight Only", "prestress_only")
+        fea_l.addWidget(self.load_case_combo)
+
+        fea_btns = QtWidgets.QHBoxLayout()
+        self.fea_btn = QtWidgets.QPushButton("Run NLGEOM FEA")
+        self.fea_btn.clicked.connect(self.run_structural_fea)
+        self.cfd_btn = QtWidgets.QPushButton("Wind CFD + FEA")
+        self.cfd_btn.clicked.connect(self.run_wind_cfd_fea)
+        fea_btns.addWidget(self.fea_btn)
+        fea_btns.addWidget(self.cfd_btn)
+        fea_l.addLayout(fea_btns)
+
+        self.fea_status = QtWidgets.QLabel("Ready for CalculiX *NLGEOM membrane/cable/mast solve.")
+        self.fea_status.setWordWrap(True)
+        fea_l.addWidget(self.fea_status)
+        layout.addWidget(fea_box)
+
+        # 4. Geodesic Patterning & CNC Plotter Export (Phase 21)
+        pat_box = QtWidgets.QGroupBox("4. Patterning && CNC Cut Export")
+        pat_l = QtWidgets.QVBoxLayout(pat_box)
+        pat_l.setSpacing(6)
+
+        seam_row = QtWidgets.QHBoxLayout()
+        seam_row.addWidget(QtWidgets.QLabel("Seams:"))
+        self.seam_combo = QtWidgets.QComboBox()
+        self.seam_combo.addItem("Geodesic / Auto-Roll", "geodesic")
+        self.seam_combo.addItem("Planar Parallel Strips", "planar")
+        self.seam_combo.addItem("Radial Conic Gores", "radial")
+        seam_row.addWidget(self.seam_combo, 1)
+        pat_l.addLayout(seam_row)
+
+        pat_btns = QtWidgets.QHBoxLayout()
+        self.pat_btn = QtWidgets.QPushButton("Generate Patterns")
+        self.pat_btn.clicked.connect(self.run_patterning)
+        self.export_btn = QtWidgets.QPushButton("Export CNC Pack")
+        self.export_btn.clicked.connect(self.export_cnc_pack)
+        pat_btns.addWidget(self.pat_btn)
+        pat_btns.addWidget(self.export_btn)
+        pat_l.addLayout(pat_btns)
+
+        self.pat_status = QtWidgets.QLabel("Generate flattened patterns with warp/weft compensation.")
+        self.pat_status.setWordWrap(True)
+        pat_l.addWidget(self.pat_status)
+        layout.addWidget(pat_box)
+
+        layout.addStretch(1)
+        scroll.setWidget(container)
+        self.setWidget(scroll)
+
+    def refresh(self):
+        study = get_active_tensile_study()
+        if study is None:
+            self.ff_status.setText("No active Tensile study. Click 'Create Preset' or 'Wizard...'.")
+            return
+        if getattr(study, "FormFindingSummaryJson", ""):
+            try:
+                s = json.loads(study.FormFindingSummaryJson)
+                warn = "PONDING RISK!" if s.get("ponding_warning") else "Drainage OK"
+                self.ff_status.setText(
+                    f"<b>{study.Label}</b><br>"
+                    f"Area: <b>{s.get('surface_area_m2', 0):.2f} m&sup2;</b> | "
+                    f"Anticlastic: <b>{s.get('anticlastic_fraction', 0) * 100:.0f}%</b><br>"
+                    f"Residual: {s.get('residual_ratio', 0):.2e} ({s.get('dr_iterations', 0)} DR iters) | {warn}"
+                )
+            except Exception:
+                pass
+        if getattr(study, "FeaSummaryJson", ""):
+            try:
+                f = json.loads(study.FeaSummaryJson)
+                self.fea_status.setText(
+                    f"<b>{f.get('load_case', 'FEA')}</b>: Peak <b>{f.get('peak_membrane_kn_m', 0):.2f} kN/m</b> "
+                    f"(FoS <b>{f.get('membrane_fos', 0):.2f}</b>)<br>"
+                    f"Max Cable: {f.get('peak_cable_kn', 0):.1f} kN | Wrinkled: {f.get('wrinkled_area_pct', 0):.1f}%"
+                )
+            except Exception:
+                pass
+        if getattr(study, "PatternSummaryJson", ""):
+            try:
+                p = json.loads(study.PatternSummaryJson)
+                self.pat_status.setText(
+                    f"<b>{p.get('panel_count', 0)} Panels</b> | Roll: {p.get('roll_width_m', 0):.2f} m<br>"
+                    f"Roll Used: <b>{p.get('total_roll_length_m', 0):.2f} m</b> | "
+                    f"Waste: <b>{p.get('waste_pct', 0):.1f}%</b>"
+                )
+            except Exception:
+                pass
+
+    def open_wizard(self):
+        dlg = NewTentWizardDialog(self)
+        if dlg.exec() == QtWidgets.QDialog.Accepted:
+            doc = _ensure_doc()
+            mesh = dlg.build_mesh()
+            ff = solve_form_finding(mesh) if dlg.auto_ff_check.isChecked() else None
+            self._last_ff = ff
+            create_or_update_tensile_study(doc, ff.mesh if ff else mesh, ff_result=ff)
+            self.refresh()
+            _fit_view()
+
+    def create_quick_preset(self):
+        doc = _ensure_doc()
+        key = self.preset_combo.currentData()
+        mat_id = self.mat_combo.currentData()
+        kwargs: Dict[str, Any] = {"material_id": mat_id, "prestress_kn_m": self.prestress_spin.value()}
+        if key == "bending_active_tent":
+            kwargs["material_id"] = "ripstop_40d_silnylon"
+            kwargs["prestress_kn_m"] = 0.035
+        elif key == "pneumatic_cushion":
+            kwargs["material_id"] = "etfe_250um"
+            kwargs["prestress_kn_m"] = 0.6
+        mesh = generate_preset(key, **kwargs)
+        ff = solve_form_finding(mesh)
+        self._last_ff = ff
+        create_or_update_tensile_study(doc, ff.mesh, ff_result=ff)
+        self.refresh()
+        _fit_view()
+
+    def run_form_finding(self, show_curvature: bool = False):
+        study = get_active_tensile_study()
+        if study is None:
+            self.create_quick_preset()
+            return
+        mesh = load_mesh_from_study(study)
+        if mesh is None:
+            return
+        mesh.prestress_warp_kn_m = self.prestress_spin.value()
+        mesh.prestress_weft_kn_m = self.prestress_spin.value()
+        ff = solve_form_finding(mesh)
+        self._last_ff = ff
+        create_or_update_tensile_study(
+            study.Document,
+            ff.mesh,
+            ff_result=ff,
+            study_name=study.Name,
+            show_curvature_colors=show_curvature,
+        )
+        self.refresh()
+
+    def toggle_curvature_map(self):
+        self.run_form_finding(show_curvature=True)
+
+    def run_structural_fea(self):
+        try:
+            from tensile_core.tensile_fea import run_tensile_fea_for_study
+
+            study = get_active_tensile_study()
+            if study is None:
+                self.create_quick_preset()
+                study = get_active_tensile_study()
+            lc = self.load_case_combo.currentData()
+            self._last_fea = run_tensile_fea_for_study(study, load_case=lc)
+            self.refresh()
+        except ImportError:
+            self.fea_status.setText("Phase 20 FEA module is not loaded yet.")
+        except Exception as exc:
+            self.fea_status.setText(f"FEA error: {exc}")
+
+    def run_wind_cfd_fea(self):
+        try:
+            from tensile_core.tensile_fea import run_tensile_wind_cfd_and_fea
+
+            study = get_active_tensile_study()
+            if study is None:
+                self.create_quick_preset()
+                study = get_active_tensile_study()
+            self._last_fea = run_tensile_wind_cfd_and_fea(study, wind_speed_m_s=26.0)
+            self.refresh()
+        except ImportError:
+            self.fea_status.setText("Phase 20 OpenFOAM Wind Coupling is not loaded yet.")
+        except Exception as exc:
+            self.fea_status.setText(f"CFD-FEA error: {exc}")
+
+    def run_patterning(self):
+        try:
+            from tensile_core.patterning import generate_patterns_for_study
+
+            study = get_active_tensile_study()
+            if study is None:
+                self.create_quick_preset()
+                study = get_active_tensile_study()
+            mode = self.seam_combo.currentData()
+            self._last_patterns = generate_patterns_for_study(study, seam_mode=mode)
+            self.refresh()
+        except ImportError:
+            self.pat_status.setText("Phase 21 Patterning module is not loaded yet.")
+        except Exception as exc:
+            self.pat_status.setText(f"Patterning error: {exc}")
+
+    def export_cnc_pack(self):
+        try:
+            from tensile_core.plotter_export import export_cnc_fabrication_pack
+
+            study = get_active_tensile_study()
+            if study is None:
+                return
+            out_dir = QtWidgets.QFileDialog.getExistingDirectory(
+                self, "Select CNC Pattern & Cut-List Export Folder"
+            )
+            if not out_dir:
+                return
+            result = export_cnc_fabrication_pack(study, out_dir, pattern_result=self._last_patterns)
+            self.pat_status.setText(
+                f"Exported CNC Pack to <b>{os.path.basename(out_dir)}</b>: "
+                f"DXF + SVG + Hardware BOM ({result.get('panel_count', 0)} panels)."
+            )
+        except ImportError:
+            self.pat_status.setText("Phase 21 CNC Export module is not loaded yet.")
+        except Exception as exc:
+            self.pat_status.setText(f"Export error: {exc}")
+
+
+def show_tensile_inspector(force_show: bool = True) -> TensileInspectorDock:
+    """Create or focus the docked Tensile Membrane Inspector."""
+    global _INSPECTOR_DOCK
+    mw = FreeCADGui.getMainWindow()
+    if _INSPECTOR_DOCK is None or _INSPECTOR_DOCK.parent() is None:
+        _INSPECTOR_DOCK = TensileInspectorDock(mw)
+        if mw is not None:
+            mw.addDockWidget(QtCore.Qt.RightDockWidgetArea, _INSPECTOR_DOCK)
+    _INSPECTOR_DOCK.refresh()
+    if force_show:
+        _INSPECTOR_DOCK.show()
+        _INSPECTOR_DOCK.raise_()
+    return _INSPECTOR_DOCK

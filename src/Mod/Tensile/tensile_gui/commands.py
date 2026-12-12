@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+"""FreeCAD GUI commands for the Tensile Membrane & Tent Engineering workbench."""
+
+from __future__ import annotations
+
+import os
+
+import FreeCAD
+import FreeCADGui
+
+from .ui_panels import NewTentWizardDialog, show_tensile_inspector
+
+
+_ICON_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "Resources", "icons")
+
+
+def _icon(name: str) -> str:
+    return os.path.join(_ICON_DIR, f"{name}.svg")
+
+
+class _CmdTensileNewTent:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_NewTent"),
+            "MenuText": "New Tent",
+            "ToolTip": "Create a parametric tent or tensile membrane structure (Hypar, Conic, Arch, Pneumatic, Bending-Active, or Custom 3D Wire)",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock.open_wizard()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileFormFind:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_FormFind"),
+            "MenuText": "Form-Find",
+            "ToolTip": "Run hybrid Force Density Method (FDM) + Nonlinear Dynamic Relaxation (DR) form-finding",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock.run_form_finding(show_curvature=False)
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileBuildCAD:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_BuildCAD"),
+            "MenuText": "3D Steel & Poles",
+            "ToolTip": "Rebuild 3D parametric CAD masts, arches, flexible poles, bale rings, cables & anchor plates",
+        }
+
+    def Activated(self):
+        from tensile_core.cad_builder import (
+            create_or_update_tensile_study,
+            get_active_tensile_study,
+            load_mesh_from_study,
+        )
+
+        dock = show_tensile_inspector(True)
+        study = get_active_tensile_study()
+        if study is None:
+            dock.create_quick_preset()
+            return
+        mesh = load_mesh_from_study(study)
+        if mesh is not None:
+            create_or_update_tensile_study(study.Document, mesh, study_name=study.Name, build_cad_hardware=True)
+            dock.refresh()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileCurvatureMap:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_CurvatureMap"),
+            "MenuText": "Curvature Map",
+            "ToolTip": "Visualize Gaussian curvature and detect flat or rainwater ponding zones",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock.toggle_curvature_map()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileRunFEA:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_RunFEA"),
+            "MenuText": "Structural FEA",
+            "ToolTip": "Run CalculiX *NLGEOM orthotropic membrane, cable, and mast/pole FEA with Eurocode 1 / ASCE 7 loads",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock.run_structural_fea()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileWindCFD:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_WindCFD"),
+            "MenuText": "Wind CFD",
+            "ToolTip": "Run 3D OpenFOAM wind-tunnel airflow around the tent canopy and couple Cp pressures into CalculiX FEA",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock.run_wind_cfd_fea()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileGeneratePatterns:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_GeneratePatterns"),
+            "MenuText": "Cut Patterns",
+            "ToolTip": "Slice geodesic/planar/radial seams, flatten panels with LSCM/ARAP, apply warp/weft compensation & nest onto fabric roll",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock.run_patterning()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileExportCNC:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_ExportCNC"),
+            "MenuText": "Export CNC",
+            "ToolTip": "Export 1:1 layered CNC plotter DXF/SVG patterns and steel/cable hardware cut-list pack",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock.export_cnc_pack()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileInspector:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_Inspector"),
+            "MenuText": "Inspector",
+            "ToolTip": "Show or dock the Tensile Membrane Engineering Inspector",
+        }
+
+    def Activated(self):
+        show_tensile_inspector(True)
+
+    def IsActive(self):
+        return True
+
+
+def register_tensile_commands() -> None:
+    """Register all Tensile workbench GUI commands idempotently."""
+    cmds = [
+        ("Tensile_NewTent", _CmdTensileNewTent()),
+        ("Tensile_FormFind", _CmdTensileFormFind()),
+        ("Tensile_BuildCAD", _CmdTensileBuildCAD()),
+        ("Tensile_CurvatureMap", _CmdTensileCurvatureMap()),
+        ("Tensile_RunFEA", _CmdTensileRunFEA()),
+        ("Tensile_WindCFD", _CmdTensileWindCFD()),
+        ("Tensile_GeneratePatterns", _CmdTensileGeneratePatterns()),
+        ("Tensile_ExportCNC", _CmdTensileExportCNC()),
+        ("Tensile_Inspector", _CmdTensileInspector()),
+    ]
+    for name, instance in cmds:
+        if name not in FreeCADGui.listCommands():
+            FreeCADGui.addCommand(name, instance)

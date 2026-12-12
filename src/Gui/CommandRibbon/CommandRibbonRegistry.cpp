@@ -632,6 +632,65 @@ void CommandRibbonRegistry::registerDefaultContexts()
         .defaultTabId = "fem_analysis",
     });
 
+    // Contextual Tensile Membrane & Tent Engineering tab (shown when TensileWorkbench is active
+    // or when the active document contains a Tensile study; otherwise Tensile stays in "+ More").
+    registerTab(RibbonTabDef {
+        .id = "tensile_design",
+        .title = "Tensile",
+        .workbenchName = "TensileWorkbench",
+        .groups = {
+            RibbonGroupDef {
+                .id = "tensile_setup",
+                .title = "Tent Setup",
+                .commands = {
+                    {"Tensile_NewTent", Large, "New Tent"},
+                    {"Tensile_Inspector", Large, "Inspector"},
+                    {"Tensile_BuildCAD", Large, "3D Steel"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "tensile_ff",
+                .title = "Form-Find",
+                .commands = {
+                    {"Tensile_FormFind", Large, "Form-Find"},
+                    {"Tensile_CurvatureMap", Large, "Curvature"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "tensile_analysis",
+                .title = "Loads & FEA",
+                .commands = {
+                    {"Tensile_RunFEA", Large, "NLGEOM FEA"},
+                    {"Tensile_WindCFD", Large, "Wind CFD"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "tensile_fab",
+                .title = "Patterning & CNC",
+                .commands = {
+                    {"Tensile_GeneratePatterns", Large, "Patterns"},
+                    {"Tensile_ExportCNC", Large, "Export CNC"},
+                },
+            },
+        },
+    });
+
+    registerContext(RibbonContextDef {
+        .id = "tensile_context",
+        .matchWorkbench = "TensileWorkbench",
+        .tabIds = {
+            "part_features",
+            "sketch_tools",
+            "reference_geometry",
+            "assembly_tools",
+            "fem_analysis",
+            "drawing_entry",
+            "tensile_design",
+            "evaluate_tools",
+        },
+        .defaultTabId = "tensile_design",
+    });
+
     registerContext(RibbonContextDef {
         .id = "techdraw_context",
         .matchWorkbench = "TechDrawWorkbench",

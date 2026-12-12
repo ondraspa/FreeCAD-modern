@@ -125,6 +125,10 @@ if(BUILD_DRAWING)
     add_subdirectory(Drawing)
 endif(BUILD_DRAWING)
 
+if(BUILD_TENSILE)
+    add_subdirectory(Tensile)
+endif(BUILD_TENSILE)
+
 #add_subdirectory(TemplatePyMod)
 
 if(BUILD_TEST)

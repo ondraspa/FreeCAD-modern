@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+SET(Tensile_Base_SRCS
+    Init.py
+    InitGui.py
+    TestTensileApp.py
+)
+
+SET(Tensile_Core_SRCS
+    tensile_core/__init__.py
+    tensile_core/materials.py
+    tensile_core/mesh_model.py
+    tensile_core/presets.py
+    tensile_core/form_finding.py
+    tensile_core/cad_builder.py
+)
+
+SET(Tensile_Gui_SRCS
+    tensile_gui/__init__.py
+    tensile_gui/ui_panels.py
+    tensile_gui/commands.py
+)
+
+SET(Tensile_Test_SRCS
+    tensile_test/__init__.py
+    tensile_test/test_tensile_core.py
+)
+
+SET(Tensile_Icon_SRCS
+    Resources/icons/Tensile_Workbench.svg
+    Resources/icons/Tensile_NewTent.svg
+    Resources/icons/Tensile_FormFind.svg
+    Resources/icons/Tensile_BuildCAD.svg
+    Resources/icons/Tensile_CurvatureMap.svg
+    Resources/icons/Tensile_RunFEA.svg
+    Resources/icons/Tensile_WindCFD.svg
+    Resources/icons/Tensile_GeneratePatterns.svg
+    Resources/icons/Tensile_ExportCNC.svg
+    Resources/icons/Tensile_Inspector.svg
+)
+
+SET(Tensile_ALL_SRCS
+    ${Tensile_Base_SRCS}
+    ${Tensile_Core_SRCS}
+    ${Tensile_Gui_SRCS}
+    ${Tensile_Test_SRCS}
+    ${Tensile_Icon_SRCS}
+)
+
+ADD_CUSTOM_TARGET(Tensile ALL SOURCES ${Tensile_ALL_SRCS})
+
+fc_copy_sources(Tensile "${CMAKE_BINARY_DIR}/Mod/Tensile" ${Tensile_ALL_SRCS})
+
+INSTALL(FILES ${Tensile_Base_SRCS} DESTINATION Mod/Tensile)
+INSTALL(FILES ${Tensile_Core_SRCS} DESTINATION Mod/Tensile/tensile_core)
+INSTALL(FILES ${Tensile_Gui_SRCS} DESTINATION Mod/Tensile/tensile_gui)
+INSTALL(FILES ${Tensile_Test_SRCS} DESTINATION Mod/Tensile/tensile_test)
+INSTALL(FILES ${Tensile_Icon_SRCS} DESTINATION Mod/Tensile/Resources/icons)

@@ -39,6 +39,7 @@
 #include <QVBoxLayout>
 
 #include <App/Application.h>
+#include <App/Document.h>
 #include <App/DocumentObject.h>
 #include <Base/Parameter.h>
 #include <Base/Type.h>
@@ -419,6 +420,38 @@ void CommandRibbonBar::refreshContext(
         }
         if (targetTabId.empty()) {
             targetTabId = fallbackTabId;
+        }
+    }
+
+    // Auto-show contextual Tensile tab whenever the active document holds a Tensile study,
+    // even while working in Features/Assembly/FEM, while keeping default CAD documents clean.
+    if (!isDrawingView && !m_isStartView) {
+        const App::Document* activeDoc = App::GetApplication().getActiveDocument();
+        bool hasTensileStudy = false;
+        if (activeDoc) {
+            for (const App::DocumentObject* obj : activeDoc->getObjects()) {
+                if (obj && obj->getPropertyByName("TensileStudyType")) {
+                    hasTensileStudy = true;
+                    break;
+                }
+            }
+        }
+        if (hasTensileStudy) {
+            const bool alreadyShown = std::any_of(
+                m_visibleTabs.begin(),
+                m_visibleTabs.end(),
+                [](const RibbonTabDef& t) { return t.id == "tensile_design"; }
+            );
+            if (!alreadyShown) {
+                if (const auto* tensileTab = registry.findTab("tensile_design")) {
+                    auto evalIt = std::find_if(
+                        m_visibleTabs.begin(),
+                        m_visibleTabs.end(),
+                        [](const RibbonTabDef& t) { return t.id == "evaluate_tools"; }
+                    );
+                    m_visibleTabs.insert(evalIt, *tensileTab);
+                }
+            }
         }
     }
 

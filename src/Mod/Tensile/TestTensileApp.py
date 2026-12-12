@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+"""Unit test entry point for the Tensile Membrane & Tent Engineering module."""
+
+from tensile_test.test_tensile_core import TestTensileCore  # noqa: F401
