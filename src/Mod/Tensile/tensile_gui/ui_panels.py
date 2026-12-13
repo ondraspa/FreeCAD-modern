@@ -522,6 +522,10 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         pat_btns.addWidget(self.export_btn)
         pat_l.addLayout(pat_btns)
 
+        self.preview_pat_btn = QtWidgets.QPushButton("Preview 2D Fabric Roll Nesting")
+        self.preview_pat_btn.clicked.connect(self.preview_patterns_2d)
+        pat_l.addWidget(self.preview_pat_btn)
+
         self.pat_status = QtWidgets.QLabel("Generate flattened patterns with warp/weft compensation.")
         self.pat_status.setWordWrap(True)
         pat_l.addWidget(self.pat_status)
@@ -558,6 +562,8 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
                 )
             except Exception:
                 pass
+        else:
+            self.fea_status.setText("Ready for CalculiX *NLGEOM membrane/cable/mast solve.")
         if getattr(study, "PatternSummaryJson", ""):
             try:
                 p = json.loads(study.PatternSummaryJson)
@@ -568,6 +574,8 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
                 )
             except Exception:
                 pass
+        else:
+            self.pat_status.setText("Generate flattened patterns with warp/weft compensation.")
 
     def open_wizard(self):
         dlg = NewTentWizardDialog(self)
@@ -669,6 +677,20 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         except Exception as exc:
             self.pat_status.setText(f"Patterning error: {exc}")
 
+    def preview_patterns_2d(self, modal: bool = True):
+        """Render the nested 2D fabric roll with crisp native QPainter vector graphics."""
+        if self._last_patterns is None:
+            self.run_patterning()
+        if self._last_patterns is None:
+            return None
+        dlg = build_pattern_preview_dialog(self._last_patterns, self)
+        if modal:
+            dlg.exec()
+        else:
+            dlg.show()
+            dlg.raise_()
+        return dlg
+
     def export_cnc_pack(self):
         try:
             from tensile_core.plotter_export import export_cnc_fabrication_pack
@@ -690,6 +712,136 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
             self.pat_status.setText("Phase 21 CNC Export module is not loaded yet.")
         except Exception as exc:
             self.pat_status.setText(f"Export error: {exc}")
+
+
+class RollNestingPreviewWidget(QtWidgets.QWidget):
+    """Crisp anti-aliased 2D fabric roll nesting & CNC cut-layer preview widget."""
+
+    def __init__(self, pattern_result, parent=None):
+        super().__init__(parent)
+        self._pat = pattern_result
+        self.setMinimumSize(780, 320)
+
+    def paintEvent(self, event):
+        from PySide import QtGui
+
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        rect = self.rect()
+        painter.fillRect(rect, QtGui.QColor("#0f172a"))
+
+        pat = self._pat
+        if pat is None or not pat.panels:
+            return
+
+        roll_w_mm = max(500.0, pat.roll_width_m * 1000.0)
+        roll_l_mm = max(1000.0, pat.total_roll_length_m * 1000.0)
+        pad_px = 28.0
+        avail_w = max(50.0, rect.width() - 2.0 * pad_px)
+        avail_h = max(50.0, rect.height() - 2.0 * pad_px - 22.0)
+
+        # Render roll in 1..2 wrapped bands if super long so panels look large and crisp!
+        # Or keep true aspect with generous horizontal fill
+        sx = avail_w / roll_l_mm
+        sy = avail_h / roll_w_mm
+        scale = min(sx, sy)
+        draw_w = roll_l_mm * scale
+        draw_h = roll_w_mm * scale
+        ox0 = (rect.width() - draw_w) * 0.5
+        oy0 = (rect.height() - draw_h) * 0.5 + 6.0
+
+        def _pt(x_mm: float, y_mm: float) -> QtCore.QPointF:
+            return QtCore.QPointF(ox0 + x_mm * scale, oy0 + (roll_w_mm - y_mm) * scale)
+
+        # Fabric roll sheet background & border (ROLL_BOUNDARY)
+        roll_rect = QtCore.QRectF(ox0, oy0, draw_w, draw_h)
+        painter.fillRect(roll_rect, QtGui.QColor("#f8fafc"))
+        painter.setPen(QtGui.QPen(QtGui.QColor("#64748b"), 2.0))
+        painter.drawRect(roll_rect)
+
+        # 5-meter ruler ticks along bottom edge
+        step_m = 2 if pat.total_roll_length_m <= 20.0 else 5
+        painter.setPen(QtGui.QPen(QtGui.QColor("#94a3b8"), 1.0))
+        font_tick = painter.font()
+        font_tick.setPointSize(8)
+        painter.setFont(font_tick)
+        m_cur = 0
+        while m_cur * 1000.0 <= roll_l_mm + 1.0:
+            p_top = _pt(m_cur * 1000.0, 0.0)
+            painter.drawLine(p_top, QtCore.QPointF(p_top.x(), p_top.y() + 6.0))
+            painter.drawText(QtCore.QPointF(p_top.x() - 8.0, p_top.y() + 18.0), f"{m_cur}m")
+            m_cur += step_m
+
+        # Draw each nested cutting panel
+        pen_cut = QtGui.QPen(QtGui.QColor("#ef4444"), 1.8)
+        pen_seam = QtGui.QPen(QtGui.QColor("#2563eb"), 1.3, QtCore.Qt.DashLine)
+        pen_notch = QtGui.QPen(QtGui.QColor("#16a34a"), 1.8)
+        fill_panel = QtGui.QBrush(QtGui.QColor(14, 165, 233, 45))
+
+        font_lbl = painter.font()
+        font_lbl.setPointSize(9)
+        font_lbl.setBold(True)
+        painter.setFont(font_lbl)
+
+        for panel in pat.panels:
+            px, py = panel.roll_offset_mm
+            cut_poly = QtGui.QPolygonF([_pt(x + px, y + py) for x, y in panel.cut_outline_mm])
+            seam_poly = QtGui.QPolygonF([_pt(x + px, y + py) for x, y in panel.seam_outline_mm])
+
+            painter.setBrush(fill_panel)
+            painter.setPen(pen_cut)
+            painter.drawPolygon(cut_poly)
+
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.setPen(pen_seam)
+            painter.drawPolygon(seam_poly)
+
+            painter.setPen(pen_notch)
+            for n in panel.notches_mm:
+                p_l = _pt(n.p_left[0] + px, n.p_left[1] + py)
+                p_t = _pt(n.p_tip[0] + px, n.p_tip[1] + py)
+                p_r = _pt(n.p_right[0] + px, n.p_right[1] + py)
+                painter.drawLine(p_l, p_t)
+                painter.drawLine(p_t, p_r)
+
+            br = seam_poly.boundingRect()
+            painter.setPen(QtGui.QColor("#0f172a"))
+            painter.drawText(br, QtCore.Qt.AlignCenter, panel.panel_id)
+
+        # Draw corner reinforcement patches
+        pen_patch = QtGui.QPen(QtGui.QColor("#9333ea"), 1.6)
+        fill_patch = QtGui.QBrush(QtGui.QColor(168, 85, 247, 55))
+        for rp in pat.corner_patches:
+            px, py = rp.roll_offset_mm
+            poly = QtGui.QPolygonF([_pt(x + px, y + py) for x, y in rp.outline_mm])
+            painter.setBrush(fill_patch)
+            painter.setPen(pen_patch)
+            painter.drawPolygon(poly)
+
+        painter.end()
+
+
+def build_pattern_preview_dialog(pattern_result, parent=None) -> QtWidgets.QDialog:
+    """Create a crisp 2D Fabric Roll Nesting & CNC Cut Preview dialog."""
+    dlg = QtWidgets.QDialog(parent or FreeCADGui.getMainWindow())
+    dlg.setWindowTitle("2D Fabric Roll Nesting & CNC Pattern Preview")
+    dlg.resize(900, 460)
+    vl = QtWidgets.QVBoxLayout(dlg)
+    vl.setSpacing(8)
+    lbl = QtWidgets.QLabel(
+        f"<b>{pattern_result.seam_mode.title()} Cutting Patterns</b> — {pattern_result.diagnostics}<br>"
+        "<span style='color:#94a3b8'>Red: CUT_LINE (weld + cable pocket) &nbsp;|&nbsp; "
+        "Blue dashed: SEAM_LINE &nbsp;|&nbsp; Green: Alignment V-Notches &nbsp;|&nbsp; "
+        "Purple: Corner Reinforcement Patches</span>"
+    )
+    lbl.setWordWrap(True)
+    vl.addWidget(lbl)
+    canvas = RollNestingPreviewWidget(pattern_result, dlg)
+    vl.addWidget(canvas, 1)
+    btns = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+    btns.rejected.connect(dlg.close)
+    vl.addWidget(btns)
+    return dlg
 
 
 def show_tensile_inspector(force_show: bool = True) -> TensileInspectorDock:

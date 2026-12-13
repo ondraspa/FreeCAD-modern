@@ -4,3 +4,4 @@
 
 from tensile_test.test_tensile_core import TestTensileCore  # noqa: F401
 from tensile_test.test_tensile_fea import TestTensileFea  # noqa: F401
+from tensile_test.test_tensile_patterning import TestTensilePatterning  # noqa: F401

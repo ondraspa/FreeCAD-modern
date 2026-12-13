@@ -480,13 +480,9 @@ def _write_calculix_tensile_deck(
         [
             "*STEP, NLGEOM, INC=120",
             "*STATIC",
-            "0.15, 1.0, 1.0e-6, 0.35",
-        ]
-    )
-    if pole_groups:
-        lines.extend(["*CONTROLS, PARAMETERS=FIELD", "0.02, 0.05"])
-    lines.extend(
-        [
+            "0.20, 1.0, 1.0e-6, 0.40",
+            "*CONTROLS, PARAMETERS=FIELD",
+            "0.015, 0.02" if not pole_groups else "0.02, 0.05",
             "*DLOAD",
             "EMEM, GRAV, 9.81, 0.0, 0.0, -1.0",
         ]
@@ -712,15 +708,8 @@ def run_tensile_fea(
     if proc.returncode != 0:
         inp_path = os.path.join(run_dir, f"{job_name}.inp")
         txt = open(inp_path, "r", encoding="utf-8").read()
-        # Insert relaxed field controls in Step 2 (second *STEP)
-        marker = "*DLOAD\nEMEM, GRAV"
-        if marker in txt:
-            stabilized = txt.replace(
-                marker,
-                "*CONTROLS, PARAMETERS=FIELD\n0.03, 0.05\n*CONTROLS, PARAMETERS=TIME INCREMENTATION\n12, 16, 9, 24, 12, 4, 12, 10\n"
-                + marker,
-                1,
-            )
+        stabilized = txt.replace("0.015, 0.02", "0.04, 0.08").replace("0.02, 0.05", "0.05, 0.10")
+        if stabilized != txt:
             with open(inp_path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(stabilized)
             proc = subprocess.run(
