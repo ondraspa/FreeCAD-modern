@@ -20,12 +20,14 @@ SET(Tensile_Core_SRCS
     tensile_core/wind_normatives.py
     tensile_core/rigging_library.py
     tensile_core/compliance_report.py
+    tensile_core/stretch_tent.py
 )
 
 SET(Tensile_Gui_SRCS
     tensile_gui/__init__.py
     tensile_gui/ui_panels.py
     tensile_gui/wind_rigging_ui.py
+    tensile_gui/stretch_tent_ui.py
     tensile_gui/commands.py
 )
 
@@ -35,11 +37,13 @@ SET(Tensile_Test_SRCS
     tensile_test/test_tensile_fea.py
     tensile_test/test_tensile_patterning.py
     tensile_test/test_wind_rigging_compliance.py
+    tensile_test/test_stretch_tent.py
 )
 
 SET(Tensile_Icon_SRCS
     Resources/icons/Tensile_Workbench.svg
     Resources/icons/Tensile_NewTent.svg
+    Resources/icons/Tensile_StretchTent.svg
     Resources/icons/Tensile_FormFind.svg
     Resources/icons/Tensile_BuildCAD.svg
     Resources/icons/Tensile_CurvatureMap.svg

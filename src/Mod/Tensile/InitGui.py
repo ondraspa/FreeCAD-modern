@@ -25,6 +25,7 @@ class TensileWorkbench(FreeCADGui.Workbench):
 
         design_cmds = [
             "Tensile_NewTent",
+            "Tensile_StretchWorkspace",
             "Tensile_FormFind",
             "Tensile_BuildCAD",
             "Tensile_RiggingBuilder",

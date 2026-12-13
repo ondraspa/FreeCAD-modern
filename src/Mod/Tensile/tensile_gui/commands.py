@@ -214,6 +214,24 @@ class _CmdTensileComplianceReport:
         return True
 
 
+class _CmdTensileStretchWorkspace:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_StretchTent"),
+            "MenuText": "Stretch Tent Studio",
+            "ToolTip": "Open the Freeform Stretch Tent Design Workspace (adjusted elastomeric mushroom-dome form-finding, 2D pole planner & authentic rigging kit)",
+        }
+
+    def Activated(self):
+        from .stretch_tent_ui import StretchTentWorkspaceDialog
+
+        dlg = StretchTentWorkspaceDialog(FreeCADGui.getMainWindow())
+        dlg.exec()
+
+    def IsActive(self):
+        return True
+
+
 class _CmdTensileInspector:
     def GetResources(self):
         return {
@@ -233,6 +251,7 @@ def register_tensile_commands() -> None:
     """Register all Tensile workbench GUI commands idempotently."""
     cmds = [
         ("Tensile_NewTent", _CmdTensileNewTent()),
+        ("Tensile_StretchWorkspace", _CmdTensileStretchWorkspace()),
         ("Tensile_FormFind", _CmdTensileFormFind()),
         ("Tensile_BuildCAD", _CmdTensileBuildCAD()),
         ("Tensile_CurvatureMap", _CmdTensileCurvatureMap()),

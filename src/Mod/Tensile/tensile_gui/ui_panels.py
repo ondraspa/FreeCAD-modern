@@ -545,6 +545,11 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         norm_row1.addWidget(self.rig_btn)
         norm_l.addLayout(norm_row1)
 
+        self.stretch_ws_btn = QtWidgets.QPushButton("Freeform Stretch Tent Workspace...")
+        self.stretch_ws_btn.setStyleSheet("font-weight:bold;")
+        self.stretch_ws_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_StretchWorkspace"))
+        norm_l.addWidget(self.stretch_ws_btn)
+
         self.norm_rep_btn = QtWidgets.QPushButton("Generate Normative Compliance Report (EU/CZ/ES)")
         self.norm_rep_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_ComplianceReport"))
         norm_l.addWidget(self.norm_rep_btn)
