@@ -1162,6 +1162,7 @@ def run_tensile_fea_for_study(
     load_case: str = "ec1_snow",
     snow_sk_kn_m2: Optional[float] = None,
     wind_speed_m_s: Optional[float] = None,
+    custom_tri_pressure_pa: Optional[np.ndarray] = None,
 ) -> TensileFeaResult:
     """Run CalculiX *NLGEOM FEA on an active FreeCAD TensileStudy and apply results."""
     mesh = load_mesh_from_study(study)
@@ -1172,6 +1173,7 @@ def run_tensile_fea_for_study(
         load_case=load_case,
         snow_sk_kn_m2=snow_sk_kn_m2,
         wind_speed_m_s=wind_speed_m_s,
+        custom_tri_pressure_pa=custom_tri_pressure_pa,
     )
     _apply_fea_result_to_study(study, mesh, res)
     return res

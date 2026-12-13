@@ -27,15 +27,18 @@ class TensileWorkbench(FreeCADGui.Workbench):
             "Tensile_NewTent",
             "Tensile_FormFind",
             "Tensile_BuildCAD",
+            "Tensile_RiggingBuilder",
             "Tensile_CurvatureMap",
         ]
         sim_cmds = [
+            "Tensile_WindCalculator",
             "Tensile_RunFEA",
             "Tensile_WindCFD",
         ]
         fab_cmds = [
             "Tensile_GeneratePatterns",
             "Tensile_ExportCNC",
+            "Tensile_ComplianceReport",
             "Tensile_Inspector",
         ]
         self.appendToolbar("Tensile Design", design_cmds)

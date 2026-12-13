@@ -17,11 +17,15 @@ SET(Tensile_Core_SRCS
     tensile_core/flattening.py
     tensile_core/patterning.py
     tensile_core/plotter_export.py
+    tensile_core/wind_normatives.py
+    tensile_core/rigging_library.py
+    tensile_core/compliance_report.py
 )
 
 SET(Tensile_Gui_SRCS
     tensile_gui/__init__.py
     tensile_gui/ui_panels.py
+    tensile_gui/wind_rigging_ui.py
     tensile_gui/commands.py
 )
 
@@ -30,6 +34,7 @@ SET(Tensile_Test_SRCS
     tensile_test/test_tensile_core.py
     tensile_test/test_tensile_fea.py
     tensile_test/test_tensile_patterning.py
+    tensile_test/test_wind_rigging_compliance.py
 )
 
 SET(Tensile_Icon_SRCS
@@ -38,10 +43,13 @@ SET(Tensile_Icon_SRCS
     Resources/icons/Tensile_FormFind.svg
     Resources/icons/Tensile_BuildCAD.svg
     Resources/icons/Tensile_CurvatureMap.svg
+    Resources/icons/Tensile_WindCalc.svg
+    Resources/icons/Tensile_RiggingBuilder.svg
     Resources/icons/Tensile_RunFEA.svg
     Resources/icons/Tensile_WindCFD.svg
     Resources/icons/Tensile_GeneratePatterns.svg
     Resources/icons/Tensile_ExportCNC.svg
+    Resources/icons/Tensile_NormReport.svg
     Resources/icons/Tensile_Inspector.svg
 )
 

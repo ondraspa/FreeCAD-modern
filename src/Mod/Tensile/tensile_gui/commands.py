@@ -160,6 +160,60 @@ class _CmdTensileExportCNC:
         return True
 
 
+class _CmdTensileWindCalculator:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_WindCalc"),
+            "MenuText": "Wind / Snow Calc",
+            "ToolTip": "Easy Country Wind & Snow Load Calculator for EU (EN 1991-1-4), Czech Republic (ČSN EN NA) & Spain (CTE DB-SE-AE)",
+        }
+
+    def Activated(self):
+        from .wind_rigging_ui import WindSnowCalculatorDialog
+
+        dlg = WindSnowCalculatorDialog(FreeCADGui.getMainWindow())
+        dlg.exec()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileRiggingBuilder:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_RiggingBuilder"),
+            "MenuText": "Rigging & Stage Sim",
+            "ToolTip": "Snap-together Tent Rigging Library (F34/F33 trusses, masts, turnbuckles, shackles, ballast) & Modular Truss Stage Simulator",
+        }
+
+    def Activated(self):
+        from .wind_rigging_ui import RiggingStageBuilderDialog
+
+        dlg = RiggingStageBuilderDialog(FreeCADGui.getMainWindow())
+        dlg.exec()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileComplianceReport:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_NormReport"),
+            "MenuText": "Normative Report",
+            "ToolTip": "Generate automated structural & ballast compliance dossier (HTML + PDF + JSON) for EU, CZ (ČSN EN), or ES (CTE DB-SE-AE)",
+        }
+
+    def Activated(self):
+        from .wind_rigging_ui import ComplianceReportDialog
+
+        dlg = ComplianceReportDialog(FreeCADGui.getMainWindow())
+        dlg.exec()
+
+    def IsActive(self):
+        return True
+
+
 class _CmdTensileInspector:
     def GetResources(self):
         return {
@@ -182,10 +236,13 @@ def register_tensile_commands() -> None:
         ("Tensile_FormFind", _CmdTensileFormFind()),
         ("Tensile_BuildCAD", _CmdTensileBuildCAD()),
         ("Tensile_CurvatureMap", _CmdTensileCurvatureMap()),
+        ("Tensile_WindCalculator", _CmdTensileWindCalculator()),
+        ("Tensile_RiggingBuilder", _CmdTensileRiggingBuilder()),
         ("Tensile_RunFEA", _CmdTensileRunFEA()),
         ("Tensile_WindCFD", _CmdTensileWindCFD()),
         ("Tensile_GeneratePatterns", _CmdTensileGeneratePatterns()),
         ("Tensile_ExportCNC", _CmdTensileExportCNC()),
+        ("Tensile_ComplianceReport", _CmdTensileComplianceReport()),
         ("Tensile_Inspector", _CmdTensileInspector()),
     ]
     for name, instance in cmds:

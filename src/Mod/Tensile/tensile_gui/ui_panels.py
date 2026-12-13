@@ -531,6 +531,25 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         pat_l.addWidget(self.pat_status)
         layout.addWidget(pat_box)
 
+        # 5. Country Wind/Snow (EU/CZ/ES), Rigging Simulator & Normative Report (Phase 23)
+        norm_box = QtWidgets.QGroupBox("5. Wind (EU/CZ/ES), Rigging && Norm Report")
+        norm_l = QtWidgets.QVBoxLayout(norm_box)
+        norm_l.setSpacing(6)
+
+        norm_row1 = QtWidgets.QHBoxLayout()
+        self.wind_calc_btn = QtWidgets.QPushButton("Wind / Snow Calc")
+        self.wind_calc_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_WindCalculator"))
+        self.rig_btn = QtWidgets.QPushButton("Rigging && Stage Sim")
+        self.rig_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_RiggingBuilder"))
+        norm_row1.addWidget(self.wind_calc_btn)
+        norm_row1.addWidget(self.rig_btn)
+        norm_l.addLayout(norm_row1)
+
+        self.norm_rep_btn = QtWidgets.QPushButton("Generate Normative Compliance Report (EU/CZ/ES)")
+        self.norm_rep_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_ComplianceReport"))
+        norm_l.addWidget(self.norm_rep_btn)
+        layout.addWidget(norm_box)
+
         layout.addStretch(1)
         scroll.setWidget(container)
         self.setWidget(scroll)

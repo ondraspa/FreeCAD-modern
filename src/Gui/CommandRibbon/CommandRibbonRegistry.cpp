@@ -714,11 +714,12 @@ void CommandRibbonRegistry::registerDefaultContexts()
         .groups = {
             RibbonGroupDef {
                 .id = "tensile_setup",
-                .title = "Tent Setup",
+                .title = "Tent & Rigging",
                 .commands = {
                     {"Tensile_NewTent", Large, "New Tent"},
                     {"Tensile_Inspector", Large, "Inspector"},
                     {"Tensile_BuildCAD", Large, "3D Steel"},
+                    {"Tensile_RiggingBuilder", Large, "Rigging Sim"},
                 },
             },
             RibbonGroupDef {
@@ -731,18 +732,20 @@ void CommandRibbonRegistry::registerDefaultContexts()
             },
             RibbonGroupDef {
                 .id = "tensile_analysis",
-                .title = "Loads & FEA",
+                .title = "Wind & FEA",
                 .commands = {
+                    {"Tensile_WindCalculator", Large, "Wind / Snow"},
                     {"Tensile_RunFEA", Large, "NLGEOM FEA"},
                     {"Tensile_WindCFD", Large, "Wind CFD"},
                 },
             },
             RibbonGroupDef {
                 .id = "tensile_fab",
-                .title = "Patterning & CNC",
+                .title = "CNC & Norm Report",
                 .commands = {
                     {"Tensile_GeneratePatterns", Large, "Patterns"},
                     {"Tensile_ExportCNC", Large, "Export CNC"},
+                    {"Tensile_ComplianceReport", Large, "Norm Report"},
                 },
             },
         },
