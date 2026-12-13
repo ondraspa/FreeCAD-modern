@@ -1,58 +1,331 @@
-<a href="https://freecad.org"><img src="/src/Gui/Icons/freecad.svg" height="100px" width="100px"></a>
+<div align="center">
+  <a href="https://freecad.org"><img src="src/Gui/Icons/freecad.svg" height="92" width="92" alt="FreeCAD-modern logo"></a>
+  <h1>FreeCAD-modern</h1>
+  <p><strong>A Modern Parametric CAD, Simulation, Interop &amp; Tensile Engineering Fork of FreeCAD</strong></p>
+  <p>
+    100% native <code>.FCStd</code> compatibility &bull; Compact ribbon ergonomics &bull; Integrated CalculiX FEM, OpenFOAM CFD &amp; Reverse Topology &bull; Live Blender Bridge &bull; Parametric Tensile &amp; Stretch Tent Engineering
+  </p>
+  <p>
+    <a href="#workspace-and-modern-interface">Interface</a> &bull;
+    <a href="#faster-2d-sketching-and-diagnostics">Sketcher</a> &bull;
+    <a href="#direct-3d-modeling-safety-nets-and-sheet-metal">3D &amp; Sheet Metal</a> &bull;
+    <a href="#assembly-parametrics-and-model-tree">Assembly &amp; Parametrics</a> &bull;
+    <a href="#studio-visuals-and-2d-production-drawings">Studio &amp; Drawings</a> &bull;
+    <a href="#integrated-simulation-fem-reverse-topology-and-cfd">FEM / TopOpt / CFD</a> &bull;
+    <a href="#universal-interop-and-live-blender-bridge">Interop &amp; Blender</a> &bull;
+    <a href="#tensile-membrane-and-freeform-stretch-tent-engineering">Tensile &amp; Stretch Tents</a> &bull;
+    <a href="#how-to-build-and-run">Build &amp; Run</a>
+  </p>
+</div>
 
-# FreeCAD-modern
-
-### A Modern UX Fork of FreeCAD
-
-`FreeCAD-modern` is a usability-focused fork of [FreeCAD](https://github.com/FreeCAD/FreeCAD) built to deliver the compact desktop interface, visual clarity, and everyday modeling speed expected from other top CAD software — while keeping **100% compatibility with upstream FreeCAD `.FCStd` files** and leaving the classic FreeCAD layout available at any time.
+<p align="center">
+  <img src="docs/images/part_capped_section.png" width="960" alt="FreeCAD-modern workspace with compact Command Ribbon and real-time hatched capped 3D section view">
+  <br>
+  <em>Compact dark &amp; light desktop Command Ribbon, real-time solid-capped 3D section cuts, floating viewport HUDs, and full native <code>.FCStd</code> compatibility.</em>
+</p>
 
 ---
 
-## What Makes This Fork Different
+## End-to-End Engineering Workflow
 
-`FreeCAD-modern` layers modern desktop CAD ergonomics directly on top of FreeCAD's parametric kernel, without changing file formats or breaking existing projects:
+`FreeCAD-modern` keeps your entire design-to-fabrication pipeline inside **one standard `.FCStd` document** — switching seamlessly between curated task tabs while leaving classic FreeCAD workbenches one click away under **`+ More ▾`**:
 
-* **Compact Modern Desktop Interface**
-  * Context-aware **Command Ribbon** (Features, Sketch, Reference, Evaluate, Assembly, Drawing) sized for compact desktop viewports, paired with curated **Modern CAD** (Dark) and **Modern CAD Light** preference packs and vector icon styling.
-  * Viewport overlays inspired by workflows in other top CAD software: **Heads-Up View Bar**, **Confirmation Corner**, **Context Mini-Toolbar**, **Selection Breadcrumbs**, **`S` Shortcut Bar**, **`Shift+Space` View Orientation Popover** (3×3 orthographic/axonometric grid plus Normal To, Fit All, and Section Cut, while keeping `Space` for Hide/Show), and **Mouse Gestures**.
-* **Everyday Speed & Viewport Inspection**
-  * **Real-Time Capped 3D Section View**: replaces hollow clipping with GPU clipping plus live tessellation-sliced solid cut-face caps, per-body pastel tinting, diagonal hatching, crisp outlines, an interactive 3D drag arrow gizmo, `XY / XZ / YZ / Pick Face / Flip` pills, typed offset and tilt controls, and 1-click **Freeze Section**.
-  * **3D Selection Filter Bar (`Alt+F`) & Topology Pickers**: floating filter pill (`Faces (X)`, `Edges (E)`, `Vertices (V)`, `Bodies (B)`, `Esc` to clear) that suspends automatically during Sketch edits and task dialogs, paired with context **Select Edge Loop** and **Select Coplanar Faces**.
-  * **Mass Properties & 3D Center of Mass**: 1-click **Mass Properties** and toggleable 3D **Center of Mass** crosshair glyph on the **Evaluate** ribbon, plus live solid `Volume / Mass / Area / CoM` chips and a `Mass…` shortcut inside the expanded **Quick Measure HUD**.
-  * **Command Search (`Alt+C` / `Ctrl+K` / `Cmd+K` or top-right `⌕`)**: fuzzy search across commands, tooltips, and common CAD terminology.
-  * **Floating Quick Measure HUD**: live bottom-right measurement pill for selected faces, edges, vertices, and bodies, expanding to show `ΔX / ΔY / ΔZ` or solid mass/CoM properties with click-to-copy.
-  * **Isolate & Hover-Hide (`Y` / `Shift+Y`)**: isolate selected parts in `Hidden` or `Transparent` context modes with clean visibility restore, or tap `Y` over any part to hide it and `Shift+Y` to restore.
-  * **Select Other (`` ` `` or `G, G`)**: cycle through overlapping faces and hidden geometry directly under the cursor.
-* **Faster 2D Sketching**
-  * **Sticky Magnetic Snapping**: persistent inference guides, endpoint/midpoint/quadrant/intersection capture, and drag hysteresis so snaps stay locked cleanly.
-  * **Shaded Closed Sketch Contours**: live translucent shading of closed sketch profiles (darker for nested loops, 1-click toggle) with clickable multi-contour sub-regions so one master sketch can drive multiple Pads and Pockets.
-  * **Live Open-Gap & T-Junction Diagnostics**: highlights unconnected endpoints with amber rings and T-junctions with red diamonds (auto-suppressed while actively drawing), paired with a floating pill offering **Zoom** and 1-click **Fix Gaps** to add missing coincident constraints.
-  * **1-Click Convert Entities & Break External Link**: project pre-selected 3D edges or whole face boundary loops directly as defining sketch geometry (rendered in teal, distinct from purple reference curves), with 1-click detach to independent editable geometry.
-  * **Interactive Sketch Linear & Circular Patterns**: live ghost-preview pattern tools with draggable translucent parameter pills (`Count`, `Spacing`/`Span`, `Angle`, `Flip`, `Equal`, and optional auto-constraints).
-  * **Auto-Constrained Offset & Power-Trim Swipe Trail**: Sketch Offset defaults to adding offset constraints in Modern CAD packs and adds **Bi-directional** and **Cap ends** toggles; hold-and-drag Trim renders a visible live cut trail, paired with **Trim to Construction** (`J`) and high-contrast sketch state colors.
-  * **Light Translucent Dimension & Expression Editors**: frameless, draggable, semi-transparent inline pills with icon-only actions (`✓`, `✕`, `R/Ø`, Reference, optional Name) instead of bulky `OK`/`Cancel` dialogs.
-  * **Single-Key Sketcher Hotkeys** (scoped to `Modern CAD` / `Modern CAD Light`): `L` Line, `C` Circle, `R` Rectangle, `Q` Construction, `T` Trim, `I` Coincident, `M` Symmetric, alongside `D` Dimension, `H`, `V`, and `E`.
-* **Direct 3D Editing, Smart Diagnostics & Modeling**
-  * **Instant3D Direct Drag Handles & Inline Callout**: enabled by default on the Features ribbon so you can drag Pad, Pocket, Revolution, Hole, Fillet, and Chamfer dimensions directly in 3D or click the floating translucent callout for exact input.
-  * **Fillet & Chamfer Max-Radius Safety Net**: when an edge radius/size fails, highlights the exact failing edge(s) in crimson in 3D and in the selection list, probes the maximum valid radius, and shows an inline recovery bar (`[Use Max mm]` / `[Drop Edge]`).
-  * **Plain-Language Error Assistant**: translates cryptic geometry-kernel recompute errors into actionable plain-language banners and Model Tree hover tooltips with 1-click guided fixes (open sketch with gap diagnostics, enable `Allow Compound`, adopt into active Body, jump to Fillet/Chamfer Safety Net, or launch Reference Repair).
-  * **Seamless Body Adoption & Spacing-First Patterns**: loose root sketches selected for Pad, Pocket, or Revolution are adopted cleanly into the active Body without blocking copy prompts, and PartDesign Linear Patterns default to intuitive instance-to-instance `Spacing` with clickable per-instance skip markers.
-  * **Show Final Ghost Preview**: display a translucent ghost of the final body while editing earlier features in the history tree.
-* **Assembly & Topology Ergonomics**
-  * **Smart Mate Accelerators & Width / Center Mate**: live hover mate-connector coordinate triads with `Shift`-to-Lock, 1-click **Fastened (Lock All)**, **Flip Z**, **Rotate 90°**, **Width / Center Mate** (symmetrically centers a component between two parallel faces using native Assembly Distance joints), and **Assembly Replicate** to auto-mate repeated hardware into matching holes in one step.
-  * **`Ctrl+Drag` Quick Duplicate & Interactive Exploded View Bar**: hold `Ctrl` while dragging any assembly component (including grounded parts) to clone a linked `App::Link` instance and place it in one undoable move; scrub any Exploded View smoothly from `0%–100%` with **Play / Pause**, **Collapse**, and 1-click **Send to Drawing**.
-  * Component degree-of-freedom status indicators in the Model Tree and **Interference Detection**.
-  * **Rollback Bar** and missing-reference diagnostics with ghost visualization to inspect and recover from topology changes cleanly.
-* **Parametrics, Configurations & Model Tree Clarity**
-  * **Collapsible `Variables` Drawer (`App::VarSet`) & `#name` Autocomplete**: create, inline-edit, and delete native document variables directly in the Model pane with live recompute, and type `#` in any expression box to autocomplete `#name = value (VarSet.name)`.
-  * **Visual `Configurations` Drawer**: capture and switch named design variants directly in the Model pane (updating `App::VarSet` dimensions and native feature/joint `Suppressed` flags in one click), stored natively inside a standard `App::VarSet` for 100% `.FCStd` compatibility.
-  * **Dynamic Parent/Child Reference Arrows**: hover any feature in the Model Tree to highlight upstream parents (blue) and downstream children (violet) with curved gutter arrows (toggleable via `Tree Settings`).
-* **Studio Visuals & 2D Production Drawings**
-  * **Quick Appearance & Material Swatch Drawer + Studio Lighting Presets**: toggleable translucent right-side swatch panel (from the Heads-Up View Bar or Evaluate ribbon) with 12 realistic engineering materials (metals, plastics, clear acrylic, rubber) that update `ShapeAppearance` and sync density directly into Mass Properties and Quick Measure, a per-face **Face Brush** painter, and 1-click **Studio / Technical / Draft** lighting presets.
-  * **Smart Hole Callouts, Auto-Balloons & 1-Click Production Export Pack**: Hole Callouts deduplicate concentric edges to count matching patterned holes (`4X Ø9.0 THRU`) and snap the leader arrow directly to the clicked hole rim; **Auto-Balloon** aligns BOM-linked callouts along interactive Magnetic Lines; and **Export Pack** exports **PDF + DXF + STEP + STL + BOM CSV** into one folder in a single step.
-* **Full Upstream Compatibility**
-  * Opens and saves standard `.FCStd` documents.
-  * Switch between **Modern CAD**, **Modern CAD Light**, and **FreeCAD Classic** anytime via `Edit → Preferences → General → Preference Packs`.
+```mermaid
+flowchart LR
+    SK["1. 2D Sketch<br/>Shaded Contours · Gap Fix<br/>Floating Dimension Pills"]
+    PT["2. 3D Parts & Sheet Metal<br/>Instant3D · Fillet Safety Net<br/>3D Tube · K-Factor Unfold"]
+    AS["3. Assembly & Parametrics<br/>Smart Mates · Ctrl+Drag<br/>#Variables · Configurations"]
+    DR["2D Production Drawings<br/>True 3D Isometric Dims<br/>BOM · Auto-Balloons · Pack"]
+    SM["Simulation Suite<br/>CalculiX FEM · Reverse TopOpt<br/>OpenFOAM Closed & Open CFD"]
+    TN["Tensile & Stretch Tents<br/>Parametric Smooth NURBS<br/>EU/CZ/ES Wind · CNC Nesting"]
+    IN["Interop & Blender Live<br/>3MF · GLB · USDZ · DXF/SVG<br/>Two-Way SubD ↔ NURBS"]
+
+    SK --> PT --> AS
+    AS --> DR
+    AS --> SM
+    AS --> IN
+    PT --> TN
+    TN --> SM
+    TN --> IN
+```
+
+| Curated Ribbon Tab | What Lives Here |
+| --- | --- |
+| **Features / Sketch / Reference** | Parametric solid modeling, Instant3D drag handles, Smart Extrude, 3D Sketch & Tube Sweep, Sheet Metal bending/unfolding, ISO Fasteners, Fillet/Chamfer Safety Net, Shaded Contours, Gap Diagnostics. |
+| **Assembly** | Smart Mate Connector Triad (`Shift`-to-Lock), Width/Center Mate, Hardware Replicate, `Ctrl+Drag` duplicate, Interactive Exploded View scrubber, DOF indicators & Interference Detection. |
+| **FEM / Fluids / Topology** | Guided CalculiX + Gmsh structural & assembly contact studies, Closed-cavity & Open wind-tunnel OpenFOAM CFD with 3D streamlines, and semantic Reverse Topology Optimization for compliant piezo mechanisms. |
+| **Drawing** | View Layout palette, automatic **True 3D Isometric/Oblique dimensions**, deduplicated Hole Callouts (`4X Ø9.0 THRU`), BOM + Auto-Balloons on Magnetic Lines, and 1-click multi-format Export Pack. |
+| **Tensile** | Live parametric **Smooth NURBS** membrane canopies (with hidden toggleable calculation mesh), FDM+DR form-finding, CalculiX `*NLGEOM` + OpenFOAM wind coupling, EU/CZ/ES wind/snow compliance, Modular Truss Stage Simulator, 1:1 CNC nesting, and **Freeform Stretch Tent Studio**. |
+| **Evaluate & `+ More ▾`** | Live Capped 3D Section, Quick Measure HUD, Mass Properties & 3D CoM, Selection Filter (`Alt+F`), Appearances & Studio Lighting, Export Studio, Import Doctor, Live Blender Bridge, and access to all upstream FreeCAD workbenches. |
+
+---
+
+## Workspace and Modern Interface
+
+Designed for clean 1280×800+ desktop viewports without losing access to any FreeCAD command. Switch between **Modern CAD** (Dark), **Modern CAD Light**, and **FreeCAD Classic** anytime in `Edit → Preferences → General → Preference Packs`.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/ui_view_orientation_popover.png" width="100%" alt="Modern Dark theme with Shift+Space View Orientation Popover">
+      <br><br>
+      <strong>Compact Command Ribbon &amp; <code>Shift+Space</code> View Popover</strong><br>
+      Context-aware ribbon tabs, Heads-Up View Bar, Confirmation Corner, Selection Breadcrumbs, and an instant 3×3 orientation grid (<code>Shift+Space</code>) with <em>Normal To</em>, <em>Fit All</em>, and <em>Section Cut</em> — keeping <code>Space</code> free for Hide/Show.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/ui_modern_light_theme.png" width="100%" alt="Modern Light theme with breadcrumbs and View Palette">
+      <br><br>
+      <strong>Modern CAD Light Pack &amp; Selection Breadcrumbs</strong><br>
+      Soft 3-point faded light studio canvas with crisp vector icons, clickable top-left entity breadcrumbs (<em>Body → Feature → Sketch → Face</em>), docked View Palette, and non-blocking viewport HUD overlays.
+    </td>
+  </tr>
+</table>
+
+> **Everyday Navigation Shortcuts**
+> `Alt+C` / `Ctrl+K` Command Search (`⌕`) &bull; `Shift+Space` View Orientation Popover &bull; `Alt+F` Selection Filter (`X` Faces, `E` Edges, `V` Vertices, `B` Bodies) &bull; `Y` / `Shift+Y` Hover-Hide &amp; Restore &bull; `` ` `` or `G, G` Select Other (cycle hidden faces) &bull; `S` Context Shortcut Bar.
+
+---
+
+## Faster 2D Sketching and Diagnostics
+
+<table>
+  <tr>
+    <td width="33.3%" valign="top">
+      <img src="docs/images/sketch_shaded_contours.png" width="100%" alt="Shaded closed sketch contours and Trim to Construction">
+      <br><br>
+      <strong>Shaded Contours &amp; Multi-Contour Pads</strong><br>
+      Closed sketch loops shade automatically (darker for nested regions) so you spot watertight profiles instantly and pick sub-regions from one master sketch to drive multiple Pads/Pockets. Includes <strong>Trim to Construction (<code>J</code>)</strong>, Power-Trim swipe trail, and sticky magnetic snap guides.
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/images/sketch_floating_dimension.png" width="100%" alt="Translucent inline floating dimension pill">
+      <br><br>
+      <strong>Translucent Inline Dimension Pills</strong><br>
+      Lightweight frameless editor pops right beside your geometry with icon-only actions (<code>✓</code>, <code>✕</code>, <code>R/Ø</code>, Reference, Name) instead of modal dialogs. Scoped single-key hotkeys: <code>L</code> Line, <code>C</code> Circle, <code>R</code> Rectangle, <code>Q</code> Construction, <code>T</code> Trim, <code>I</code> Coincident, <code>M</code> Symmetric, <code>D</code> Dimension.
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/images/sketch_gap_diagnostics.png" width="100%" alt="Live open-endpoint and T-junction gap diagnostics">
+      <br><br>
+      <strong>Live Gap &amp; T-Junction Diagnostics</strong><br>
+      Highlights open endpoints with amber rings and T-junctions with red diamonds, with a floating bar offering <strong>Zoom</strong> and 1-click <strong>Fix Gaps</strong>. Paired with 1-click <strong>Convert Entities</strong> (teal defining edges), <strong>Break Link</strong>, and live ghost Linear/Circular Sketch Patterns.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Direct 3D Modeling, Safety Nets and Sheet Metal
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_instant3d_handle.png" width="100%" alt="Instant3D direct drag handle and inline callout">
+      <br><br>
+      <strong>Instant3D Direct Drag Handles &amp; Show Final Ghost</strong><br>
+      Click any Pad, Pocket, Revolution, Hole, Fillet, or Chamfer to grab a live 3D drag arrow and translucent inline callout directly in the viewport. Toggle <strong>Show Final</strong> to preview a translucent ghost of the finished body while editing earlier features.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_fillet_safety_net.png" width="100%" alt="Fillet max-radius safety net and inline recovery bar">
+      <br><br>
+      <strong>Fillet / Chamfer Safety Net &amp; Plain-Language Error Assistant</strong><br>
+      When an edge radius fails, FreeCAD-modern highlights the exact failing edge in crimson, binary-searches the maximum valid radius, and offers 1-click <code>[Use Max mm]</code> or <code>[Drop Edge]</code>. Cryptic kernel errors translate into plain-language banners with guided fixes.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_sheet_metal_unfold.png" width="100%" alt="Parametric sheet metal bent flanges and 1:1 unfolded flat pattern">
+      <br><br>
+      <strong>Parametric Sheet Metal &amp; 1:1 DXF Unfolding</strong><br>
+      Create base flanges and multi-edge bends with real material K-factors (Aluminum 5052, Mild/Stainless Steel, Copper) and unfold directly into a flat pattern with bend-line overlays and 1:1 laser/plasma DXF export.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_3dtube_fasteners.png" width="100%" alt="Smart Extrude, 3D Sketch Tube Sweep, ISO Fasteners and Bearings">
+      <br><br>
+      <strong>3D Sketch Tube Sweep, Direct Edit &amp; Hardware Library</strong><br>
+      Build bent spaceframes with 3D polyline/fillet Tube Sweep, edit imported STEP solids with <em>Delete Face / Offset Face / Split Body</em>, and drop in parametric ISO fasteners (SHCS, hex bolts, nuts, washers), ball bearings, cosmetic threads, and surface decals.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Assembly, Parametrics and Model Tree
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/asm_smart_mate_triad.png" width="100%" alt="Smart Mate Connector Triad and Fastened mate">
+      <br><br>
+      <strong>Smart Mate Triad, Width Mate &amp; Replicate</strong><br>
+      Hover any face, edge, or hole for an instant mate-connector coordinate triad (hold <code>Shift</code> to lock onto a face), apply 1-click <strong>Fastened</strong>, <strong>Flip Z</strong>, <strong>Rotate 90°</strong>, or symmetric <strong>Width / Center Mate</strong>, and use <strong>Replicate</strong> to populate matching bolts across an entire hole pattern at once.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/asm_explode_bar.png" width="100%" alt="Ctrl+Drag quick duplicate and interactive Exploded View scrubber">
+      <br><br>
+      <strong><code>Ctrl+Drag</code> Duplicate &amp; Exploded View Scrubber</strong><br>
+      Hold <code>Ctrl</code> while dragging any component to clone a linked <code>App::Link</code> instance in one undoable move. Scrub Exploded Views smoothly from <code>0%–100%</code> with <strong>Play / Pause</strong>, <strong>Collapse</strong>, and 1-click <strong>Send to Drawing</strong>, plus DOF badges (<code>(f)</code> / <code>(-)</code>) and Interference Detection.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/param_variables_autocomplete.png" width="100%" alt="Collapsible Variables drawer and hash expression autocomplete">
+      <br><br>
+      <strong><code>Variables</code> Drawer (<code>App::VarSet</code>) &amp; <code>#name</code> Autocomplete</strong><br>
+      Create and inline-edit native document variables right in the Model pane with instant recompute, and type <code>#</code> in any dimension or expression field to autocomplete <code>#name = value (VarSet.name)</code>. Paired with the visual <strong>Configurations</strong> drawer for 1-click design variants.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/param_tree_arrows.png" width="100%" alt="Dynamic parent and child reference arrows in the Model Tree">
+      <br><br>
+      <strong>Dynamic Parent/Child Tree Arrows &amp; Rollback Bar</strong><br>
+      Hover any feature in the Model Tree to trace upstream parents (blue) and downstream children (violet) with curved gutter arrows. Includes an interactive <strong>Rollback Bar</strong> and missing-reference ghost repair diagnostics.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Studio Visuals and 2D Production Drawings
+
+<table>
+  <tr>
+    <td width="33.3%" valign="top">
+      <img src="docs/images/studio_appearances_lighting.png" width="100%" alt="Studio Appearances swatch panel, density sync, and Quick Measure HUD">
+      <br><br>
+      <strong>Material Swatches &amp; Studio Lighting</strong><br>
+      Apply 12 calibrated engineering finishes (anodized aluminum, brass, stainless, acrylic, rubber) that sync real density into <strong>Mass Properties</strong> and the bottom <strong>Quick Measure HUD</strong>, plus a per-face <strong>Face Brush</strong> and <em>Studio / Technical / Draft</em> lighting presets.
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/images/drawing_balloons_bom_export.png" width="100%" alt="2D drawing with BOM, Magnetic Line Auto-Balloons, Smart Hole Callout, and Export Pack">
+      <br><br>
+      <strong>Smart Hole Callouts, Auto-Balloons &amp; Export Pack</strong><br>
+      Automatically counts matching patterned holes (<code>4X Ø9.0 THRU</code>), aligns BOM-linked <strong>Auto-Balloons</strong> along Magnetic Lines, and exports <strong>PDF + DXF + STEP + STL + BOM CSV</strong> into one folder in a single click.
+    </td>
+    <td width="33.3%" valign="top">
+      <img src="docs/images/drawing_isometric_true3d_dims.png" width="100%" alt="True 3D dimensions on Isometric view matching Top orthographic view">
+      <br><br>
+      <strong>Automatic True 3D Isometric Dimensions</strong><br>
+      Dimensions placed on Isometric, Dimetric, Trimetric, or oblique views automatically measure true 3D edge lengths, circular hole diameters (<code>⌀20</code>), and true angles (<code>90°</code>) instead of foreshortened paper projections — with a <code>True 3D</code> toggle in the dimension palette.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Integrated Simulation: FEM, Reverse Topology and CFD
+
+Guided, one-workspace simulation workflows powered by open-source **CalculiX**, **Gmsh**, and **OpenFOAM** — with automated contact detection, cavity/wind-tunnel extraction, live readiness checklists, viewport results HUDs, and HTML reports.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/sim_fem_study_hud.png" width="100%" alt="Modern FEM Study Inspector with CalculiX stress results and floating Results HUD">
+      <br><br>
+      <strong>Modern Structural &amp; Assembly FEM</strong><br>
+      Guided <em>Setup Readiness</em> checklist, 1-click multi-body <strong>Auto Assembly Contacts</strong>, coarse-to-fine Gmsh slider, CalculiX solver runner, and floating <strong>Results HUD</strong> with Von Mises stress, Safety Factor (FoS), deformed animation, Max Probe, and HTML export.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/sim_reverse_topology.png" width="100%" alt="Reverse Topology Optimization synthesizing a compliant piezo amplifier flexure">
+      <br><br>
+      <strong>Reverse Topology Optimization (Compliant Mechanisms)</strong><br>
+      Load any assembly, tag parts/faces semantically — <strong>Piezo Actuator</strong>, <strong>Locked Face</strong>, <strong>Preload Spring</strong>, <strong>Multiplier Domain</strong>, and <strong>Stylus Output Tip</strong> — auto-detect interfaces, maximize output stroke amplification, and export a smooth 2.5D/3D CAD solid ready for Wire-EDM or CNC.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/sim_cfd_closed_pipe.png" width="100%" alt="Closed internal flow CFD pipe with OpenFOAM velocity streamlines">
+      <br><br>
+      <strong>Closed Internal Flow CFD (Pipes, Manifolds, Valves)</strong><br>
+      Select inlet/outlet openings to generate watertight <strong>Fluid Lids</strong> and extract the internal fluid cavity automatically, pick a calibrated fluid (Water, Air, Oil), solve turbulent <em>k-ω SST</em> in OpenFOAM, and inspect pressure drop (ΔP), volume flow rate, cut-planes, and 3D streamlines.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/sim_cfd_open_wind_tunnel.png" width="100%" alt="Open external flow CFD automated wind tunnel around aerodynamic body">
+      <br><br>
+      <strong>Open External Flow CFD (Automated Wind Tunnel)</strong><br>
+      Wrap any solid or assembly in an automated aerodynamic wind-tunnel domain (with optional ground plane &amp; half-symmetry), solve in OpenFOAM, and read out drag force (F<sub>d</sub>, C<sub>d</sub>), lift force (F<sub>l</sub>, C<sub>l</sub>), mid-plane velocity contours, and 3D wake streamlines.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Universal Interop and Live Blender Bridge
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/interop_export_studio.png" width="100%" alt="Universal Export Studio for 3MF, glTF/GLB, USDZ, DXF/SVG, and Release Packs">
+      <br><br>
+      <strong>Universal Export Studio &amp; Smart Import Doctor</strong><br>
+      Export multi-color <strong>3MF</strong> (with direct slicer handoff), exact-normal PBR <strong>glTF / GLB</strong>, Apple/Blender <strong>USDZ</strong>, 1:1 layered laser/CNC <strong>DXF &amp; SVG</strong>, or a zipped multi-format <strong>Release Pack</strong>. The paired <strong>Import Doctor</strong> repairs STEP/IGES gaps, scales units, and converts STL/OBJ meshes into clean parametric B-Rep solids.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/interop_blender_live_bridge.png" width="100%" alt="Live Two-Way Blender to FreeCAD Bridge server and add-on installer">
+      <br><br>
+      <strong>Live Two-Way Blender ↔ FreeCAD Bridge</strong><br>
+      Built-in local bridge server + 1-click Blender 4.2+ add-on installer. Streams exact OCCT split normals, Z-up meters, PBR materials, and collections to Blender in <code>&lt; 300 ms</code> while preserving Blender shaders/modifiers via persistent UUIDs — and pulls Blender quad SubD cages straight back into stitched OCCT NURBS solids.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Tensile Membrane and Freeform Stretch Tent Engineering
+
+A complete architectural fabric, temporary event structure, and freeform stretch tent workbench (`Mod/Tensile`) built natively on FreeCAD's OCCT kernel, CalculiX `*NLGEOM`, and OpenFOAM:
+
+```mermaid
+flowchart LR
+    P1["Parametric Form<br/>Smooth Analytical NURBS<br/>Hidden Calc Mesh · VarSet"]
+    P2["Equilibrium Form-Finding<br/>Hybrid FDM + Nonlinear DR<br/>Elastomeric Mushroom-Dome"]
+    P3["Normative Loads & FEA<br/>EU / CZ / ES Wind & Snow<br/>CalculiX *NLGEOM + Wind CFD"]
+    P4["Rigging & Fabrication<br/>Truss Stage Sim · Stretch Kits<br/>1:1 CNC Nesting · Norm Report"]
+
+    P1 --> P2 --> P3 --> P4
+```
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_parametric_nurbs.png" width="100%" alt="Parametric smooth NURBS tensile membrane with calculation mesh hidden">
+      <br><br>
+      <strong>Parametric Smooth NURBS Canopy (Hidden Calculation Mesh)</strong><br>
+      Every architectural tent (Hypar, Star Sail, Conic, Ridge-Valley, Arch Vault, ETFE Cushion, Bending-Active Dome, Custom 3D Wire, and Stretch Tents) renders as a clean, facet-free analytical <strong>B-Spline NURBS surface</strong> while keeping the underlying FEA/form-finding calculation triangle mesh <strong>hidden by default</strong>.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_calculation_mesh.png" width="100%" alt="Live parametric tent resize with calculation mesh toggled visible">
+      <br><br>
+      <strong>Live Parametric Re-Solve &amp; 1-Click Mesh Overlay</strong><br>
+      Edit <code>SpanX</code>, <code>SpanY</code>, <code>HighPointZ</code>, <code>LowPointZ</code>, <code>CableSagPct</code>, <code>Prestress</code>, or <code>MeshResolution</code> in the Inspector, Data tab, or via <code>#VarSet</code> expressions to automatically re-solve FDM+DR equilibrium and update masts, cables &amp; anchors — toggling <strong>Show Calc Mesh</strong> whenever you want to inspect the underlying FEA mesh.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_wind_calc_normatives.png" width="100%" alt="Country Wind and Snow Load Calculator for EU, Czech Republic, and Spain">
+      <br><br>
+      <strong>Country Wind &amp; Snow Calculator (EU / CZ / ES) + Normative Report</strong><br>
+      Choose <strong>EU (EN 1991-1-4)</strong>, <strong>Czech Republic (ČSN EN NA)</strong>, or <strong>Spain (CTE DB-SE-AE)</strong> with city presets to compute peak velocity pressure, ULS uplift/snow combinations, and required anchor ballast — then apply directly to CalculiX `*NLGEOM` FEA and generate an automated HTML/PDF/JSON Compliance Dossier.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_truss_stage_sim.png" width="100%" alt="Interactive Modular Truss Stage Simulator and 21-part rigging catalog">
+      <br><br>
+      <strong>Modular Truss Stage Simulator &amp; 21-Part Rigging Library</strong><br>
+      Configure multi-bay F34/F33 aluminum box truss stages with corner cubes, baseplates, 1000 kg concrete ballast blocks, turnbuckles, shackles, and draped tensioned canopy roofs — auto-generating complete 3D CAD assemblies, rigging BOMs, and total system weight.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_cnc_roll_nesting.png" width="100%" alt="Geodesic cutting patterns and 1:1 CNC fabric roll nesting preview">
+      <br><br>
+      <strong>Geodesic Cutting Patterns &amp; 1:1 CNC Plotter Export</strong><br>
+      Slice geodesic, planar, or radial seams, flatten doubly-curved panels with LSCM/ARAP isometry, apply biaxial warp/weft fabric compensation, add weld allowances, cable pockets, alignment V-notches &amp; corner patches, preview roll waste, and export layered 1:1 <strong>DXF + SVG + Hardware Cut List CSV</strong>.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_stretch_tent_studio.png" width="100%" alt="Freeform Stretch Tent Design Workspace with 2D pole planner and elastomeric form-finding">
+      <br><br>
+      <strong>Freeform Stretch Tent Design Studio</strong><br>
+      Interactive 2D King (250 mm mushroom) &amp; Queen (150 mm dome) push-up pole planner, adjusted large-strain elastomeric form-finding with strain-limit &amp; ponding checks, modular aluminum/timber pole section decomposition, perimeter side styles (<em>Up / Arch / Down / Sidewall</em>), twin waterproof gutters, and full stretch rigging BOM.
+    </td>
+  </tr>
+</table>
 
 ---
 
