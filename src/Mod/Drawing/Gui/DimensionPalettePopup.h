@@ -96,6 +96,7 @@ private:
     QCheckBox* m_theoreticalCheck {nullptr};
     QCheckBox* m_flipArrowsCheck {nullptr};
     QCheckBox* m_showUnitsCheck {nullptr};
+    QCheckBox* m_true3dCheck {nullptr};
     QComboBox* m_tolModeCombo {nullptr};
     QDoubleSpinBox* m_upperTolSpin {nullptr};
     QDoubleSpinBox* m_lowerTolSpin {nullptr};

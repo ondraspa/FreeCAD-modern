@@ -40,7 +40,9 @@
 
 #include <App/Document.h>
 #include <Gui/Application.h>
+#include <Mod/TechDraw/App/DimensionAuto3D.h>
 #include <Mod/TechDraw/App/DrawViewDimension.h>
+#include <Mod/TechDraw/App/DrawViewPart.h>
 #include <Mod/TechDraw/Gui/ViewProviderDimension.h>
 
 #include "DimensionPalettePopup.h"
@@ -195,14 +197,20 @@ DimensionPalettePopup::DimensionPalettePopup(QWidget* parent)
     tolRow->addWidget(m_lowerTolSpin);
     root->addLayout(tolRow);
 
-    // Flip Arrows & Show Units row
+    // Flip Arrows, Show Units & True 3D row
     auto* optRow = new QHBoxLayout();
     m_flipArrowsCheck = new QCheckBox(tr("Flip Arrows"), this);
     connect(m_flipArrowsCheck, &QCheckBox::toggled, this, &DimensionPalettePopup::applyChanges);
     m_showUnitsCheck = new QCheckBox(tr("Show Units"), this);
     connect(m_showUnitsCheck, &QCheckBox::toggled, this, &DimensionPalettePopup::applyChanges);
+    m_true3dCheck = new QCheckBox(tr("True 3D"), this);
+    m_true3dCheck->setToolTip(
+        tr("Measure true 3D model geometry instead of foreshortened 2D paper projection")
+    );
+    connect(m_true3dCheck, &QCheckBox::toggled, this, &DimensionPalettePopup::applyChanges);
     optRow->addWidget(m_flipArrowsCheck);
     optRow->addWidget(m_showUnitsCheck);
+    optRow->addWidget(m_true3dCheck);
     optRow->addStretch(1);
     root->addLayout(optRow);
 
@@ -300,6 +308,22 @@ void DimensionPalettePopup::loadFromDimension()
     m_referenceCheck->setChecked(isRef);
     m_theoreticalCheck->setChecked(m_dim->TheoreticalExact.getValue());
     m_showUnitsCheck->setChecked(m_dim->ShowUnits.getValue());
+    const bool isTrue3d = m_dim->MeasureType.isValue("True");
+    bool canUseTrue3d = isTrue3d || m_dim->has3DReferences();
+    if (!canUseTrue3d && m_dim->getViewPart()) {
+        auto resolved = TechDraw::DimensionAuto3D::resolve3dReferencesFrom2d(
+            m_dim->getViewPart(),
+            m_dim->getReferences2d()
+        );
+        if ((m_dim->Type.isValue("Radius") || m_dim->Type.isValue("Diameter"))
+            && (resolved.size() != 1
+                || !TechDraw::DimensionAuto3D::is3dCircularReference(resolved.front()))) {
+            resolved.clear();
+        }
+        canUseTrue3d = !resolved.empty();
+    }
+    m_true3dCheck->setEnabled(canUseTrue3d);
+    m_true3dCheck->setChecked(isTrue3d);
 
     const double over = m_dim->OverTolerance.getValue();
     const double under = m_dim->UnderTolerance.getValue();
@@ -372,6 +396,35 @@ void DimensionPalettePopup::applyChanges()
     m_dim->FormatSpec.setValue(newSpec.toUtf8().constData());
     m_dim->TheoreticalExact.setValue(m_theoreticalCheck->isChecked());
     m_dim->ShowUnits.setValue(m_showUnitsCheck->isChecked());
+
+    const bool wantTrue3d = m_true3dCheck->isChecked();
+    if (wantTrue3d && !m_dim->MeasureType.isValue("True")) {
+        if (!m_dim->has3DReferences() && m_dim->getViewPart()) {
+            auto resolved = TechDraw::DimensionAuto3D::resolve3dReferencesFrom2d(
+                m_dim->getViewPart(),
+                m_dim->getReferences2d()
+            );
+            if ((m_dim->Type.isValue("Radius") || m_dim->Type.isValue("Diameter"))
+                && (resolved.size() != 1
+                    || !TechDraw::DimensionAuto3D::is3dCircularReference(resolved.front()))) {
+                resolved.clear();
+            }
+            if (!resolved.empty()) {
+                m_dim->setReferences3d(resolved);
+            }
+        }
+        if (m_dim->has3DReferences()) {
+            m_dim->MeasureType.setValue("True");
+        }
+        else {
+            m_loading = true;
+            m_true3dCheck->setChecked(false);
+            m_loading = false;
+        }
+    }
+    else if (!wantTrue3d && m_dim->MeasureType.isValue("True")) {
+        m_dim->MeasureType.setValue("Projected");
+    }
 
     const int tolMode = m_tolModeCombo->currentIndex();
     if (tolMode == 0) {

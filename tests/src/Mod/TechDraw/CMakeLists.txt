@@ -5,5 +5,6 @@ add_subdirectory(App)
 target_link_libraries(TechDraw_tests_run
     GTest::gtest_main
     ${Python3_LIBRARIES}
+    Part
     TechDraw
 )

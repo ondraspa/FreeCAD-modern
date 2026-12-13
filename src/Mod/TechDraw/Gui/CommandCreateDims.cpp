@@ -52,6 +52,7 @@
 #include <Gui/Selection/SelectionObject.h>
 #include <Gui/View3DInventor.h>
 #include <Gui/View3DInventorViewer.h>
+#include <Mod/TechDraw/App/DimensionAuto3D.h>
 #include <Mod/TechDraw/App/DrawDimHelper.h>
 #include <Mod/TechDraw/App/DrawPage.h>
 #include <Mod/TechDraw/App/DrawUtil.h>
@@ -1297,6 +1298,12 @@ protected:
             return;
         }
 
+        if (partFeat && DimensionAuto3D::isAxonometricOrObliqueView(partFeat)
+            && dims[0]->MeasureType.isValue("True")
+            && specialDimension != SpecialDimension::LineOr2PointsChamfer) {
+            return;
+        }
+
         auto type = static_cast<DimensionType>(dims[0]->Type.getValue());
         SpecialDimension backup = specialDimension;
         bool chamfer = specialDimension == SpecialDimension::LineOr2PointsChamfer;
@@ -2392,7 +2399,15 @@ void execDim(Gui::Command* cmd, std::string type, StringVector acceptableGeometr
 
     //errors and warnings
     if (type == "Radius" || type == "Diameter") {
-        if (geometryRefs2d == DimensionGeometry::isEllipse || geometryRefs3d == DimensionGeometry::isEllipse) {
+        bool resolvedExact3dCircle = false;
+        if (references3d.empty() && DimensionAuto3D::isAxonometricOrObliqueView(partFeat)) {
+            ReferenceVector auto3d = DimensionAuto3D::resolve3dReferencesFrom2d(partFeat, references2d);
+            if (auto3d.size() == 1 && DimensionAuto3D::is3dCircularReference(auto3d.front())) {
+                resolvedExact3dCircle = true;
+            }
+        }
+        if (!resolvedExact3dCircle
+            && (geometryRefs2d == DimensionGeometry::isEllipse || geometryRefs3d == DimensionGeometry::isEllipse)) {
             QMessageBox::StandardButton result = QMessageBox::warning(
                 Gui::getMainWindow(),
                 QObject::tr("Ellipse curve warning"),
@@ -2403,7 +2418,8 @@ void execDim(Gui::Command* cmd, std::string type, StringVector acceptableGeometr
                 return;
             }
         }
-        if (geometryRefs2d == DimensionGeometry::isBSplineCircle || geometryRefs3d == DimensionGeometry::isBSplineCircle) {
+        if (!resolvedExact3dCircle
+            && (geometryRefs2d == DimensionGeometry::isBSplineCircle || geometryRefs3d == DimensionGeometry::isBSplineCircle)) {
             QMessageBox::StandardButton result = QMessageBox::warning(
                 Gui::getMainWindow(),
                 QObject::tr("B-spline curve warning"),
@@ -2414,7 +2430,8 @@ void execDim(Gui::Command* cmd, std::string type, StringVector acceptableGeometr
                 return;
             }
         }
-        if (geometryRefs2d == DimensionGeometry::isBSpline || geometryRefs3d == DimensionGeometry::isBSpline) {
+        if (!resolvedExact3dCircle
+            && (geometryRefs2d == DimensionGeometry::isBSpline || geometryRefs3d == DimensionGeometry::isBSpline)) {
             QMessageBox::critical(
                 Gui::getMainWindow(),
                 QObject::tr("B-spline curve error"),
@@ -2464,6 +2481,25 @@ DrawViewDimension* dimMaker(TechDraw::DrawViewPart* dvp, std::string dimType,
 
     std::string dimName = dvp->getDocument()->getUniqueObjectName("Dimension");
 
+    // On isometric, dimetric, trimetric, or oblique views, projected paper lengths are
+    // foreshortened (e.g. sqrt(2/3) in isometric). Automatically resolve clicked 2D edges/vertices
+    // to their underlying 3D source geometry and measure True 3D values instead.
+    bool useTrueMeasure = false;
+    const bool supportsAutoTrue = (dimType == "Distance" || dimType == "Radius"
+                                   || dimType == "Diameter" || dimType == "Angle"
+                                   || dimType == "Angle3Pt");
+    if (supportsAutoTrue && DimensionAuto3D::isAxonometricOrObliqueView(dvp)) {
+        if (references3d.empty() && !references2d.empty()) {
+            references3d = DimensionAuto3D::resolve3dReferencesFrom2d(dvp, references2d);
+        }
+        if ((dimType == "Radius" || dimType == "Diameter")
+            && (references3d.size() != 1
+                || !DimensionAuto3D::is3dCircularReference(references3d.front()))) {
+            references3d.clear();
+        }
+        useTrueMeasure = !references3d.empty();
+    }
+
     Gui::Command::doCommand(Gui::Command::Doc,
                             "App.activeDocument().addObject('TechDraw::DrawViewDimension', '%s')",
                             dimName.c_str());
@@ -2473,11 +2509,6 @@ DrawViewDimension* dimMaker(TechDraw::DrawViewPart* dvp, std::string dimType,
     Gui::Command::doCommand(
         Gui::Command::Doc, "App.activeDocument().%s.Type = '%s'", dimName.c_str(), dimType.c_str());
 
-    Gui::Command::doCommand(Gui::Command::Doc,
-                            "App.activeDocument().%s.MeasureType = '%s'",
-                            dimName.c_str(),
-                            "Projected");
-
     auto* dim = dynamic_cast<TechDraw::DrawViewDimension*>(dvp->getDocument()->getObject(dimName.c_str()));
     if (!dim) {
         throw Base::TypeError("CmdTechDrawNewDiameterDimension - dim not found\n");
@@ -2486,6 +2517,11 @@ DrawViewDimension* dimMaker(TechDraw::DrawViewPart* dvp, std::string dimType,
     //always have References2D, even if only for the parent DVP
     dim->setReferences2d(references2d);
     dim->setReferences3d(references3d);
+
+    Gui::Command::doCommand(Gui::Command::Doc,
+                            "App.activeDocument().%s.MeasureType = '%s'",
+                            dimName.c_str(),
+                            useTrueMeasure ? "True" : "Projected");
 
     if (auto* vp = freecad_cast<ViewProviderDimension*>(Gui::Application::Instance->getViewProvider(dim))) {
         if (dimType == "Diameter") {

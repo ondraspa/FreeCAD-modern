@@ -90,6 +90,8 @@ SET(Draw_SRCS
     DimensionFormatter.h
     DimensionAutoCorrect.cpp
     DimensionAutoCorrect.h
+    DimensionAuto3D.cpp
+    DimensionAuto3D.h
     DrawViewBalloon.cpp
     DrawViewBalloon.h
     DrawViewSection.cpp

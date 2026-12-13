@@ -2,5 +2,6 @@
 
 add_executable(TechDraw_tests_run
         CosmeticExtension.cpp
+        DimensionAuto3D.cpp
         LineFormat.cpp
 )

@@ -79,6 +79,7 @@
 #include "GeometryMatcher.h"
 #include "Preferences.h"
 #include "DimensionAutoCorrect.h"
+#include "DimensionAuto3D.h"
 #include "DrawBrokenView.h"
 
 using namespace TechDraw;
@@ -333,6 +334,23 @@ void DrawViewDimension::onChanged(const App::Property* prop)
         }
         updateSavedGeometry();
     }
+    else if (prop == &MeasureType) {
+        if (MeasureType.isValue("True") && References3D.getValues().empty()
+            && getViewPart() && getViewPart()->hasGeometry() && has2DReferences()) {
+            ReferenceVector resolved = DimensionAuto3D::resolve3dReferencesFrom2d(
+                getViewPart(),
+                getReferences2d()
+            );
+            if ((Type.isValue("Radius") || Type.isValue("Diameter"))
+                && (resolved.size() != 1
+                    || !DimensionAuto3D::is3dCircularReference(resolved.front()))) {
+                resolved.clear();
+            }
+            if (!resolved.empty()) {
+                setReferences3d(resolved);
+            }
+        }
+    }
     else if (prop == &Type) {
         FormatSpec.setValue(getDefaultFormatSpec().c_str());
         auto type = static_cast<DimensionType>(Type.getValue());
@@ -470,7 +488,8 @@ void DrawViewDimension::handleChangedPropertyType(Base::XMLReader& reader,
 short DrawViewDimension::mustExecute() const
 {
     if (!isRestoring()) {
-        if (References2D.isTouched() || References3D.isTouched() || Type.isTouched()) {
+        if (References2D.isTouched() || References3D.isTouched() || Type.isTouched()
+            || MeasureType.isTouched()) {
             return 1;
         }
     }
@@ -484,6 +503,22 @@ App::DocumentObjectExecReturn* DrawViewDimension::execute()
         // if we set an error here, it will be triggered many times during
         // document load.
         return  DrawView::execute();
+    }
+
+    if (MeasureType.isValue("True") && References3D.getValues().empty()
+        && getViewPart() && getViewPart()->hasGeometry() && has2DReferences()) {
+        ReferenceVector resolved = DimensionAuto3D::resolve3dReferencesFrom2d(
+            getViewPart(),
+            getReferences2d()
+        );
+        if ((Type.isValue("Radius") || Type.isValue("Diameter"))
+            && (resolved.size() != 1
+                || !DimensionAuto3D::is3dCircularReference(resolved.front()))) {
+            resolved.clear();
+        }
+        if (!resolved.empty()) {
+            setReferences3d(resolved);
+        }
     }
 
     m_referencesCorrect = true;
@@ -502,6 +537,24 @@ App::DocumentObjectExecReturn* DrawViewDimension::execute()
 
     // we have either or both valid References3D and References2D
     ReferenceVector references = getEffectiveReferences();
+    const bool has2dSubs = !References2D.getValues().empty()
+        && !References2D.getSubValues().empty()
+        && !References2D.getSubValues().front().empty()
+        && checkReferences2D();
+    if (has2dSubs && has3DReferences()
+        && getRefTypeSubElements(References2D.getSubValues()) == getRefType()) {
+        // Prefer 2D references for on-sheet drawing points when measuring Projected values,
+        // when rendering projected circular holes (ellipses in isometric views) or angles,
+        // or when the parent view has a non-zero Rotation (3D projection ignores Rotation).
+        const bool prefer2dDisplay = MeasureType.isValue("Projected")
+            || Type.isValue("Radius")
+            || Type.isValue("Diameter")
+            || Type.isValue("Angle")
+            || (getViewPart() && !DrawUtil::fpCompare(getViewPart()->Rotation.getValue(), 0.0));
+        if (prefer2dDisplay) {
+            references = getReferences2d();
+        }
+    }
 
     if (Type.isValue("Distance") || Type.isValue("DistanceX") || Type.isValue("DistanceY")) {
         if (getRefType() == RefType::oneEdge) {
@@ -714,7 +767,28 @@ double DrawViewDimension::getTrueDimValue() const
     double result = 0.0;
 
     if (Type.isValue("Distance") || Type.isValue("DistanceX") || Type.isValue("DistanceY")) {
-        result = measurement->length();
+        const auto mType = measurement->getType();
+        if (mType == Measure::MeasureType::TwoParallelLines) {
+            result = measurement->lineLineDistance();
+        }
+        else if (mType == Measure::MeasureType::TwoCircles
+                 || mType == Measure::MeasureType::CircleToEdge) {
+            result = measurement->circleCenterDistance();
+        }
+        else if (mType == Measure::MeasureType::TwoLines) {
+            ReferenceVector refs3d = getReferences3d();
+            if (refs3d.size() == 2) {
+                TopoDS_Shape s0 = refs3d.at(0).getGeometry();
+                TopoDS_Shape s1 = refs3d.at(1).getGeometry();
+                if (!s0.IsNull() && !s1.IsNull()) {
+                    pointPair pts = closestPoints(s0, s1);
+                    result = (pts.first() - pts.second()).Length();
+                }
+            }
+        }
+        else {
+            result = measurement->length();
+        }
     }
     else if (Type.isValue("Radius")) {
         result = measurement->radius();
@@ -1065,8 +1139,10 @@ pointPair DrawViewDimension::getPointsEdgeVert(ReferenceVector references)
     // this is a 3d object
     TopoDS_Shape geometry0 = references.at(0).getGeometry();
     TopoDS_Shape geometry1 = references.at(1).getGeometry();
-    if (geometry0.IsNull() || geometry1.IsNull() || geometry0.ShapeType() != TopAbs_VERTEX
-        || geometry1.ShapeType() != TopAbs_VERTEX) {
+    const bool validEdgeVert = !geometry0.IsNull() && !geometry1.IsNull()
+        && ((geometry0.ShapeType() == TopAbs_VERTEX && geometry1.ShapeType() == TopAbs_EDGE)
+            || (geometry0.ShapeType() == TopAbs_EDGE && geometry1.ShapeType() == TopAbs_VERTEX));
+    if (!validEdgeVert) {
         throw Base::RuntimeError("Geometry for dimension reference is null.");
     }
 
@@ -1276,7 +1352,7 @@ arcPoints DrawViewDimension::arcPointsFromEdge(const TopoDS_Edge& occEdge)
             if (adaptCircle.GetType() != GeomAbs_Circle) {
                 throw Base::RuntimeError("failed to get circle from B-spline");
             }
-            gp_Circ circle = adapt.Circle();
+            gp_Circ circle = adaptCircle.Circle();
             // TODO: same code as above. reuse opportunity.
             pts.center = Base::convertTo<Base::Vector3d>(circle.Location());
             pts.radius = circle.Radius();
