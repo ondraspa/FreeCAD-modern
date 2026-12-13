@@ -13,6 +13,7 @@ SET(Tensile_Core_SRCS
     tensile_core/presets.py
     tensile_core/form_finding.py
     tensile_core/cad_builder.py
+    tensile_core/tensile_fea.py
 )
 
 SET(Tensile_Gui_SRCS
@@ -24,6 +25,7 @@ SET(Tensile_Gui_SRCS
 SET(Tensile_Test_SRCS
     tensile_test/__init__.py
     tensile_test/test_tensile_core.py
+    tensile_test/test_tensile_fea.py
 )
 
 SET(Tensile_Icon_SRCS

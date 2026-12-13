@@ -3,3 +3,4 @@
 """Unit test entry point for the Tensile Membrane & Tent Engineering module."""
 
 from tensile_test.test_tensile_core import TestTensileCore  # noqa: F401
+from tensile_test.test_tensile_fea import TestTensileFea  # noqa: F401
