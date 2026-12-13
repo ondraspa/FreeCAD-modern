@@ -67,6 +67,7 @@ set(importtests_SRCS
     importtests/TestImportBase.py
     importtests/TestImportDXF.py
     importtests/TestInteropModern.py
+    importtests/TestBlenderBridge.py
 )
 
 if(BUILD_GUI)
@@ -100,9 +101,37 @@ set(interop_modern_ICONS
     interop_modern/icons/Interop_ImportDoctor.svg
 )
 
+set(blender_bridge_SRCS
+    blender_bridge/__init__.py
+    blender_bridge/protocol.py
+    blender_bridge/subd_reconstruct.py
+    blender_bridge/bridge_server.py
+    blender_bridge/installer.py
+    blender_bridge/ui_blender.py
+    blender_bridge/commands.py
+)
+
+set(blender_bridge_ICONS
+    blender_bridge/icons/BlenderBridge_Live.svg
+)
+
+set(blender_bridge_ADDON
+    blender_bridge/blender_addon/freecad_modern_bridge/blender_manifest.toml
+    blender_bridge/blender_addon/freecad_modern_bridge/__init__.py
+)
+
 
 add_custom_target(ImportScripts ALL
-    SOURCES ${Import_Scripts} ${importtests_SRCS} ${importtests_FIXTURES} ${interop_modern_SRCS} ${interop_modern_ICONS} ${DXF_Plate}
+    SOURCES
+        ${Import_Scripts}
+        ${importtests_SRCS}
+        ${importtests_FIXTURES}
+        ${interop_modern_SRCS}
+        ${interop_modern_ICONS}
+        ${blender_bridge_SRCS}
+        ${blender_bridge_ICONS}
+        ${blender_bridge_ADDON}
+        ${DXF_Plate}
 )
 
 fc_target_copy_resource(ImportScripts
@@ -111,11 +140,14 @@ fc_target_copy_resource(ImportScripts
     ${Import_Scripts}
 )
 
-# Copy the test package, fixtures, and interop_modern into the build tree
+# Copy the test package, fixtures, interop_modern, and blender_bridge into the build tree
 fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${importtests_SRCS})
 fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${importtests_FIXTURES})
 fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${interop_modern_SRCS})
 fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${interop_modern_ICONS})
+fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${blender_bridge_SRCS})
+fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${blender_bridge_ICONS})
+fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${blender_bridge_ADDON})
 
 fc_target_copy_resource(ImportScripts
     ${CMAKE_SOURCE_DIR}/src/Mod/Import
@@ -157,6 +189,27 @@ INSTALL(
         ${interop_modern_ICONS}
     DESTINATION
         Mod/Import/interop_modern/icons
+)
+
+INSTALL(
+    FILES
+        ${blender_bridge_SRCS}
+    DESTINATION
+        Mod/Import/blender_bridge
+)
+
+INSTALL(
+    FILES
+        ${blender_bridge_ICONS}
+    DESTINATION
+        Mod/Import/blender_bridge/icons
+)
+
+INSTALL(
+    FILES
+        ${blender_bridge_ADDON}
+    DESTINATION
+        Mod/Import/blender_bridge/blender_addon/freecad_modern_bridge
 )
 
 INSTALL(

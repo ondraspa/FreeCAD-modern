@@ -36,14 +36,23 @@ CommandRibbonRegistry& CommandRibbonRegistry::instance()
 
 void CommandRibbonRegistry::registerTab(const RibbonTabDef& tab)
 {
-    auto it = std::find_if(m_tabs.begin(), m_tabs.end(), [&tab](const RibbonTabDef& existing) {
-        return existing.id == tab.id;
+    RibbonTabDef normalized = tab;
+    for (auto& group : normalized.groups) {
+        for (auto& cmd : group.commands) {
+            if (cmd.commandName == "Drawing_MakeDrawingFromPart" && cmd.label.empty()) {
+                cmd.label = "Make Drawing";
+            }
+        }
+    }
+
+    auto it = std::find_if(m_tabs.begin(), m_tabs.end(), [&normalized](const RibbonTabDef& existing) {
+        return existing.id == normalized.id;
     });
     if (it != m_tabs.end()) {
-        *it = tab;
+        *it = std::move(normalized);
     }
     else {
-        m_tabs.push_back(tab);
+        m_tabs.push_back(std::move(normalized));
     }
 }
 
@@ -556,15 +565,15 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .id = "eval_measure",
                 .title = "Inspect",
                 .commands = {
-                    {"Std_Measure", Large},
-                    {"Std_MassProperties", Large},
-                    {"Std_ToggleClipPlane", Large},
-                    {"Part_RepairReferences", Compact},
-                    {"Std_ToggleSelectionFilterBar", Compact},
-                    {"Std_ToggleCenterOfMass", Compact},
-                    {"Std_ToggleAppearancesPanel", Compact},
-                    {"Std_ViewFitAll", Compact},
-                    {"Std_DrawStyle", Compact},
+                    {"Std_Measure", Large, "Measure"},
+                    {"Std_MassProperties", Large, "Mass Props"},
+                    {"Std_ToggleClipPlane", Large, "Section"},
+                    {"Part_RepairReferences", Compact, "Diagnostics"},
+                    {"Std_ToggleSelectionFilterBar", Compact, "Sel. Filter"},
+                    {"Std_ToggleCenterOfMass", Compact, "Center of Mass"},
+                    {"Std_ToggleAppearancesPanel", Compact, "Appearances"},
+                    {"Std_ViewFitAll", Compact, "Fit All"},
+                    {"Std_DrawStyle", Compact, "Draw Style"},
                 },
             },
             RibbonGroupDef {
@@ -580,11 +589,11 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .id = "eval_visibility",
                 .title = "Display",
                 .commands = {
-                    {"Std_ToggleVisibility", Large},
-                    {"Std_AlignToSelection", Large},
-                    {"Std_ViewIsometric", Compact},
-                    {"Std_OrthographicCamera", Compact},
-                    {"Std_PerspectiveCamera", Compact},
+                    {"Std_ToggleVisibility", Large, "Hide/Show"},
+                    {"Std_AlignToSelection", Large, "Normal To"},
+                    {"Std_ViewIsometric", Compact, "Isometric"},
+                    {"Std_OrthographicCamera", Compact, "Orthographic"},
+                    {"Std_PerspectiveCamera", Compact, "Perspective"},
                 },
             },
             RibbonGroupDef {

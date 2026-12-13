@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "freecad_modern_bridge"
+version = "1.0.0"
+name = "FreeCAD-modern Live Bridge"
+tagline = "Two-way live CAD link with exact OCCT analytical normals, PBR sync, Refacet, and SubD-to-NURBS"
+maintainer = "FreeCAD Contributors"
+type = "add-on"
+website = "https://www.freecad.org"
+tags = ["Import-Export", "3D View", "Mesh"]
+blender_version_min = "4.2.0"
+license = ["SPDX:LGPL-2.1-or-later"]
+
+[permissions]
+network = "Connect to local FreeCAD-modern live bridge server on 127.0.0.1"
+files = "Load optional decal image textures referenced by FreeCAD materials"

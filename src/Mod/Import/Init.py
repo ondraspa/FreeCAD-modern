@@ -40,4 +40,4 @@ FreeCAD.addExportType("Universal Scene Description (*.usdz *.usda)", "interop_mo
 
 FreeCAD.__unit_test__ += ["TestImport"]
 FreeCAD.__unit_test__ += ["TestImportApp"]
-FreeCAD.__unit_test__ += ["importtests.TestInteropModern"]
+FreeCAD.__unit_test__ += ["importtests.TestInteropModern", "importtests.TestBlenderBridge"]

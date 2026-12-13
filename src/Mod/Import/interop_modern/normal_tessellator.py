@@ -294,9 +294,19 @@ def collect_exportable_objects(doc, selected_objects: Optional[List[object]] = N
             for child in getattr(obj, "Group", ()):
                 owned_by_body.add(child.Name)
 
+    def _is_container(o) -> bool:
+        if o.isDerivedFrom("PartDesign::Body"):
+            return False
+        return (
+            o.isDerivedFrom("App::DocumentObjectGroup")
+            or o.isDerivedFrom("App::Part")
+            or o.isDerivedFrom("App::Origin")
+            or "AssemblyObject" in str(getattr(o, "TypeId", ""))
+        )
+
     out = []
     for obj in doc.Objects:
-        if obj.Name in owned_by_body:
+        if obj.Name in owned_by_body or _is_container(obj):
             continue
         if not hasattr(obj, "Shape") or obj.Shape is None or obj.Shape.isNull():
             continue
@@ -311,7 +321,7 @@ def collect_exportable_objects(doc, selected_objects: Optional[List[object]] = N
     if not out:
         # Fallback: include hidden shape objects if none were visible
         for obj in doc.Objects:
-            if obj.Name in owned_by_body:
+            if obj.Name in owned_by_body or _is_container(obj):
                 continue
             if hasattr(obj, "Shape") and obj.Shape and not obj.Shape.isNull() and len(obj.Shape.Faces) > 0:
                 out.append(obj)

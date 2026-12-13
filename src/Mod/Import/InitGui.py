@@ -39,6 +39,13 @@ try:
 except Exception as _exc:
     FreeCAD.Console.PrintWarning(f"Modern Interop commands registration skipped: {_exc}\n")
 
+try:
+    from blender_bridge.commands import register_blender_bridge_commands
+
+    register_blender_bridge_commands()
+except Exception as _exc:
+    FreeCAD.Console.PrintWarning(f"Live Blender Bridge registration skipped: {_exc}\n")
+
 App.__unit_test__ += ["TestImportGui"]
 
 """

@@ -280,7 +280,7 @@ class SmartImportDoctorDialog(QtWidgets.QDialog):
         self.yup_check = QtWidgets.QCheckBox("Convert Y-up -> Z-up (+90 deg around X)")
         form.addRow("Axis Fix:", self.yup_check)
 
-        self.heal_check = QtWidgets.QCheckBox("Auto-sew open STEP/IGES shells & unify split faces")
+        self.heal_check = QtWidgets.QCheckBox("Auto-sew open STEP/IGES shells && unify split faces")
         self.heal_check.setChecked(True)
         form.addRow("CAD Healing:", self.heal_check)
         layout.addLayout(form)
