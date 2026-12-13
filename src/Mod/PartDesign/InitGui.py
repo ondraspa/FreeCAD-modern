@@ -67,10 +67,24 @@ class PartDesignWorkbench(Workbench):
 
         FreeCADGui.addCommand("PartDesign_Sprocket", CommandSprocket())
 
+        try:
+            from modern_cad.commands import register_modern_cad_commands
+
+            register_modern_cad_commands()
+        except Exception as _exc:
+            FreeCAD.Console.PrintWarning(f"Modern CAD accelerators registration skipped: {_exc}\n")
+
     def GetClassName(self):
         return "PartDesignGui::Workbench"
 
 
 Gui.addWorkbench(PartDesignWorkbench())
+
+try:
+    from modern_cad.commands import register_modern_cad_commands
+
+    register_modern_cad_commands()
+except Exception as _exc:
+    FreeCAD.Console.PrintWarning(f"Modern CAD accelerators startup registration skipped: {_exc}\n")
 
 FreeCAD.__unit_test__ += ["TestPartDesignGui", "TestPartDesignPatternLabelsGui"]

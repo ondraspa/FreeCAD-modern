@@ -65,6 +65,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestTopologicalNamingProblem.py
     PartDesignTests/TestInvoluteGear.py
     PartDesignTests/TestSketch.py
+    PartDesignTests/TestModernCadAccelerators.py
 )
 
 if(BUILD_GUI)
@@ -93,6 +94,34 @@ set(PartDesign_SprocketScripts
     fcsprocket/sprocket.py
 )
 
+set(PartDesign_ModernCadScripts
+    modern_cad/__init__.py
+    modern_cad/smart_features.py
+    modern_cad/direct_edit.py
+    modern_cad/sketch3d_tube.py
+    modern_cad/threads_fasteners.py
+    modern_cad/mesh_to_cad.py
+    modern_cad/sheet_metal.py
+    modern_cad/surface_decal.py
+    modern_cad/ui_dialogs.py
+    modern_cad/commands.py
+)
+
+set(PartDesign_ModernCadIcons
+    modern_cad/icons/Modern_SmartExtrude.svg
+    modern_cad/icons/Modern_SmartRevolve.svg
+    modern_cad/icons/Modern_DeleteFace.svg
+    modern_cad/icons/Modern_OffsetFace.svg
+    modern_cad/icons/Modern_SplitBody.svg
+    modern_cad/icons/Modern_Sketch3D.svg
+    modern_cad/icons/Modern_TubeSweep.svg
+    modern_cad/icons/Modern_SheetMetal.svg
+    modern_cad/icons/Modern_ThreadTool.svg
+    modern_cad/icons/Modern_Fasteners.svg
+    modern_cad/icons/Modern_MeshToCad.svg
+    modern_cad/icons/Modern_SurfaceDecal.svg
+)
+
 set(PartDesign_WizardShaft
     WizardShaft/__init__.py
     WizardShaft/WizardShaft.svg
@@ -111,6 +140,8 @@ add_custom_target(PartDesignScripts ALL SOURCES
     ${PartDesign_TestFixtures}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
+    ${PartDesign_ModernCadScripts}
+    ${PartDesign_ModernCadIcons}
 )
 
 fc_target_copy_resource(PartDesignScripts
@@ -122,6 +153,8 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_TestFixtures}
     ${PartDesign_GearScripts}
     ${PartDesign_SprocketScripts}
+    ${PartDesign_ModernCadScripts}
+    ${PartDesign_ModernCadIcons}
 )
 
 INSTALL(
@@ -164,6 +197,20 @@ INSTALL(
         ${PartDesign_SprocketScripts}
     DESTINATION
         Mod/PartDesign/fcsprocket
+)
+
+INSTALL(
+    FILES
+        ${PartDesign_ModernCadScripts}
+    DESTINATION
+        Mod/PartDesign/modern_cad
+)
+
+INSTALL(
+    FILES
+        ${PartDesign_ModernCadIcons}
+    DESTINATION
+        Mod/PartDesign/modern_cad/icons
 )
 
 set(PartDesignHoleDefines

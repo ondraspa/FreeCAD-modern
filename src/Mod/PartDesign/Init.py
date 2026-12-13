@@ -25,4 +25,4 @@
 
 # FreeCAD init script of the PartDesign module
 
-FreeCAD.__unit_test__ += ["TestPartDesignApp"]
+FreeCAD.__unit_test__ += ["TestPartDesignApp", "PartDesignTests.TestModernCadAccelerators"]
