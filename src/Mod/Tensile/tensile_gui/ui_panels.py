@@ -13,9 +13,12 @@ import FreeCADGui
 from PySide import QtCore, QtWidgets
 
 from tensile_core.cad_builder import (
+    apply_membrane_display_state,
     create_or_update_tensile_study,
     get_active_tensile_study,
     load_mesh_from_study,
+    set_calculation_mesh_visibility,
+    set_smooth_surface_mode,
 )
 from tensile_core.form_finding import FormFindingResult, solve_form_finding
 from tensile_core.materials import (
@@ -391,6 +394,7 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         self._last_ff: Optional[FormFindingResult] = None
         self._last_fea: Any = None
         self._last_patterns: Any = None
+        self._syncing_ui: bool = False
         self._build_ui()
         self.refresh()
 
@@ -453,15 +457,89 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         pf.addRow(btn_row1)
         layout.addWidget(preset_box)
 
-        # 2. Form-Finding & Curvature Diagnostics
-        ff_box = QtWidgets.QGroupBox("2. Form-Finding && Curvature")
+        # 2. Live Parametric Form, Smooth NURBS Surface & Calculation Mesh Display
+        ff_box = QtWidgets.QGroupBox("2. Parametric Form && Surface")
         ff_l = QtWidgets.QVBoxLayout(ff_box)
         ff_l.setSpacing(6)
+
+        pgrid = QtWidgets.QGridLayout()
+        pgrid.setHorizontalSpacing(6)
+        pgrid.setVerticalSpacing(4)
+
+        self.param_span_x = QtWidgets.QDoubleSpinBox()
+        self.param_span_x.setRange(1.0, 80.0)
+        self.param_span_x.setSingleStep(0.5)
+        self.param_span_x.setValue(8.0)
+        self.param_span_x.setSuffix(" m")
+
+        self.param_span_y = QtWidgets.QDoubleSpinBox()
+        self.param_span_y.setRange(1.0, 80.0)
+        self.param_span_y.setSingleStep(0.5)
+        self.param_span_y.setValue(8.0)
+        self.param_span_y.setSuffix(" m")
+
+        self.param_high_z = QtWidgets.QDoubleSpinBox()
+        self.param_high_z.setRange(0.3, 30.0)
+        self.param_high_z.setSingleStep(0.2)
+        self.param_high_z.setValue(4.2)
+        self.param_high_z.setSuffix(" m")
+
+        self.param_low_z = QtWidgets.QDoubleSpinBox()
+        self.param_low_z.setRange(0.0, 20.0)
+        self.param_low_z.setSingleStep(0.2)
+        self.param_low_z.setValue(2.0)
+        self.param_low_z.setSuffix(" m")
+
+        self.param_sag = QtWidgets.QDoubleSpinBox()
+        self.param_sag.setRange(2.0, 22.0)
+        self.param_sag.setSingleStep(0.5)
+        self.param_sag.setValue(8.0)
+        self.param_sag.setSuffix(" %")
+
+        self.param_mesh_res = QtWidgets.QSpinBox()
+        self.param_mesh_res.setRange(6, 32)
+        self.param_mesh_res.setValue(14)
+        self.param_mesh_res.setToolTip("Underlying FEA / form-finding calculation mesh density")
+
+        pgrid.addWidget(QtWidgets.QLabel("Span X:"), 0, 0)
+        pgrid.addWidget(self.param_span_x, 0, 1)
+        pgrid.addWidget(QtWidgets.QLabel("Span Y:"), 0, 2)
+        pgrid.addWidget(self.param_span_y, 0, 3)
+        pgrid.addWidget(QtWidgets.QLabel("High Z:"), 1, 0)
+        pgrid.addWidget(self.param_high_z, 1, 1)
+        pgrid.addWidget(QtWidgets.QLabel("Low Z:"), 1, 2)
+        pgrid.addWidget(self.param_low_z, 1, 3)
+        pgrid.addWidget(QtWidgets.QLabel("Sag:"), 2, 0)
+        pgrid.addWidget(self.param_sag, 2, 1)
+        pgrid.addWidget(QtWidgets.QLabel("Mesh:"), 2, 2)
+        pgrid.addWidget(self.param_mesh_res, 2, 3)
+        ff_l.addLayout(pgrid)
+
+        self.apply_params_btn = QtWidgets.QPushButton("Apply Parametric Update (Re-Solve)")
+        self.apply_params_btn.setStyleSheet("font-weight:bold;")
+        self.apply_params_btn.clicked.connect(self.apply_live_parameters)
+        ff_l.addWidget(self.apply_params_btn)
+
+        disp_row = QtWidgets.QHBoxLayout()
+        self.smooth_nurbs_chk = QtWidgets.QCheckBox("Smooth NURBS")
+        self.smooth_nurbs_chk.setChecked(True)
+        self.smooth_nurbs_chk.setToolTip("Render smooth analytical C2 BSpline membrane surface")
+        self.smooth_nurbs_chk.toggled.connect(self._on_smooth_nurbs_toggled)
+
+        self.show_calc_mesh_chk = QtWidgets.QCheckBox("Show Calc Mesh")
+        self.show_calc_mesh_chk.setChecked(False)
+        self.show_calc_mesh_chk.setToolTip("Show/hide underlying FEA & form-finding calculation triangle mesh")
+        self.show_calc_mesh_chk.toggled.connect(self._on_show_calc_mesh_toggled)
+
+        disp_row.addWidget(self.smooth_nurbs_chk)
+        disp_row.addWidget(self.show_calc_mesh_chk)
+        ff_l.addLayout(disp_row)
 
         ff_btns = QtWidgets.QHBoxLayout()
         self.ff_btn = QtWidgets.QPushButton("Solve FDM + DR")
         self.ff_btn.clicked.connect(self.run_form_finding)
         self.curv_btn = QtWidgets.QPushButton("Curvature Map")
+        self.curv_btn.setCheckable(True)
         self.curv_btn.clicked.connect(self.toggle_curvature_map)
         ff_btns.addWidget(self.ff_btn)
         ff_btns.addWidget(self.curv_btn)
@@ -564,18 +642,53 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         if study is None:
             self.ff_status.setText("No active Tensile study. Click 'Create Preset' or 'Wizard...'.")
             return
+
+        self._syncing_ui = True
+        try:
+            if hasattr(study, "SpanX"):
+                self.param_span_x.setValue(float(study.SpanX.Value) / 1000.0)
+            if hasattr(study, "SpanY"):
+                self.param_span_y.setValue(float(study.SpanY.Value) / 1000.0)
+            if hasattr(study, "HighPointZ"):
+                self.param_high_z.setValue(float(study.HighPointZ.Value) / 1000.0)
+            if hasattr(study, "LowPointZ"):
+                self.param_low_z.setValue(float(study.LowPointZ.Value) / 1000.0)
+            if hasattr(study, "CableSagPct"):
+                self.param_sag.setValue(float(study.CableSagPct))
+            if hasattr(study, "MeshResolution"):
+                self.param_mesh_res.setValue(int(study.MeshResolution))
+            if hasattr(study, "PrestressWarp"):
+                self.prestress_spin.setValue(float(study.PrestressWarp))
+            if hasattr(study, "SmoothNurbsSurface"):
+                self.smooth_nurbs_chk.setChecked(bool(study.SmoothNurbsSurface))
+            if hasattr(study, "ShowCalculationMesh"):
+                self.show_calc_mesh_chk.setChecked(bool(study.ShowCalculationMesh))
+            if hasattr(study, "ShowCurvatureMap"):
+                self.curv_btn.setChecked(bool(study.ShowCurvatureMap))
+        finally:
+            self._syncing_ui = False
+
+        surf_rep = str(getattr(study, "SurfaceRepresentation", "Smooth NURBS") or "Smooth NURBS")
+        mesh_state = "Visible" if bool(getattr(study, "ShowCalculationMesh", False)) else "Hidden"
+        n_tris = int(getattr(study, "CalculationTriangles", 0))
         if getattr(study, "FormFindingSummaryJson", ""):
             try:
                 s = json.loads(study.FormFindingSummaryJson)
                 warn = "PONDING RISK!" if s.get("ponding_warning") else "Drainage OK"
                 self.ff_status.setText(
                     f"<b>{study.Label}</b><br>"
-                    f"Area: <b>{s.get('surface_area_m2', 0):.2f} m&sup2;</b> | "
-                    f"Anticlastic: <b>{s.get('anticlastic_fraction', 0) * 100:.0f}%</b><br>"
-                    f"Residual: {s.get('residual_ratio', 0):.2e} ({s.get('dr_iterations', 0)} DR iters) | {warn}"
+                    f"Surface: <b>{surf_rep}</b><br>"
+                    f"Calc Mesh: {n_tris} tris (<b>{mesh_state}</b>) | Area: <b>{s.get('surface_area_m2', 0):.1f} m&sup2;</b><br>"
+                    f"Anticlastic: <b>{s.get('anticlastic_fraction', 0) * 100:.0f}%</b> | "
+                    f"Residual: {s.get('residual_ratio', 0):.1e} | {warn}"
                 )
             except Exception:
                 pass
+        else:
+            self.ff_status.setText(
+                f"<b>{study.Label}</b><br>Surface: <b>{surf_rep}</b> | Calc Mesh: {n_tris} tris ({mesh_state})"
+            )
+
         if getattr(study, "FeaSummaryJson", ""):
             try:
                 f = json.loads(study.FeaSummaryJson)
@@ -600,6 +713,41 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
                 pass
         else:
             self.pat_status.setText("Generate flattened patterns with warp/weft compensation.")
+
+    def _on_smooth_nurbs_toggled(self, checked: bool):
+        if self._syncing_ui:
+            return
+        study = get_active_tensile_study()
+        if study is not None:
+            set_smooth_surface_mode(study, checked)
+            self.refresh()
+
+    def _on_show_calc_mesh_toggled(self, checked: bool):
+        if self._syncing_ui:
+            return
+        study = get_active_tensile_study()
+        if study is not None:
+            set_calculation_mesh_visibility(study, checked)
+            self.refresh()
+
+    def apply_live_parameters(self):
+        """Push live parametric geometry & prestress edits to the FreeCAD study and recompute equilibrium."""
+        study = get_active_tensile_study()
+        if study is None:
+            self.create_quick_preset()
+            return
+        study.SpanX = self.param_span_x.value() * 1000.0
+        study.SpanY = self.param_span_y.value() * 1000.0
+        study.HighPointZ = self.param_high_z.value() * 1000.0
+        study.LowPointZ = self.param_low_z.value() * 1000.0
+        study.CableSagPct = self.param_sag.value()
+        study.MeshResolution = self.param_mesh_res.value()
+        study.PrestressWarp = self.prestress_spin.value()
+        study.PrestressWeft = self.prestress_spin.value()
+        study.touch()
+        study.Document.recompute()
+        self.refresh()
+        _fit_view()
 
     def open_wizard(self):
         dlg = NewTentWizardDialog(self)
@@ -651,8 +799,21 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         )
         self.refresh()
 
-    def toggle_curvature_map(self):
-        self.run_form_finding(show_curvature=True)
+    def toggle_curvature_map(self, checked: Optional[bool] = None):
+        study = get_active_tensile_study()
+        if study is None:
+            self.create_quick_preset()
+            study = get_active_tensile_study()
+        if study is None:
+            return
+        if checked is None:
+            new_state = not bool(getattr(study, "ShowCurvatureMap", False))
+        else:
+            new_state = bool(checked)
+        if hasattr(study, "ShowCurvatureMap"):
+            study.ShowCurvatureMap = new_state
+        apply_membrane_display_state(study)
+        self.refresh()
 
     def run_structural_fea(self):
         try:

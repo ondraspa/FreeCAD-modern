@@ -3,9 +3,13 @@
 """Headless App-safe core package for the FreeCAD Tensile Membrane & Tent Engineering workbench."""
 
 from .cad_builder import (
+    apply_membrane_display_state,
+    build_smooth_membrane_surface,
     create_or_update_tensile_study,
     get_active_tensile_study,
     load_mesh_from_study,
+    set_calculation_mesh_visibility,
+    set_smooth_surface_mode,
 )
 from .form_finding import FormFindingResult, PoleBendCheck, solve_fdm, solve_form_finding
 from .materials import (
@@ -154,9 +158,11 @@ __all__ = [
     "TensileMesh",
     "WindSnowCalcInput",
     "WindSnowCalcResult",
+    "apply_membrane_display_state",
     "auto_rig_tent_assembly",
     "build_normative_triangle_pressures_pa",
     "build_rigging_part_shape",
+    "build_smooth_membrane_surface",
     "build_stretch_tent_scene",
     "build_truss_corner_cube_shape",
     "build_truss_segment_shape",
@@ -194,6 +200,8 @@ __all__ = [
     "run_tensile_fea",
     "run_tensile_fea_for_study",
     "run_tensile_wind_cfd_and_fea",
+    "set_calculation_mesh_visibility",
+    "set_smooth_surface_mode",
     "solve_fdm",
     "solve_form_finding",
     "solve_stretch_form_finding",

@@ -164,6 +164,9 @@ def generate_hypar_tent(
             "high_z_m": high_z_m,
             "low_z_m": low_z_m,
             "cable_sag_pct": cable_sag_pct,
+            "nx": nx,
+            "ny": ny,
+            "surface_grid": {"kind": "rect", "rows": ny + 1, "cols": nx + 1},
         },
     )
 
@@ -274,6 +277,14 @@ def generate_star_shade_sail(
             "high_z_m": high_z_m,
             "low_z_m": low_z_m,
             "cable_sag_pct": cable_sag_pct,
+            "rings": rings,
+            "surface_grid": {
+                "kind": "polar_disc",
+                "rings": rings,
+                "sectors": n_ang,
+                "center_idx": 0,
+                "first_ring_idx": 1,
+            },
         },
     )
 
@@ -422,6 +433,9 @@ def generate_conic_tent(
             "bale_ring_radius_m": r_inner,
             "n_perimeter_masts": n_masts,
             "cable_sag_pct": cable_sag_pct,
+            "ring_segs": ring_segs,
+            "sub_per_bay": sub_per_bay,
+            "surface_grid": {"kind": "polar_annulus", "rings": ring_segs + 1, "sectors": n_ang},
         },
     )
 
@@ -555,6 +569,9 @@ def generate_ridge_valley_tent(
             "valley_z_m": valley_z_m,
             "eave_z_m": eave_z_m,
             "cable_sag_pct": cable_sag_pct,
+            "nx": nx,
+            "ny": ny,
+            "surface_grid": {"kind": "rect", "rows": ny + 1, "cols": nx + 1},
         },
     )
 
@@ -664,6 +681,9 @@ def generate_arch_vault_tent(
             "eave_z_m": eave_z_m,
             "n_arches": arches,
             "cable_sag_pct": cable_sag_pct,
+            "nx": nx,
+            "ny": ny,
+            "surface_grid": {"kind": "rect", "rows": ny + 1, "cols": nx + 1},
         },
     )
 
@@ -748,6 +768,17 @@ def generate_pneumatic_tent(
         )
     ]
 
+    if double_layer:
+        lower_grid = [[int(interior_map[j * cols + i]) for i in range(cols)] for j in range(ny + 1)]
+        pneu_surface_grid: Dict[str, Any] = {
+            "kind": "double_rect",
+            "rows": ny + 1,
+            "cols": nx + 1,
+            "lower_grid": lower_grid,
+        }
+    else:
+        pneu_surface_grid = {"kind": "rect", "rows": ny + 1, "cols": nx + 1}
+
     return TensileMesh(
         nodes=nodes,
         triangles=tris,
@@ -767,6 +798,9 @@ def generate_pneumatic_tent(
             "rise_m": rise_m,
             "internal_pressure_pa": p_int,
             "double_layer": bool(double_layer),
+            "nx": nx,
+            "ny": ny,
+            "surface_grid": pneu_surface_grid,
         },
     )
 
@@ -931,6 +965,9 @@ def generate_bending_active_tent(
             "span_y_m": span_y_m,
             "arch_height_m": arch_height_m,
             "n_hoops": n_hoops,
+            "nx": nx_eff,
+            "ny": ny_eff,
+            "surface_grid": {"kind": "rect", "rows": ny_eff + 1, "cols": nx_eff + 1},
         },
     )
 
@@ -1052,7 +1089,20 @@ def generate_from_custom_boundary(
         cable_id=cable_id,
         pole_id=pole_id,
         preset_type="custom_boundary",
-        params={"n_corners": n_pts, "cable_sag_pct": cable_sag_pct},
+        params={
+            "n_corners": n_pts,
+            "cable_sag_pct": cable_sag_pct,
+            "rings": rings,
+            "corner_points_m": [[float(c) for c in pt] for pt in pts],
+            "edge_roles": list(roles),
+            "surface_grid": {
+                "kind": "polar_disc",
+                "rings": rings,
+                "sectors": n_ang,
+                "center_idx": 0,
+                "first_ring_idx": 1,
+            },
+        },
     )
 
 

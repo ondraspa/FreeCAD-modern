@@ -14,7 +14,7 @@ import FreeCAD
 import FreeCADGui
 from PySide import QtCore, QtGui, QtWidgets
 
-from tensile_core.cad_builder import get_active_tensile_study
+from tensile_core.cad_builder import get_active_tensile_study, set_calculation_mesh_visibility
 from tensile_core.stretch_tent import (
     STRETCH_ANCHOR_SYSTEMS,
     STRETCH_FABRIC_COLORS,
@@ -398,6 +398,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.view_mode_combo = QtWidgets.QComboBox()
         self.view_mode_combo.addItem("Fabric Shade", "fabric")
         self.view_mode_combo.addItem("Stretch Strain % Map", "stretch_strain")
+        self.view_mode_combo.currentIndexChanged.connect(self._on_side_override_changed)
         col_row.addWidget(self.color_combo, 1)
         col_row.addWidget(self.view_mode_combo, 1)
         f1.addRow("Color:", col_row)
@@ -412,6 +413,11 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         opts_row.addWidget(self.prestretch_spin)
         opts_row.addWidget(self.catenary_chk)
         f1.addRow("Stretch:", opts_row)
+
+        self.show_calc_mesh_chk = QtWidgets.QCheckBox("Show Calculation Mesh (FEA / Form-Finding)")
+        self.show_calc_mesh_chk.setChecked(False)
+        self.show_calc_mesh_chk.toggled.connect(self._on_toggle_calc_mesh)
+        f1.addRow("Surface:", self.show_calc_mesh_chk)
 
         tabs.addTab(t1, "1. Shape && Style")
 
@@ -676,6 +682,15 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self._sync_selected_pole_fields()
         self._solve_and_update_3d(fit_view=False)
 
+    def _on_toggle_calc_mesh(self, checked: bool):
+        if self._updating or self._study is None:
+            return
+        set_calculation_mesh_visibility(self._study, checked)
+        if self._last_res is not None and str(self.view_mode_combo.currentData() or "fabric") == "stretch_strain":
+            from tensile_core.stretch_tent import _apply_stretch_viewport_colors
+
+            _apply_stretch_viewport_colors(self._study, self._last_res, color_mode="stretch_strain")
+
     def _solve_and_update_3d(self, fit_view: bool = False):
         self._pull_config_from_ui()
         try:
@@ -687,6 +702,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
                 stretch_res=res,
                 study_name="TensileStudy",
                 color_mode=color_mode,
+                show_calculation_mesh=self.show_calc_mesh_chk.isChecked(),
             )
             self._study = study
             self._last_res = res

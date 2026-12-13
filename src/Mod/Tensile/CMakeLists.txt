@@ -38,6 +38,7 @@ SET(Tensile_Test_SRCS
     tensile_test/test_tensile_patterning.py
     tensile_test/test_wind_rigging_compliance.py
     tensile_test/test_stretch_tent.py
+    tensile_test/test_parametric_surface.py
 )
 
 SET(Tensile_Icon_SRCS

@@ -1151,7 +1151,12 @@ def _apply_fea_result_to_study(study, mesh: TensileMesh, fea_res: TensileFeaResu
                             t = (u - 0.70) / 0.30
                             face_colors.append((0.95, 0.85 - 0.65 * t, 0.15, 0.0))
                 if len(face_colors) == len(shell_obj.Shape.Faces):
+                    surf_obj = study.Document.getObject(f"{study.Name}_MembraneSurface")
+                    if surf_obj is not None and surf_obj.ViewObject is not None:
+                        surf_obj.ViewObject.Visibility = False
                     shell_obj.ViewObject.Visibility = True
+                    show_mesh_edges = bool(getattr(study, "ShowCalculationMesh", False))
+                    shell_obj.ViewObject.DisplayMode = "Flat Lines" if show_mesh_edges else "Shaded"
                     shell_obj.ViewObject.DiffuseColor = face_colors
         except Exception:
             pass

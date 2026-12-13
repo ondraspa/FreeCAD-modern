@@ -1175,6 +1175,22 @@ def solve_stretch_form_finding(
             )
         )
 
+    if config.shape == "octa":
+        surface_grid: Dict[str, Any] = {
+            "kind": "polar_disc",
+            "rings": 7,
+            "sectors": 32,
+            "center_idx": 0,
+            "first_ring_idx": 1,
+        }
+    else:
+        nx_grid = 24
+        ny_grid = 18
+        if (nx_grid + 1) * (ny_grid + 1) == n_nodes:
+            surface_grid = {"kind": "rect", "rows": ny_grid + 1, "cols": nx_grid + 1}
+        else:
+            surface_grid = {}
+
     mesh = TensileMesh(
         nodes=nodes,
         triangles=triangles,
@@ -1194,6 +1210,7 @@ def solve_stretch_form_finding(
             "stretch_config": config.to_dict(),
             "side_poles": [sp.to_dict() for sp in side_poles],
             "gutter_nodes": gutter_nodes,
+            "surface_grid": surface_grid,
         },
     )
 
@@ -1451,14 +1468,18 @@ def _apply_stretch_viewport_colors(
     stretch_res: StretchFormFindingResult,
     color_mode: str = "fabric",  # "fabric" or "stretch_strain"
 ) -> None:
-    """Color the 3D stretch membrane either in authentic fabric shade or biaxial stretch % heatmap."""
+    """Color the 3D stretch membrane either in smooth authentic fabric shade or biaxial stretch % heatmap."""
     import FreeCAD
 
     if not FreeCAD.GuiUp or study is None:
         return
     shell_obj = study.Document.getObject(f"{study.Name}_MembraneShell")
+    surf_obj = study.Document.getObject(f"{study.Name}_MembraneSurface")
     if shell_obj is None or shell_obj.ViewObject is None:
         return
+
+    show_mesh = bool(getattr(study, "ShowCalculationMesh", False))
+    use_smooth = bool(getattr(study, "SmoothNurbsSurface", True)) and surf_obj is not None and surf_obj.ViewObject is not None
 
     if color_mode == "stretch_strain":
         lim = max(10.0, min(float(stretch_res.elastic_limit_pct), max(float(stretch_res.peak_stretch_pct) * 1.05, 10.0)))
@@ -1475,11 +1496,29 @@ def _apply_stretch_viewport_colors(
                 t = (u - 0.72) / 0.28
                 face_colors.append((0.96, 0.78 - 0.62 * t, 0.12, 0.0))
         if len(face_colors) == len(shell_obj.Shape.Faces):
+            if surf_obj is not None and surf_obj.ViewObject is not None:
+                surf_obj.ViewObject.Visibility = False
+            shell_obj.ViewObject.Visibility = True
+            shell_obj.ViewObject.DisplayMode = "Flat Lines" if show_mesh else "Shaded"
             shell_obj.ViewObject.DiffuseColor = face_colors
     else:
         _, rgb = STRETCH_FABRIC_COLORS.get(stretch_res.config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
-        shell_obj.ViewObject.ShapeColor = rgb
-        shell_obj.ViewObject.Transparency = 12 if stretch_res.config.fabric_color == "white_translucent" else 0
+        transp = 12 if stretch_res.config.fabric_color == "white_translucent" else 0
+        if use_smooth and not show_mesh:
+            surf_obj.ViewObject.ShapeColor = rgb
+            surf_obj.ViewObject.Transparency = transp
+            surf_obj.ViewObject.DisplayMode = "Shaded"
+            surf_obj.ViewObject.Visibility = True
+            shell_obj.ViewObject.Visibility = False
+        else:
+            if surf_obj is not None and surf_obj.ViewObject is not None:
+                surf_obj.ViewObject.Visibility = False
+            shell_obj.ViewObject.ShapeColor = rgb
+            shell_obj.ViewObject.LineColor = (0.16, 0.42, 0.65)
+            shell_obj.ViewObject.LineWidth = 1.0
+            shell_obj.ViewObject.Transparency = transp
+            shell_obj.ViewObject.DisplayMode = "Flat Lines" if show_mesh else "Shaded"
+            shell_obj.ViewObject.Visibility = True
 
 
 def build_stretch_tent_scene(
@@ -1488,6 +1527,7 @@ def build_stretch_tent_scene(
     stretch_res: Optional[StretchFormFindingResult] = None,
     study_name: str = "TensileStudy",
     color_mode: str = "fabric",
+    show_calculation_mesh: Optional[bool] = None,
 ) -> Tuple[Any, StretchFormFindingResult, RiggingAssemblyResult]:
     """Build complete 3D FreeCAD stretch tent study + ALL authentic webpage rigging hardware + BOM."""
     import FreeCAD
@@ -1500,6 +1540,7 @@ def build_stretch_tent_scene(
     for stale in (
         f"{study_name}_MastsAndPoles",
         f"{study_name}_Cables",
+        f"{study_name}_Anchors",
         f"{study_name}_AnchorPlates",
         "TensileRiggingAssembly",
         "StretchRiggingAssembly",
@@ -1523,6 +1564,7 @@ def build_stretch_tent_scene(
         ff_result=stretch_res.ff_result,
         study_name=study_name,
         build_cad_hardware=False,
+        show_calculation_mesh=show_calculation_mesh,
     )
 
     # Persist StretchConfigJSON on the study for round-trip editing
