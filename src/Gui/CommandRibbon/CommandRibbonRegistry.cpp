@@ -36,11 +36,36 @@ CommandRibbonRegistry& CommandRibbonRegistry::instance()
 
 void CommandRibbonRegistry::registerTab(const RibbonTabDef& tab)
 {
+    static const std::vector<std::pair<std::string_view, std::string_view>> kConciseLabels {
+        {"Drawing_MakeDrawingFromPart", "Make Drawing"},
+        {"Drawing_NewSheet", "New Sheet"},
+        {"Drawing_UpdateDrawing", "Update"},
+        {"Drawing_SheetProperties", "Sheet Props"},
+        {"TechDraw_ToggleFrame", "Frames"},
+        {"Drawing_InsertView", "Model View"},
+        {"Drawing_ProjectedView", "Projected"},
+        {"Drawing_AuxiliaryView", "Auxiliary"},
+        {"Drawing_SectionView", "Section"},
+        {"Drawing_DetailView", "Detail"},
+        {"Drawing_BreakView", "Break"},
+        {"Drawing_CropView", "Crop"},
+        {"Drawing_ToggleShadedView", "Shaded"},
+        {"Drawing_BreakAlignment", "Break Align"},
+        {"Drawing_RestoreAlignment", "Restore Align"},
+        {"TechDraw_ExtensionLockUnlockView", "Lock View"},
+        {"TechDraw_ShowAll", "Show All"},
+    };
+
     RibbonTabDef normalized = tab;
     for (auto& group : normalized.groups) {
         for (auto& cmd : group.commands) {
-            if (cmd.commandName == "Drawing_MakeDrawingFromPart" && cmd.label.empty()) {
-                cmd.label = "Make Drawing";
+            if (cmd.label.empty()) {
+                for (const auto& [cid, shortLbl] : kConciseLabels) {
+                    if (cmd.commandName == cid) {
+                        cmd.label = std::string(shortLbl);
+                        break;
+                    }
+                }
             }
         }
     }
@@ -179,50 +204,50 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .id = "sketch_session",
                 .title = "Sketch",
                 .commands = {
-                    {"PartDesign_NewSketch", Large},
-                    {"Sketcher_LeaveSketch", Large},
+                    {"PartDesign_NewSketch", Large, "New"},
+                    {"Sketcher_LeaveSketch", Large, "Close"},
                 },
             },
             RibbonGroupDef {
                 .id = "sketch_draw",
                 .title = "Draw",
                 .commands = {
-                    {"Sketcher_CompLine", Large},
-                    {"Sketcher_CompCreateRectangles", Large},
-                    {"Sketcher_CompCreateConic", Large},
-                    {"Sketcher_CompCreateArc", Large},
-                    {"Sketcher_CreatePoint", Compact},
-                    {"Sketcher_ToggleConstruction", Compact},
-                    {"Sketcher_ToggleShadedContours", Compact},
-                    {"Sketcher_ToggleGapDiagnostics", Compact},
+                    {"Sketcher_CompLine", Large, "Line"},
+                    {"Sketcher_CompCreateRectangles", Large, "Rect"},
+                    {"Sketcher_CompCreateConic", Large, "Circle"},
+                    {"Sketcher_CompCreateArc", Large, "Arc"},
+                    {"Sketcher_CreatePoint", Compact, "Point"},
+                    {"Sketcher_ToggleConstruction", Compact, "Construct"},
+                    {"Sketcher_ToggleShadedContours", Compact, "Shaded"},
+                    {"Sketcher_ToggleGapDiagnostics", Compact, "Gaps"},
                 },
             },
             RibbonGroupDef {
                 .id = "sketch_modify",
                 .title = "Modify",
                 .commands = {
-                    {"Sketcher_Trimming", Large},
-                    {"Sketcher_ConvertEntities", Large},
-                    {"Sketcher_Extend", Compact},
-                    {"Sketcher_Offset", Compact},
-                    {"Sketcher_Symmetry", Compact},
-                    {"Sketcher_LinearPattern", Compact},
-                    {"Sketcher_CircularPattern", Compact},
-                    {"Sketcher_External", Compact},
+                    {"Sketcher_Trimming", Large, "Trim"},
+                    {"Sketcher_ConvertEntities", Large, "Convert"},
+                    {"Sketcher_Extend", Compact, "Extend"},
+                    {"Sketcher_Offset", Compact, "Offset"},
+                    {"Sketcher_Symmetry", Compact, "Mirror"},
+                    {"Sketcher_LinearPattern", Compact, "Linear"},
+                    {"Sketcher_CircularPattern", Compact, "Circular"},
+                    {"Sketcher_External", Compact, "External"},
                 },
             },
             RibbonGroupDef {
                 .id = "sketch_constraints",
                 .title = "Constraints",
                 .commands = {
-                    {"Sketcher_Dimension", Large},
-                    {"Sketcher_ConstrainCoincidentUnified", Large},
-                    {"Sketcher_ConstrainHorVer", Compact},
-                    {"Sketcher_ConstrainParallel", Compact},
-                    {"Sketcher_ConstrainPerpendicular", Compact},
-                    {"Sketcher_ConstrainTangent", Compact},
-                    {"Sketcher_ConstrainEqual", Compact},
-                    {"Sketcher_ConstrainSymmetric", Compact},
+                    {"Sketcher_Dimension", Large, "Dim"},
+                    {"Sketcher_ConstrainCoincidentUnified", Large, "Coincident"},
+                    {"Sketcher_ConstrainHorVer", Compact, "Hor/Ver"},
+                    {"Sketcher_ConstrainParallel", Compact, "Parallel"},
+                    {"Sketcher_ConstrainPerpendicular", Compact, "Perp"},
+                    {"Sketcher_ConstrainTangent", Compact, "Tangent"},
+                    {"Sketcher_ConstrainEqual", Compact, "Equal"},
+                    {"Sketcher_ConstrainSymmetric", Compact, "Symm"},
                 },
             },
         },
@@ -295,36 +320,36 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .id = "asm_components",
                 .title = "Components",
                 .commands = {
-                    {"Assembly_CreateAssembly", Large},
-                    {"Assembly_Insert", Large},
-                    {"Assembly_ToggleGrounded", Compact},
-                    {"Assembly_SolveAssembly", Compact},
-                    {"Assembly_Replicate", Compact},
+                    {"Assembly_CreateAssembly", Large, "Assembly"},
+                    {"Assembly_Insert", Large, "Insert"},
+                    {"Assembly_ToggleGrounded", Compact, "Ground"},
+                    {"Assembly_SolveAssembly", Compact, "Solve"},
+                    {"Assembly_Replicate", Compact, "Replicate"},
                 },
             },
             RibbonGroupDef {
                 .id = "asm_joints",
                 .title = "Mates",
                 .commands = {
-                    {"Assembly_SmartMate", Large},
-                    {"Assembly_ViewMates", Large},
-                    {"Assembly_CreateJointFixed", Compact},
-                    {"Assembly_CreateJointRevolute", Compact},
-                    {"Assembly_CreateJointCylindrical", Compact},
-                    {"Assembly_CreateJointSlider", Compact},
-                    {"Assembly_CreateJointDistance", Compact},
-                    {"Assembly_WidthMate", Compact},
+                    {"Assembly_SmartMate", Large, "Smart Mate"},
+                    {"Assembly_ViewMates", Large, "View Mates"},
+                    {"Assembly_CreateJointFixed", Compact, "Fixed"},
+                    {"Assembly_CreateJointRevolute", Compact, "Revolute"},
+                    {"Assembly_CreateJointCylindrical", Compact, "Cylindrical"},
+                    {"Assembly_CreateJointSlider", Compact, "Slider"},
+                    {"Assembly_CreateJointDistance", Compact, "Distance"},
+                    {"Assembly_WidthMate", Compact, "Width"},
                 },
             },
             RibbonGroupDef {
                 .id = "asm_docs",
                 .title = "Evaluate & Docs",
                 .commands = {
-                    {"Assembly_InterferenceDetection", Large},
-                    {"Assembly_CreateView", Large},
-                    {"Assembly_ExplodeScrub", Compact},
-                    {"Assembly_CreateBom", Compact},
-                    {"Assembly_CreateSimulation", Compact},
+                    {"Assembly_InterferenceDetection", Large, "Interference"},
+                    {"Assembly_CreateView", Large, "Explode"},
+                    {"Assembly_ExplodeScrub", Compact, "Scrub"},
+                    {"Assembly_CreateBom", Compact, "BOM"},
+                    {"Assembly_CreateSimulation", Compact, "Motion"},
                 },
             },
         },

@@ -621,7 +621,7 @@ class SheetMetalDialog(QtWidgets.QDialog):
         super().__init__(parent or FreeCADGui.getMainWindow())
         self.setObjectName("ModernSheetMetalDialog")
         self.setWindowTitle("Sheet Metal Quick Tools & Flat-Pattern DXF")
-        self.setMinimumWidth(470)
+        self.setMinimumWidth(520)
         self.setStyleSheet(_groupbox_qss("ModernSheetMetalDialog"))
         self._build_ui()
 
