@@ -32,6 +32,13 @@ FreeCAD.changeImportModule("STEP with colors (*.step *.STEP *.stp *.STP)", "Impo
 FreeCAD.changeExportModule("STEP with colors (*.step *.stp)", "Import", "ImportGui")
 FreeCAD.changeExportModule("glTF (*.gltf *.glb)", "Import", "ImportGui")
 
+try:
+    from interop_modern.commands import register_interop_commands
+
+    register_interop_commands()
+except Exception as _exc:
+    FreeCAD.Console.PrintWarning(f"Modern Interop commands registration skipped: {_exc}\n")
+
 App.__unit_test__ += ["TestImportGui"]
 
 """

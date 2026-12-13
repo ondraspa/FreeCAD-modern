@@ -66,6 +66,7 @@ set(importtests_SRCS
     importtests/__init__.py
     importtests/TestImportBase.py
     importtests/TestImportDXF.py
+    importtests/TestInteropModern.py
 )
 
 if(BUILD_GUI)
@@ -82,9 +83,26 @@ set(importtests_FIXTURES
     importtests/fixtures/rectangle_lines.dxf
 )
 
+set(interop_modern_SRCS
+    interop_modern/__init__.py
+    interop_modern/normal_tessellator.py
+    interop_modern/format_3mf.py
+    interop_modern/format_gltf_usdz.py
+    interop_modern/format_2d_fab.py
+    interop_modern/import_doctor.py
+    interop_modern/release_pack.py
+    interop_modern/ui_interop.py
+    interop_modern/commands.py
+)
+
+set(interop_modern_ICONS
+    interop_modern/icons/Interop_ExportPack.svg
+    interop_modern/icons/Interop_ImportDoctor.svg
+)
+
 
 add_custom_target(ImportScripts ALL
-    SOURCES ${Import_Scripts} ${importtests_SRCS} ${importtests_FIXTURES} ${DXF_Plate}
+    SOURCES ${Import_Scripts} ${importtests_SRCS} ${importtests_FIXTURES} ${interop_modern_SRCS} ${interop_modern_ICONS} ${DXF_Plate}
 )
 
 fc_target_copy_resource(ImportScripts
@@ -93,9 +111,11 @@ fc_target_copy_resource(ImportScripts
     ${Import_Scripts}
 )
 
-# Copy the test package and its fixtures into the build tree
+# Copy the test package, fixtures, and interop_modern into the build tree
 fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${importtests_SRCS})
 fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${importtests_FIXTURES})
+fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${interop_modern_SRCS})
+fc_copy_sources(ImportScripts "${CMAKE_BINARY_DIR}/Mod/Import" ${interop_modern_ICONS})
 
 fc_target_copy_resource(ImportScripts
     ${CMAKE_SOURCE_DIR}/src/Mod/Import
@@ -123,6 +143,20 @@ INSTALL(
         ${importtests_FIXTURES}
     DESTINATION
         Mod/Import/importtests/fixtures
+)
+
+INSTALL(
+    FILES
+        ${interop_modern_SRCS}
+    DESTINATION
+        Mod/Import/interop_modern
+)
+
+INSTALL(
+    FILES
+        ${interop_modern_ICONS}
+    DESTINATION
+        Mod/Import/interop_modern/icons
 )
 
 INSTALL(

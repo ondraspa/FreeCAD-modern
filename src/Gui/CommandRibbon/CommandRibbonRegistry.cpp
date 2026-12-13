@@ -587,6 +587,15 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Std_PerspectiveCamera", Compact},
                 },
             },
+            RibbonGroupDef {
+                .id = "eval_interop",
+                .title = "Interop",
+                .commands = {
+                    {"Interop_ExportStudio", Large, "Export Pack"},
+                    {"Interop_ImportDoctor", Compact, "Import Doctor"},
+                    {"BlenderBridge_Panel", Compact, "Blender Live"},
+                },
+            },
         },
     });
 

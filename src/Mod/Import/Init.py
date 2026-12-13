@@ -34,6 +34,10 @@ FreeCAD.addTranslatableExportType(
     translate("FileFormat", "STEPZ (Zipped STEP)"), ["stpZ", "stpz"], "stepZ"
 )
 FreeCAD.addExportType("glTF (*.gltf *.glb)", "ImportGui")
+FreeCAD.addImportType("3D Manufacturing Format (*.3mf *.3MF)", "interop_modern.format_3mf")
+FreeCAD.addExportType("3D Manufacturing Format (*.3mf)", "interop_modern.format_3mf")
+FreeCAD.addExportType("Universal Scene Description (*.usdz *.usda)", "interop_modern.format_gltf_usdz")
 
 FreeCAD.__unit_test__ += ["TestImport"]
 FreeCAD.__unit_test__ += ["TestImportApp"]
+FreeCAD.__unit_test__ += ["importtests.TestInteropModern"]
