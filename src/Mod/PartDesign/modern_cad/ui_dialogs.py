@@ -53,6 +53,16 @@ from .weldments import (
     export_cutlist_html,
     extract_segments_from_objects,
 )
+from .power_transmission import (
+    GEAR_MATERIALS,
+    TIMING_BELT_PROFILES,
+    PowerTransmissionReport,
+    build_power_transmission_drive,
+    evaluate_gear_pair_iso6336,
+    evaluate_timing_belt_drive,
+    export_power_transmission_csv,
+    export_power_transmission_html,
+)
 
 
 def _groupbox_qss(obj_name: str) -> str:
@@ -1854,3 +1864,387 @@ class BoltedConnectionDialog(QtWidgets.QDialog):
         if path:
             export_bolted_joint_html(self._report, path)
             self.status_lbl.setText(f"Exported VDI 2230 Joint HTML -> {path}")
+
+
+# ---------------------------------------------------------------------------
+# 29.1 Power Transmission Studio (Involute Gears, Planetary & Timing Belts)
+# ---------------------------------------------------------------------------
+class PowerTransmissionDialog(QtWidgets.QDialog):
+    """Parametric Involute Spur, Helical & Planetary Gears + Synchronous Timing Belt Studio."""
+
+    _MODES = [
+        ("spur_pair", "Spur Gear Pair (External)"),
+        ("helical_pair", "Helical Gear Pair (Quiet Helical)"),
+        ("planetary_stage", "Epicyclic Planetary Stage (Sun + Planets + Ring)"),
+        ("timing_belt_drive", "Synchronous Timing Pulley & 3D Belt (GT2 / HTD / T5)"),
+    ]
+
+    _BORE_TYPES = [
+        ("din6885_keyway", "DIN 6885 Keyway"),
+        ("d_flat", "Stepper D-Flat"),
+        ("plain_bore", "Plain Bore"),
+        ("solid", "Solid / Pilot"),
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(parent or FreeCADGui.getMainWindow())
+        self.setObjectName("ModernPowerTransmissionDialog")
+        self.setWindowTitle("Power Transmission Studio — Involute Gears, Planetary, Timing Belts & ISO 6336")
+        self.setMinimumSize(550, 560)
+        self.resize(565, 585)
+        self.setStyleSheet(_groupbox_qss("ModernPowerTransmissionDialog"))
+        self._report: Optional[PowerTransmissionReport] = None
+        self._build_ui()
+        self._on_mode_changed()
+
+    def _build_ui(self):
+        root = QtWidgets.QVBoxLayout(self)
+        root.setSpacing(6)
+        root.setContentsMargins(10, 8, 10, 8)
+
+        hdr = QtWidgets.QLabel(
+            "<b>Power Transmission Studio</b> "
+            "<span style='color:#94a3b8'>— Involute Spur/Helical/Planetary · GT2/HTD/T5 Belt Drives · DIN 6885 · ISO 6336</span>"
+        )
+        hdr.setWordWrap(True)
+        root.addWidget(hdr)
+
+        cfg_box = QtWidgets.QGroupBox("Gear && Synchronous Belt Drive Parameters")
+        cf = QtWidgets.QFormLayout(cfg_box)
+        cf.setVerticalSpacing(5)
+
+        self.mode_combo = QtWidgets.QComboBox()
+        for mkey, mlbl in self._MODES:
+            self.mode_combo.addItem(mlbl, mkey)
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        cf.addRow("Drive Mode:", self.mode_combo)
+
+        t_row = QtWidgets.QHBoxLayout()
+        self.z1_spin = QtWidgets.QSpinBox()
+        self.z1_spin.setRange(8, 120)
+        self.z1_spin.setValue(18)
+        self.z1_spin.setPrefix("Z1 ")
+        self.z1_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        self.z2_spin = QtWidgets.QSpinBox()
+        self.z2_spin.setRange(10, 200)
+        self.z2_spin.setValue(42)
+        self.z2_spin.setPrefix("Z2 ")
+        self.z2_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        self.planet_spin = QtWidgets.QSpinBox()
+        self.planet_spin.setRange(2, 6)
+        self.planet_spin.setValue(3)
+        self.planet_spin.setSuffix(" planets")
+        self.planet_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        t_row.addWidget(self.z1_spin, 1)
+        t_row.addWidget(self.z2_spin, 1)
+        t_row.addWidget(self.planet_spin, 1)
+        cf.addRow("Teeth:", t_row)
+
+        g_row = QtWidgets.QHBoxLayout()
+        self.mod_spin = QtWidgets.QDoubleSpinBox()
+        self.mod_spin.setRange(0.5, 12.0)
+        self.mod_spin.setSingleStep(0.5)
+        self.mod_spin.setValue(2.0)
+        self.mod_spin.setPrefix("m ")
+        self.mod_spin.setSuffix(" mm")
+        self.mod_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        self.helix_spin = QtWidgets.QDoubleSpinBox()
+        self.helix_spin.setRange(0.0, 35.0)
+        self.helix_spin.setSingleStep(2.0)
+        self.helix_spin.setValue(18.0)
+        self.helix_spin.setPrefix("β ")
+        self.helix_spin.setSuffix("°")
+        self.helix_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        self.width_spin = QtWidgets.QDoubleSpinBox()
+        self.width_spin.setRange(4.0, 80.0)
+        self.width_spin.setSingleStep(2.0)
+        self.width_spin.setValue(16.0)
+        self.width_spin.setPrefix("b ")
+        self.width_spin.setSuffix(" mm")
+        self.width_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        self.belt_combo = QtWidgets.QComboBox()
+        for pk, pv in TIMING_BELT_PROFILES.items():
+            self.belt_combo.addItem(pv["name"], pk)
+        self.belt_combo.setCurrentIndex(1)  # HTD_5M
+        self.belt_combo.currentIndexChanged.connect(self._refresh_kpi_preview)
+
+        self.center_spin = QtWidgets.QDoubleSpinBox()
+        self.center_spin.setRange(40.0, 800.0)
+        self.center_spin.setSingleStep(5.0)
+        self.center_spin.setValue(140.0)
+        self.center_spin.setPrefix("C ")
+        self.center_spin.setSuffix(" mm")
+        self.center_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        g_row.addWidget(self.mod_spin)
+        g_row.addWidget(self.helix_spin)
+        g_row.addWidget(self.width_spin)
+        g_row.addWidget(self.belt_combo, 1)
+        g_row.addWidget(self.center_spin)
+        cf.addRow("Geometry:", g_row)
+
+        s_row = QtWidgets.QHBoxLayout()
+        self.b1_spin = QtWidgets.QDoubleSpinBox()
+        self.b1_spin.setRange(4.0, 80.0)
+        self.b1_spin.setValue(12.0)
+        self.b1_spin.setPrefix("d1 ")
+        self.b1_spin.setSuffix("mm")
+
+        self.b2_spin = QtWidgets.QDoubleSpinBox()
+        self.b2_spin.setRange(4.0, 80.0)
+        self.b2_spin.setValue(16.0)
+        self.b2_spin.setPrefix("d2 ")
+        self.b2_spin.setSuffix("mm")
+
+        self.bore_type_combo = QtWidgets.QComboBox()
+        for bk, blbl in self._BORE_TYPES:
+            self.bore_type_combo.addItem(blbl, bk)
+
+        self.mat1_combo = QtWidgets.QComboBox()
+        self.mat2_combo = QtWidgets.QComboBox()
+        for mk, mv in GEAR_MATERIALS.items():
+            self.mat1_combo.addItem(mv["name"], mk)
+            self.mat2_combo.addItem(mv["name"], mk)
+        self.mat2_combo.setCurrentIndex(1)  # C45
+        self.mat1_combo.currentIndexChanged.connect(self._refresh_kpi_preview)
+        self.mat2_combo.currentIndexChanged.connect(self._refresh_kpi_preview)
+
+        s_row.addWidget(self.b1_spin)
+        s_row.addWidget(self.b2_spin)
+        s_row.addWidget(self.bore_type_combo, 1)
+        cf.addRow("Shaft Bores:", s_row)
+
+        m_row = QtWidgets.QHBoxLayout()
+        m_row.addWidget(self.mat1_combo, 1)
+        m_row.addWidget(self.mat2_combo, 1)
+        cf.addRow("Materials:", m_row)
+
+        l_row = QtWidgets.QHBoxLayout()
+        self.power_spin = QtWidgets.QDoubleSpinBox()
+        self.power_spin.setRange(0.05, 250.0)
+        self.power_spin.setSingleStep(0.5)
+        self.power_spin.setValue(1.50)
+        self.power_spin.setSuffix(" kW")
+        self.power_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        self.rpm_spin = QtWidgets.QDoubleSpinBox()
+        self.rpm_spin.setRange(10.0, 12000.0)
+        self.rpm_spin.setSingleStep(50.0)
+        self.rpm_spin.setValue(1450.0)
+        self.rpm_spin.setSuffix(" rpm")
+        self.rpm_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        self.ka_spin = QtWidgets.QDoubleSpinBox()
+        self.ka_spin.setRange(1.0, 2.25)
+        self.ka_spin.setSingleStep(0.05)
+        self.ka_spin.setValue(1.25)
+        self.ka_spin.setPrefix("KA ")
+        self.ka_spin.valueChanged.connect(self._refresh_kpi_preview)
+
+        l_row.addWidget(self.power_spin, 1)
+        l_row.addWidget(self.rpm_spin, 1)
+        l_row.addWidget(self.ka_spin)
+        cf.addRow("Operating:", l_row)
+        root.addWidget(cfg_box)
+
+        self.kpi_card = QtWidgets.QLabel("Computing ISO 6336 gear stress and contact ratio...")
+        self.kpi_card.setWordWrap(True)
+        self.kpi_card.setStyleSheet(
+            "background:#0f172a;color:#f8fafc;padding:8px 10px;border-radius:6px;font-size:11.2px;"
+        )
+        root.addWidget(self.kpi_card)
+
+        self.parts_table = QtWidgets.QTableWidget(0, 5)
+        self.parts_table.setHorizontalHeaderLabels(["Item", "Component", "Geometry / Bore Spec", "Pitch / OD", "Mass (g)"])
+        ph = self.parts_table.horizontalHeader()
+        ph.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        ph.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        ph.setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
+        ph.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeToContents)
+        ph.setSectionResizeMode(4, QtWidgets.QHeaderView.ResizeToContents)
+        self.parts_table.verticalHeader().setVisible(False)
+        self.parts_table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.parts_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.parts_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        root.addWidget(self.parts_table, 1)
+
+        btn_row = QtWidgets.QHBoxLayout()
+        self.build_btn = QtWidgets.QPushButton("Build 3D Drive")
+        self.build_btn.setStyleSheet("font-weight:bold;padding:6px 12px;")
+        self.build_btn.clicked.connect(self._build_drive)
+        self.csv_btn = QtWidgets.QPushButton("Export CSV...")
+        self.csv_btn.clicked.connect(self._export_csv)
+        self.html_btn = QtWidgets.QPushButton("Drive HTML...")
+        self.html_btn.clicked.connect(self._export_html)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.clicked.connect(self.close)
+        btn_row.addWidget(self.build_btn, 1)
+        btn_row.addWidget(self.csv_btn)
+        btn_row.addWidget(self.html_btn)
+        btn_row.addWidget(close_btn)
+        root.addLayout(btn_row)
+
+        self.status_lbl = QtWidgets.QLabel(
+            "Select Spur, Helical, Epicyclic Planetary, or Synchronous Timing Belt Drive and click Build 3D Drive."
+        )
+        self.status_lbl.setWordWrap(True)
+        root.addWidget(self.status_lbl)
+
+    def _on_mode_changed(self):
+        mode = str(self.mode_combo.currentData() or "spur_pair")
+        is_belt = mode == "timing_belt_drive"
+        is_helical = mode == "helical_pair"
+        is_planet = mode == "planetary_stage"
+        self.mod_spin.setVisible(not is_belt)
+        self.mod_spin.setEnabled(not is_belt)
+        self.helix_spin.setVisible(not is_belt)
+        self.helix_spin.setEnabled(is_helical)
+        self.planet_spin.setVisible(is_planet)
+        self.planet_spin.setEnabled(is_planet)
+        self.belt_combo.setVisible(is_belt)
+        self.belt_combo.setEnabled(is_belt)
+        self.center_spin.setVisible(is_belt)
+        self.center_spin.setEnabled(is_belt)
+        self.mat1_combo.setEnabled(not is_belt)
+        self.mat2_combo.setEnabled(not is_belt)
+        self._refresh_kpi_preview()
+
+    def _refresh_kpi_preview(self):
+        import html as _html
+
+        mode = str(self.mode_combo.currentData() or "spur_pair")
+        z1 = int(self.z1_spin.value())
+        z2 = int(self.z2_spin.value())
+        w_b = float(self.width_spin.value())
+        pwr = float(self.power_spin.value())
+        rpm = float(self.rpm_spin.value())
+        ka = float(self.ka_spin.value())
+        if mode == "timing_belt_drive":
+            chk = evaluate_timing_belt_drive(
+                z1=z1,
+                z2=z2,
+                profile_id=str(self.belt_combo.currentData() or "HTD_5M"),
+                belt_width_mm=w_b,
+                nominal_center_mm=float(self.center_spin.value()),
+                power_kw=pwr,
+                rpm_in=rpm,
+                ka_factor=ka,
+            )
+            col = {"PASS": "#4ade80", "WARN": "#facc15", "FAIL": "#f87171"}.get(chk.status, "#f8fafc")
+            self.kpi_card.setText(
+                f"<b style='color:#38bdf8'>{_html.escape(chk.belt_profile)} · {chk.belt_teeth}T (L={chk.belt_pitch_length_mm:.1f} mm)</b>"
+                f" &nbsp;|&nbsp; Status: <b style='color:{col}'>{chk.status}</b><br>"
+                f"Ratio u=<b>{chk.ratio_u:.2f}:1</b> | Exact Center C=<b>{chk.exact_center_distance_mm:.2f} mm</b> | "
+                f"Wrap=<b>{chk.wrap_angle_small_deg:.0f}°</b> ({chk.teeth_in_mesh} teeth)<br>"
+                f"Pull F<sub>e</sub>=<b>{chk.effective_pull_n:.0f} N</b> | "
+                f"Shaft Load=<b>{chk.shaft_load_n:.0f} N</b> | "
+                f"Belt SF=<b>{chk.sf_belt:.2f}</b>"
+            )
+        else:
+            helix = float(self.helix_spin.value()) if mode == "helical_pair" else 0.0
+            n_pl = int(self.planet_spin.value()) if mode == "planetary_stage" else 1
+            chk = evaluate_gear_pair_iso6336(
+                z1=z1,
+                z2=z2,
+                module_mm=float(self.mod_spin.value()),
+                helix_angle_deg=helix,
+                face_width_mm=w_b,
+                mat1_id=str(self.mat1_combo.currentData() or "steel_16mncr5"),
+                mat2_id=str(self.mat2_combo.currentData() or "steel_c45"),
+                power_kw=pwr,
+                rpm_in=rpm,
+                ka_factor=ka,
+                load_share_branches=n_pl,
+            )
+            col = {"PASS": "#4ade80", "WARN": "#facc15", "FAIL": "#f87171"}.get(chk.status, "#f8fafc")
+            min_sf = min(chk.sf_1, chk.sf_2)
+            self.kpi_card.setText(
+                f"<b style='color:#38bdf8'>ISO 6336 Gear Check · Ratio {chk.ratio_u:.2f}:1</b>"
+                f" &nbsp;|&nbsp; Status: <b style='color:{col}'>{chk.status}</b><br>"
+                f"Center a=<b>{chk.center_distance_mm:.2f} mm</b> | "
+                f"ε<sub>γ</sub>=<b>{chk.total_contact_ratio:.2f}</b> | "
+                f"Torque: <b>{chk.torque_pinion_nm:.1f} → {chk.torque_wheel_nm:.1f} N·m</b><br>"
+                f"Root Bending σ<sub>F</sub>=<b>{max(chk.sigma_f1_mpa, chk.sigma_f2_mpa):.0f} MPa</b> (SF=<b>{min_sf:.2f}</b>) | "
+                f"Pitting σ<sub>H</sub>=<b>{chk.sigma_h_mpa:.0f} MPa</b> (SH=<b>{chk.sh:.2f}</b>)"
+            )
+
+    def _build_drive(self):
+        doc = FreeCAD.ActiveDocument
+        if doc is None:
+            doc = FreeCAD.newDocument("PowerTransmissionProject")
+        mode = str(self.mode_combo.currentData() or "spur_pair")
+        try:
+            grp, rep = build_power_transmission_drive(
+                doc,
+                mode=mode,
+                z1=int(self.z1_spin.value()),
+                z2=int(self.z2_spin.value()),
+                module_mm=float(self.mod_spin.value()),
+                helix_angle_deg=float(self.helix_spin.value()),
+                face_width_mm=float(self.width_spin.value()),
+                planet_count=int(self.planet_spin.value()),
+                belt_profile=str(self.belt_combo.currentData() or "HTD_5M"),
+                belt_width_mm=float(self.width_spin.value()),
+                nominal_center_mm=float(self.center_spin.value()),
+                bore1_mm=float(self.b1_spin.value()),
+                bore2_mm=float(self.b2_spin.value()),
+                bore_type=str(self.bore_type_combo.currentData() or "din6885_keyway"),
+                mat1_id=str(self.mat1_combo.currentData() or "steel_16mncr5"),
+                mat2_id=str(self.mat2_combo.currentData() or "steel_c45"),
+                power_kw=float(self.power_spin.value()),
+                rpm_in=float(self.rpm_spin.value()),
+                ka_factor=float(self.ka_spin.value()),
+            )
+            self._populate_report(rep)
+            try:
+                view = FreeCADGui.ActiveDocument.ActiveView
+                view.viewIsometric()
+                view.fitAll()
+            except Exception:
+                pass
+            self.status_lbl.setText(
+                f"Built {grp.Label}: ratio {rep.ratio:.2f}:1, center {rep.center_distance_mm:.2f} mm, {len(rep.parts)} parts ({rep.total_mass_g:.1f} g)."
+            )
+        except Exception as exc:
+            self.status_lbl.setText(f"Power Transmission Error: {exc}")
+
+    def _populate_report(self, rep: PowerTransmissionReport):
+        self._report = rep
+        self.parts_table.setRowCount(len(rep.parts))
+        for r, row in enumerate(rep.parts):
+            self.parts_table.setItem(r, 0, QtWidgets.QTableWidgetItem(row.item_id))
+            self.parts_table.setItem(r, 1, QtWidgets.QTableWidgetItem(row.name))
+            self.parts_table.setItem(r, 2, QtWidgets.QTableWidgetItem(f"{row.spec} | {row.bore_callout}"))
+            self.parts_table.setItem(r, 3, QtWidgets.QTableWidgetItem(f"{row.pitch_diam_mm:.1f}/{row.outer_diam_mm:.1f}mm"))
+            m_it = QtWidgets.QTableWidgetItem(f"{row.mass_g:.1f}")
+            m_it.setTextAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            self.parts_table.setItem(r, 4, m_it)
+        self.parts_table.resizeRowsToContents()
+        self._refresh_kpi_preview()
+
+    def _export_csv(self):
+        if self._report is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export Power Transmission BOM CSV", f"power_transmission_{self._report.mode}.csv", "CSV Files (*.csv)"
+        )
+        if path:
+            export_power_transmission_csv(self._report, path)
+            self.status_lbl.setText(f"Exported Power Transmission CSV -> {path}")
+
+    def _export_html(self):
+        if self._report is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export ISO 6336 / Timing Belt Drive Report HTML", f"power_transmission_{self._report.mode}.html", "HTML Report (*.html)"
+        )
+        if path:
+            export_power_transmission_html(self._report, path)
+            self.status_lbl.setText(f"Exported Power Transmission Report -> {path}")
+

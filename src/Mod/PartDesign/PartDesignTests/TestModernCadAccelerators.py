@@ -555,5 +555,137 @@ class TestModernCadAccelerators(unittest.TestCase):
             self.assertIn("VDI 2230", html_txt)
             self.assertIn("ISO 4017", html_txt)
 
+    def test_15_iso6336_gear_stress_and_spur_helical_planetary_3d(self):
+        from modern_cad.power_transmission import (
+            build_power_transmission_drive,
+            din6885_keyway_dims,
+            evaluate_gear_pair_iso6336,
+        )
+
+        self.assertEqual(din6885_keyway_dims(12.0), (4.0, 1.8))
+        self.assertEqual(din6885_keyway_dims(25.0), (8.0, 3.3))
+
+        chk_ok = evaluate_gear_pair_iso6336(
+            z1=18,
+            z2=42,
+            module_mm=2.0,
+            face_width_mm=16.0,
+            mat1_id="steel_16mncr5",
+            mat2_id="steel_c45",
+            power_kw=1.5,
+            rpm_in=1450.0,
+        )
+        self.assertEqual(chk_ok.status, "PASS")
+        self.assertGreater(chk_ok.sf_1, 1.4)
+        self.assertGreater(chk_ok.sh, 1.1)
+        self.assertGreater(chk_ok.contact_ratio_alpha, 1.4)
+
+        chk_fail = evaluate_gear_pair_iso6336(
+            z1=18,
+            z2=42,
+            module_mm=2.0,
+            face_width_mm=12.0,
+            mat1_id="pa12_nylon",
+            mat2_id="pa12_nylon",
+            power_kw=25.0,
+            rpm_in=1450.0,
+        )
+        self.assertEqual(chk_fail.status, "FAIL")
+
+        grp_spur, rep_spur = build_power_transmission_drive(
+            self.doc,
+            mode="spur_pair",
+            z1=18,
+            z2=42,
+            module_mm=2.0,
+            face_width_mm=15.0,
+            bore1_mm=12.0,
+            bore2_mm=16.0,
+            drive_name="SpurStage",
+        )
+        self.assertEqual(len(grp_spur.Group), 2)
+        self.assertEqual(len(rep_spur.parts), 2)
+        for o in grp_spur.Group:
+            self.assertTrue(o.Shape.isValid())
+            self.assertGreater(o.Shape.Volume, 100.0)
+        # Meshing involute spur pinion & wheel must have zero tooth clash
+        clash_vol = grp_spur.Group[0].Shape.common(grp_spur.Group[1].Shape).Volume
+        self.assertLess(clash_vol, 1.0, f"Unexpected spur mesh interference volume={clash_vol}")
+
+        grp_hel, rep_hel = build_power_transmission_drive(
+            self.doc,
+            mode="helical_pair",
+            z1=18,
+            z2=36,
+            module_mm=2.0,
+            helix_angle_deg=18.0,
+            face_width_mm=18.0,
+            drive_name="HelicalStage",
+        )
+        self.assertEqual(len(grp_hel.Group), 2)
+        self.assertGreater(rep_hel.gear_check.total_contact_ratio, 2.0)
+        for o in grp_hel.Group:
+            self.assertTrue(o.Shape.isValid())
+            self.assertGreater(o.Shape.Volume, 100.0)
+
+        grp_pl, rep_pl = build_power_transmission_drive(
+            self.doc,
+            mode="planetary_stage",
+            z1=18,
+            z2=18,
+            module_mm=2.0,
+            face_width_mm=14.0,
+            planet_count=3,
+            drive_name="PlanetaryStage",
+        )
+        # 1 Sun + 3 Planets + 1 Internal Ring + 1 Carrier = 6 objects
+        self.assertEqual(len(grp_pl.Group), 6)
+        for o in grp_pl.Group:
+            self.assertTrue(o.Shape.isValid())
+            self.assertGreater(o.Shape.Volume, 100.0)
+
+    def test_16_synchronous_timing_pulley_and_wrapped_3d_belt_drive(self):
+        from modern_cad.power_transmission import (
+            build_power_transmission_drive,
+            export_power_transmission_csv,
+            export_power_transmission_html,
+        )
+
+        grp_belt, rep_belt = build_power_transmission_drive(
+            self.doc,
+            mode="timing_belt_drive",
+            z1=20,
+            z2=44,
+            belt_profile="HTD_5M",
+            belt_width_mm=15.0,
+            nominal_center_mm=140.0,
+            bore1_mm=8.0,
+            bore2_mm=14.0,
+            bore_type="d_flat",
+            power_kw=0.75,
+            rpm_in=1450.0,
+            drive_name="HtdBeltDrive",
+        )
+        self.assertEqual(len(grp_belt.Group), 3)
+        self.assertIsNotNone(rep_belt.belt_check)
+        self.assertEqual(rep_belt.belt_check.status, "PASS")
+        self.assertGreaterEqual(rep_belt.belt_check.teeth_in_mesh, 6)
+        self.assertGreater(rep_belt.belt_check.belt_teeth, 50)
+        for o in grp_belt.Group:
+            self.assertTrue(o.Shape.isValid())
+            self.assertGreater(o.Shape.Volume, 100.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = os.path.join(tmp, "drive.csv")
+            html_path = os.path.join(tmp, "drive.html")
+            export_power_transmission_csv(rep_belt, csv_path)
+            export_power_transmission_html(rep_belt, html_path)
+            csv_txt = open(csv_path, "r", encoding="utf-8").read()
+            html_txt = open(html_path, "r", encoding="utf-8").read()
+            self.assertIn("HTD 5M", csv_txt)
+            self.assertIn("<svg", html_txt)
+            self.assertIn("HTD 5M", html_txt)
+
+
 
 

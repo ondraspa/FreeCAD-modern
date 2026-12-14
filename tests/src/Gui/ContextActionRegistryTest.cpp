@@ -66,6 +66,10 @@ TEST_F(ContextActionRegistryTest, returnsDefaultShortcutBarAndFallsBackForUnknow
     EXPECT_EQ(partCmds.front(), "PartDesign_NewSketch");
     EXPECT_NE(std::find(partCmds.begin(), partCmds.end(), "Part_WeldmentFrame"), partCmds.end());
     EXPECT_NE(std::find(partCmds.begin(), partCmds.end(), "Part_DfmAnalyzer"), partCmds.end());
+    EXPECT_NE(
+        std::find(partCmds.begin(), partCmds.end(), "PartDesign_PowerTransmission"),
+        partCmds.end()
+    );
 
     const auto sketchCmds = reg.resolveShortcutBarCommands("Sketch");
     ASSERT_FALSE(sketchCmds.empty());
@@ -75,6 +79,10 @@ TEST_F(ContextActionRegistryTest, returnsDefaultShortcutBarAndFallsBackForUnknow
     ASSERT_EQ(asmCmds.size(), 15U);
     EXPECT_NE(
         std::find(asmCmds.begin(), asmCmds.end(), "PartDesign_BoltedConnection"),
+        asmCmds.end()
+    );
+    EXPECT_NE(
+        std::find(asmCmds.begin(), asmCmds.end(), "PartDesign_PowerTransmission"),
         asmCmds.end()
     );
 

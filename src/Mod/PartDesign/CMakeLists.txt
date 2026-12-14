@@ -106,6 +106,7 @@ set(PartDesign_ModernCadScripts
     modern_cad/dfm_analyzer.py
     modern_cad/weldments.py
     modern_cad/bolted_connection.py
+    modern_cad/power_transmission.py
     modern_cad/ui_dialogs.py
     modern_cad/commands.py
 )
@@ -121,6 +122,7 @@ set(PartDesign_ModernCadIcons
     modern_cad/icons/Modern_SheetMetal.svg
     modern_cad/icons/Modern_WeldmentFrame.svg
     modern_cad/icons/Modern_BoltedConnection.svg
+    modern_cad/icons/Modern_PowerTransmission.svg
     modern_cad/icons/Modern_ThreadTool.svg
     modern_cad/icons/Modern_Fasteners.svg
     modern_cad/icons/Modern_MeshToCad.svg

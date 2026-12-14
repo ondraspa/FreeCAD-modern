@@ -114,6 +114,7 @@ const std::unordered_map<std::string, std::vector<QString>>& commandAliasMap()
         {"Part_DfmAnalyzer", {QStringLiteral("dfm"), QStringLiteral("draft analysis"), QStringLiteral("wall thickness"), QStringLiteral("undercut"), QStringLiteral("overhang"), QStringLiteral("manufacturability")}},
         {"PartDesign_FastenerLibrary", {QStringLiteral("fastener"), QStringLiteral("bolt"), QStringLiteral("screw"), QStringLiteral("nut"), QStringLiteral("washer"), QStringLiteral("bearing")}},
         {"PartDesign_BoltedConnection", {QStringLiteral("bolted connection"), QStringLiteral("bolted joint"), QStringLiteral("hole series"), QStringLiteral("smart fasteners"), QStringLiteral("bolt circle"), QStringLiteral("pcd"), QStringLiteral("vdi 2230"), QStringLiteral("tightening torque"), QStringLiteral("preload")}},
+        {"PartDesign_PowerTransmission", {QStringLiteral("gear"), QStringLiteral("spur gear"), QStringLiteral("helical gear"), QStringLiteral("planetary"), QStringLiteral("ring gear"), QStringLiteral("timing pulley"), QStringLiteral("timing belt"), QStringLiteral("gt2"), QStringLiteral("htd"), QStringLiteral("keyway"), QStringLiteral("din 6885"), QStringLiteral("iso 6336"), QStringLiteral("power transmission")}},
         {"PartDesign_ThreadTool", {QStringLiteral("thread"), QStringLiteral("cosmetic thread"), QStringLiteral("tap")}},
         {"Part_Sketch3D", {QStringLiteral("3d sketch"), QStringLiteral("spaceframe"), QStringLiteral("3d polyline")}},
         {"Part_TubeFrameSweep", {QStringLiteral("tube sweep"), QStringLiteral("pipe frame")}},

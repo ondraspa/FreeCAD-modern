@@ -215,6 +215,20 @@ Designed for clean 1280×800+ desktop viewports without losing access to any Fre
   </tr>
   <tr>
     <td width="50%" valign="top">
+      <img src="docs/images/part_power_transmission_gears.png" width="100%" alt="Power Transmission Studio with helical gear pair, DIN 6885 keyways, ISO 6336 stress check, and BOM schedule">
+      <br><br>
+      <strong>Power Transmission Studio &amp; ISO 6336 Checks (<code>Assembly / Reference → Gears / Belt</code>)</strong><br>
+      Generate parametric involute spur, quiet helical, and epicyclic planetary gear stages with DIN 6885-1 shaft keyways &amp; stepper D-flats, paired with live <strong>ISO 6336</strong> root-bending (<code>σ<sub>F</sub></code>, <code>SF</code>), flank-pitting (<code>σ<sub>H</sub></code>, <code>SH</code>), total contact-ratio (<code>ε<sub>γ</sub></code>), and torque checks plus CSV &amp; SVG+HTML engineering reports.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_timing_belt_and_planetary.png" width="100%" alt="3D epicyclic planetary gear stage alongside HTD 5M double-flanged timing pulleys and wrapped synchronous timing belt drive">
+      <br><br>
+      <strong>Epicyclic Planetary Stages &amp; Synchronous 3D Timing Belt Drives</strong><br>
+      Build multi-planet epicyclic gearsets (<em>Sun + Planets + Translucent Internal Ring + Carrier</em>) with branch load sharing alongside double-flanged synchronous timing pulleys (<code>GT2 2M · HTD 5M · HTD 8M · T5</code>) and wrapped 3D timing belts with exact pitch-tooth center-distance solving and belt tension safety checks.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <img src="docs/images/param_variables_autocomplete.png" width="100%" alt="Collapsible Variables drawer and hash expression autocomplete">
       <br><br>
       <strong><code>Variables</code> Drawer (<code>App::VarSet</code>) &amp; <code>#name</code> Autocomplete</strong><br>

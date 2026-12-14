@@ -303,6 +303,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .title = "Hardware & Mesh",
                 .commands = {
                     {"PartDesign_BoltedConnection", Large, "Bolted Joint"},
+                    {"PartDesign_PowerTransmission", Large, "Gears / Belt"},
                     {"PartDesign_FastenerLibrary", Large, "Fasteners"},
                     {"PartDesign_ThreadTool", Compact, "Threads"},
                     {"Part_MeshToCadWizard", Compact, "Mesh to CAD"},
@@ -325,6 +326,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Assembly_CreateAssembly", Large, "Assembly"},
                     {"Assembly_Insert", Large, "Insert"},
                     {"PartDesign_BoltedConnection", Large, "Bolted Joint"},
+                    {"PartDesign_PowerTransmission", Large, "Gears / Belt"},
                     {"Assembly_ToggleGrounded", Compact, "Ground"},
                     {"Assembly_SolveAssembly", Compact, "Solve"},
                     {"Assembly_Replicate", Compact, "Replicate"},
