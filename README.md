@@ -66,16 +66,22 @@ Designed for clean 1280×800+ desktop viewports without losing access to any Fre
 
 <table>
   <tr>
-    <td width="50%" valign="top">
+    <td width="33.3%" valign="top">
       <img src="docs/images/ui_view_orientation_popover.png" width="100%" alt="Modern Dark theme with Shift+Space View Orientation Popover">
       <br><br>
-      <strong>Compact Command Ribbon &amp; <code>Shift+Space</code> View Popover</strong><br>
-      Context-aware ribbon tabs, Heads-Up View Bar, Confirmation Corner, Selection Breadcrumbs, and an instant 3×3 orientation grid (<code>Shift+Space</code>) with <em>Normal To</em>, <em>Fit All</em>, and <em>Section Cut</em> — keeping <code>Space</code> free for Hide/Show.
+      <strong>Compact Ribbon &amp; <code>Shift+Space</code> View Popover</strong><br>
+      Context-aware ribbon tabs, Heads-Up View Bar, Confirmation Corner, and an instant 3×3 orientation grid (<code>Shift+Space</code>) with <em>Normal To</em>, <em>Fit All</em>, and <em>Section Cut</em> — keeping <code>Space</code> free for Hide/Show.
     </td>
-    <td width="50%" valign="top">
+    <td width="33.3%" valign="top">
+      <img src="docs/images/ui_skey_cursor_palette.png" width="100%" alt="S-Key context cursor shortcut palette with live inline fuzzy command search">
+      <br><br>
+      <strong><code>S</code>-Key Cursor Palette &amp; Inline Fuzzy Search</strong><br>
+      Tap <code>S</code> anywhere in the viewport to spawn a context-aware 3×5 icon palette (adapting to <em>Part, Sketch, Assembly, Drawing, FEM/CFD, and Tensile</em>) with an inline CAD-synonym search bar to launch any command in 2 keystrokes.
+    </td>
+    <td width="33.3%" valign="top">
       <img src="docs/images/ui_modern_light_theme.png" width="100%" alt="Modern Light theme with breadcrumbs and View Palette">
       <br><br>
-      <strong>Modern CAD Light Pack &amp; Selection Breadcrumbs</strong><br>
+      <strong>Modern CAD Light Pack &amp; Breadcrumbs</strong><br>
       Soft 3-point faded light studio canvas with crisp vector icons, clickable top-left entity breadcrumbs (<em>Body → Feature → Sketch → Face</em>), docked View Palette, and non-blocking viewport HUD overlays.
     </td>
   </tr>

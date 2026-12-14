@@ -102,6 +102,12 @@ QString displayNameForShortcutContext(const std::string& contextId)
     if (contextId == "Drawing") {
         return QCoreApplication::translate("ShortcutBar", "Drawing Shortcuts");
     }
+    if (contextId == "FEM") {
+        return QCoreApplication::translate("ShortcutBar", "FEM · CFD · Topology");
+    }
+    if (contextId == "Tensile") {
+        return QCoreApplication::translate("ShortcutBar", "Tensile & Stretch Tents");
+    }
     return QCoreApplication::translate("ShortcutBar", "Quick Shortcuts");
 }
 

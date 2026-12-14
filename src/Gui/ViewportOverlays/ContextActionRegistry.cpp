@@ -229,18 +229,25 @@ void ContextActionRegistry::registerDefaultRules()
         },
     });
 
-    // S-Key Shortcut Bar defaults per context
+    // S-Key Shortcut Bar defaults per context (3x5 curated icon grids + inline fuzzy search)
     registerShortcutBar(ShortcutBarContext {
         .contextId = "Part",
         .commands = {
             "PartDesign_NewSketch",
+            "PartDesign_SmartExtrude",
             "PartDesign_Pad",
             "PartDesign_Pocket",
             "PartDesign_Hole",
             "PartDesign_Fillet",
             "PartDesign_Chamfer",
-            "PartDesign_Mirrored",
+            "PartDesign_SheetMetalTools",
+            "Part_WeldmentFrame",
+            "Part_DfmAnalyzer",
+            "PartDesign_FastenerLibrary",
+            "Part_Sketch3D",
+            "Std_ToggleClipPlane",
             "Std_Measure",
+            "Std_ToggleAppearancesPanel",
         },
     });
 
@@ -253,7 +260,14 @@ void ContextActionRegistry::registerDefaultRules()
             "Sketcher_CompCreateArc",
             "Sketcher_Dimension",
             "Sketcher_Trimming",
+            "Sketcher_ConvertEntities",
+            "Sketcher_ToggleConstruction",
             "Sketcher_ConstrainCoincidentUnified",
+            "Sketcher_ConstrainHorVer",
+            "Sketcher_LinearPattern",
+            "Sketcher_CircularPattern",
+            "Sketcher_ToggleShadedContours",
+            "Sketcher_ToggleGapDiagnostics",
             "Sketcher_LeaveSketch",
         },
     });
@@ -262,13 +276,20 @@ void ContextActionRegistry::registerDefaultRules()
         .contextId = "Assembly",
         .commands = {
             "Assembly_SmartMate",
+            "Assembly_WidthMate",
             "Assembly_Insert",
+            "Assembly_Replicate",
             "Assembly_ToggleGrounded",
+            "Assembly_ExplodeScrub",
             "Assembly_ViewMates",
             "Assembly_InterferenceDetection",
             "Assembly_CreateJointFixed",
             "Assembly_CreateJointRevolute",
             "Assembly_CreateBom",
+            "Std_ToggleClipPlane",
+            "Std_Measure",
+            "Drawing_MakeDrawingFromPart",
+            "Std_ViewFitAll",
         },
     });
 
@@ -279,10 +300,56 @@ void ContextActionRegistry::registerDefaultRules()
             "TechDraw_ProjectionGroup",
             "TechDraw_SectionView",
             "TechDraw_DetailView",
+            "Drawing_SmartDimension",
             "TechDraw_Dimension",
+            "Drawing_SmartHoleCallout",
+            "Drawing_AutoBalloons",
             "TechDraw_Balloon",
             "TechDraw_RichTextAnnotation",
             "TechDraw_CenterLineGroup",
+            "Drawing_ExportPack",
+        },
+    });
+
+    registerShortcutBar(ShortcutBarContext {
+        .contextId = "FEM",
+        .commands = {
+            "FEM_ModernNewStudy",
+            "FEM_ModernStudyInspector",
+            "FEM_ConstraintFixed",
+            "FEM_ConstraintForce",
+            "FEM_ModernAutoContacts",
+            "FEM_ModernAutoMesh",
+            "FEM_ModernQuickSolve",
+            "FEM_ModernResultsHud",
+            "FEM_CfdNewStudy",
+            "FEM_CfdWindTunnel",
+            "FEM_CfdStreamlines",
+            "FEM_TopOptNewStudy",
+            "FEM_TopOptRoleInspector",
+            "Std_ToggleClipPlane",
+            "Std_Measure",
+        },
+    });
+
+    registerShortcutBar(ShortcutBarContext {
+        .contextId = "Tensile",
+        .commands = {
+            "Tensile_NewTent",
+            "Tensile_StretchWorkspace",
+            "Tensile_FormFind",
+            "Tensile_BuildCAD",
+            "Tensile_CurvatureMap",
+            "Tensile_WindCalculator",
+            "Tensile_RiggingBuilder",
+            "Tensile_RunFEA",
+            "Tensile_WindCFD",
+            "Tensile_GeneratePatterns",
+            "Tensile_ExportCNC",
+            "Tensile_ComplianceReport",
+            "Tensile_Inspector",
+            "Std_Measure",
+            "Std_ViewFitAll",
         },
     });
 
@@ -290,11 +357,15 @@ void ContextActionRegistry::registerDefaultRules()
         .contextId = "Default",
         .commands = {
             "PartDesign_NewSketch",
+            "PartDesign_SmartExtrude",
+            "Part_WeldmentFrame",
+            "Part_DfmAnalyzer",
             "Std_ViewFitAll",
             "Std_ViewIsometric",
             "Std_ToggleClipPlane",
             "Std_Measure",
             "Std_ToggleVisibility",
+            "Std_ToggleAppearancesPanel",
         },
     });
 }
@@ -394,6 +465,12 @@ std::string ContextActionRegistry::shortcutContextForState(
     }
     if (activeWorkbench == "AssemblyWorkbench") {
         return "Assembly";
+    }
+    if (activeWorkbench == "FemWorkbench") {
+        return "FEM";
+    }
+    if (activeWorkbench == "TensileWorkbench") {
+        return "Tensile";
     }
     if (activeWorkbench == "PartDesignWorkbench" || activeWorkbench == "PartWorkbench") {
         return "Part";

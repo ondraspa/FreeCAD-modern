@@ -211,6 +211,24 @@ private Q_SLOTS:
         QCOMPARE(popup.headerText(), QStringLiteral("Sketch Shortcuts"));
         QVERIFY(popup.isVisible());
 
+        // Inline fuzzy search filters available actions and invokes top match on Enter/trigger
+        int circleHits = 0;
+        QObject::connect(&a2, &QAction::triggered, &popup, [&circleHits]() { ++circleHits; });
+        popup.setSearchQuery(QStringLiteral("cir"));
+        const auto matches = popup.visibleSearchCommands();
+        QVERIFY(!matches.empty());
+        QCOMPARE(matches.front(), std::string("Circle"));
+        const std::string triggered = popup.triggerCurrentSearchMatch();
+        QCOMPARE(triggered, std::string("Circle"));
+        QCOMPARE(circleHits, 1);
+        QVERIFY(!popup.isVisible());
+
+        // Re-open and verify Escape dismisses cleanly
+        QVERIFY(popup.showForActions(
+            QStringLiteral("Sketch Shortcuts"),
+            {&a1, &a2, &a3, &a4, &a5},
+            QPoint(400, 300)
+        ));
         QTest::keyClick(&popup, Qt::Key_Escape);
         QVERIFY(!popup.isVisible());
     }

@@ -32,20 +32,25 @@
 #include <QString>
 
 #include <FCGlobal.h>
+#include <Gui/CommandRibbon/CommandSearchPopup.h>
 
 class QAction;
 class QLabel;
+class QLineEdit;
+class QListWidget;
+class QListWidgetItem;
 class QVBoxLayout;
 
 namespace Gui
 {
 
 /**
- * SolidWorks-style S-Key Shortcut Bar popup spawned at the cursor.
+ * Modern S-Key Context-Aware Cursor Shortcut Palette spawned at the cursor.
  *
- * Renders a compact multi-row grid of context-relevant commands (Part, Sketch,
- * Assembly, Drawing) and dismisses immediately on command invocation, Escape,
- * or clicking outside.
+ * Renders a compact multi-row icon grid of context-relevant commands (Part, Sketch,
+ * Assembly, Drawing, FEM/CFD/TopOpt, Tensile/Stretch) plus an inline fuzzy command
+ * search bar reusing CAD synonym ranking. Dismisses immediately on invocation,
+ * Escape, or clicking outside.
  */
 class GuiExport ShortcutBarPopup: public QFrame
 {
@@ -70,16 +75,39 @@ public:
     int actionCount() const;
     QString headerText() const;
 
+    /// Programmatically set the inline search query (useful for tests and scripting).
+    void setSearchQuery(const QString& query);
+
+    /// Return currently visible fuzzy search match labels/command IDs.
+    std::vector<std::string> visibleSearchCommands() const;
+
+    /// Invoke the currently highlighted inline search result (returns command name or empty).
+    std::string triggerCurrentSearchMatch();
+
 protected:
     void keyPressEvent(QKeyEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private Q_SLOTS:
+    void onSearchTextChanged(const QString& text);
+    void onSearchItemActivated(QListWidgetItem* item);
 
 private:
     void clearRows();
+    void collectSearchEntries();
+    void rebuildSearchResults(const QString& query);
     void positionAt(const QPoint& globalPos);
 
     QLabel* m_headerLabel {nullptr};
+    QLabel* m_keyBadge {nullptr};
     QVBoxLayout* m_rowsLayout {nullptr};
+    QLineEdit* m_searchEdit {nullptr};
+    QListWidget* m_resultsList {nullptr};
+    QPoint m_anchorPos;
     int m_actionCount {0};
+    bool m_usingRawActions {false};
+    QList<QAction*> m_rawActions;
+    std::vector<CommandSearchEntry> m_searchEntries;
 };
 
 }  // namespace Gui

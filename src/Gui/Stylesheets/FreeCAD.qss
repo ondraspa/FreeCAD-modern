@@ -3351,10 +3351,50 @@ QFrame#DrawingSheetTabBar QToolButton#sheetTabAddButton:hover {
 }
 
 Gui--ShortcutBarPopup QLabel#shortcutBarHeader {
-  color: @TextDisabledColor;
-  font-size: 10px;
+  color: @TextForegroundColor;
+  font-size: 10.5px;
   font-weight: bold;
   padding: 0px 2px;
+}
+
+Gui--ShortcutBarPopup QLabel#shortcutBarKeyBadge {
+  color: @TextDisabledColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 3px;
+  padding: 0px 5px;
+  font-size: 9.5px;
+  font-weight: bold;
+}
+
+Gui--ShortcutBarPopup QLineEdit#shortcutBarSearch {
+  color: @TextForegroundColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+}
+
+Gui--ShortcutBarPopup QLineEdit#shortcutBarSearch:focus {
+  border: 1px solid @AccentColor;
+}
+
+Gui--ShortcutBarPopup QListWidget#shortcutBarResults {
+  background-color: @GeneralBackgroundColor;
+  color: @TextForegroundColor;
+  border: 1px solid @GeneralBorderColor;
+  border-radius: 4px;
+  font-size: 11px;
+  outline: none;
+}
+
+Gui--ShortcutBarPopup QListWidget#shortcutBarResults::item {
+  padding: 3px 6px;
+  border-radius: 3px;
+}
+
+Gui--ShortcutBarPopup QListWidget#shortcutBarResults::item:selected {
+  background-color: @AccentColor;
+  color: #ffffff;
 }
 
 Gui--ConfirmationCorner QToolButton#confirmationCornerAccept {

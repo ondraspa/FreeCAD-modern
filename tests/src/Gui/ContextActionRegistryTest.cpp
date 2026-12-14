@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#include <algorithm>
+
 #include <gtest/gtest.h>
 
 #include <App/Application.h>
@@ -50,6 +52,8 @@ TEST_F(ContextActionRegistryTest, mapsWorkbenchAndEditFlagsToShortcutContext)
     );
     EXPECT_EQ(Gui::ContextActionRegistry::shortcutContextForState("AssemblyWorkbench"), "Assembly");
     EXPECT_EQ(Gui::ContextActionRegistry::shortcutContextForState("DrawingWorkbench"), "Drawing");
+    EXPECT_EQ(Gui::ContextActionRegistry::shortcutContextForState("FemWorkbench"), "FEM");
+    EXPECT_EQ(Gui::ContextActionRegistry::shortcutContextForState("TensileWorkbench"), "Tensile");
     EXPECT_EQ(Gui::ContextActionRegistry::shortcutContextForState("UnknownWorkbench"), "Default");
 }
 
@@ -60,10 +64,23 @@ TEST_F(ContextActionRegistryTest, returnsDefaultShortcutBarAndFallsBackForUnknow
     const auto partCmds = reg.resolveShortcutBarCommands("Part");
     ASSERT_FALSE(partCmds.empty());
     EXPECT_EQ(partCmds.front(), "PartDesign_NewSketch");
+    EXPECT_NE(std::find(partCmds.begin(), partCmds.end(), "Part_WeldmentFrame"), partCmds.end());
+    EXPECT_NE(std::find(partCmds.begin(), partCmds.end(), "Part_DfmAnalyzer"), partCmds.end());
 
     const auto sketchCmds = reg.resolveShortcutBarCommands("Sketch");
     ASSERT_FALSE(sketchCmds.empty());
     EXPECT_EQ(sketchCmds.back(), "Sketcher_LeaveSketch");
+
+    const auto femCmds = reg.resolveShortcutBarCommands("FEM");
+    ASSERT_FALSE(femCmds.empty());
+    EXPECT_NE(std::find(femCmds.begin(), femCmds.end(), "FEM_ModernNewStudy"), femCmds.end());
+
+    const auto tensileCmds = reg.resolveShortcutBarCommands("Tensile");
+    ASSERT_FALSE(tensileCmds.empty());
+    EXPECT_NE(
+        std::find(tensileCmds.begin(), tensileCmds.end(), "Tensile_StretchWorkspace"),
+        tensileCmds.end()
+    );
 
     const auto fallbackCmds = reg.resolveShortcutBarCommands("NonExistentContext");
     const auto defaultCmds = reg.resolveShortcutBarCommands("Default");
