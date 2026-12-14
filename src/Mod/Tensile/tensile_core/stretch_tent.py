@@ -60,6 +60,7 @@ from .freeform_rigging_catalog import (
     build_groundsheet_or_deck_shape,
     build_halfpipe_joining_gutter_v3,
     build_human_scale_figure_shape,
+    build_internal_border_inset_rope_shapes,
     build_mushroom_grip_cover_shape,
     build_protruding_outer_pole_apex_shape,
     build_side_wall_j_peg_shape,
@@ -512,6 +513,8 @@ class StretchTentConfig:
     show_scale_figure: bool = True  # 1.78 m standing rigger reference figure
     sidewall_style: str = "clear_pvc"  # "clear_pvc" (framed Drop-Down Side V3) or "solid_fabric"
     fabric_weight_g_m2: float = 0.0  # 0.0 = use active fabric GSM (720 g/m² for Freeform F3 Pro); or custom override
+    border_inset_pct: float = 7.5  # Scalloped arch inset depth (% of outer pole bay span) when catenary_boundary_rope=True
+    border_rope_tension_kn: float = 2.4  # Adjustable tension (kN) on internal Ø12 mm perimeter border rope
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -550,6 +553,8 @@ class StretchTentConfig:
             "show_scale_figure": bool(self.show_scale_figure),
             "sidewall_style": str(self.sidewall_style),
             "fabric_weight_g_m2": round(float(self.fabric_weight_g_m2), 1),
+            "border_inset_pct": round(float(self.border_inset_pct), 2),
+            "border_rope_tension_kn": round(float(self.border_rope_tension_kn), 2),
         }
 
     @classmethod
@@ -590,6 +595,8 @@ class StretchTentConfig:
             show_scale_figure=bool(d.get("show_scale_figure", True)),
             sidewall_style=str(d.get("sidewall_style", "clear_pvc")),
             fabric_weight_g_m2=float(d.get("fabric_weight_g_m2", 0.0)),
+            border_inset_pct=float(d.get("border_inset_pct", 7.5)),
+            border_rope_tension_kn=float(d.get("border_rope_tension_kn", 2.4)),
         )
 
 
@@ -667,6 +674,10 @@ class StretchFormFindingResult:
     fabric_weight_kn: float = 0.0
     border_eave_droop_mm: float = 0.0
     border_droop_no_bridle_mm: float = 0.0
+    border_inset_arch_rise_mm: float = 0.0
+    border_inset_depth_mm: float = 0.0
+    border_rope_tension_kn: float = 0.0
+    border_rope_length_m: float = 0.0
     modular_pole_pack: Dict[str, int] = field(default_factory=dict)
     diagnostics: str = ""
     # Knitted lock-up, frictional pole stability, wind gust & coupled rain ponding results
@@ -1420,6 +1431,102 @@ def _find_bridle_flank_nodes(
     return flank_nodes[0], flank_nodes[1], bridled_edge_pos
 
 
+def _apply_border_inset_cut_to_ref_xy(
+    ref_xy: np.ndarray,
+    boundary_loop: List[int],
+    boundary_anchors: List[Tuple[int, str, float, bool]],
+    inset_pct: float,
+    shape: str,
+) -> Tuple[np.ndarray, float]:
+    """Carve authentic scalloped perimeter insets (catenary arch cutouts) between outer poles
+    in the flat unstressed reference sheet when the border-inset + internal-rope version is active.
+    Returns (modified_ref_xy, max_inset_depth_mm).
+    """
+    eff_pct = max(0.0, min(16.0, float(inset_pct)))
+    if eff_pct < 0.2 or len(boundary_loop) < 6 or shape == "octa":
+        return ref_xy, 0.0
+
+    out_xy = ref_xy.copy()
+    n_b = len(boundary_loop)
+    anchor_z_map = {int(ni): float(zv) for ni, _sn, zv, _ic in boundary_anchors}
+    anchor_pos = [k for k, ni in enumerate(boundary_loop) if ni in anchor_z_map]
+    if len(anchor_pos) < 2:
+        return out_xy, 0.0
+
+    cx = float(np.mean(out_xy[:, 0]))
+    cy = float(np.mean(out_xy[:, 1]))
+    b_set = set(boundary_loop)
+    int_idx = np.array([i for i in range(len(out_xy)) if i not in b_set], dtype=np.int32)
+
+    shift_b = np.zeros((len(out_xy), 2), dtype=np.float64)
+    carved_pts: List[np.ndarray] = []
+    carved_vecs: List[np.ndarray] = []
+    max_inset_m = 0.0
+
+    for ai in range(len(anchor_pos)):
+        p0 = anchor_pos[ai]
+        p1 = anchor_pos[(ai + 1) % len(anchor_pos)]
+        span_pos: List[int] = [p0]
+        cur = p0
+        while cur != p1 and len(span_pos) <= n_b:
+            cur = (cur + 1) % n_b
+            span_pos.append(cur)
+        if len(span_pos) <= 2:
+            continue
+
+        ni0 = boundary_loop[p0]
+        ni1 = boundary_loop[p1]
+        # Only carve scalloped insets along open elevated eaves (closed 'down' walls remain straight along ground)
+        if anchor_z_map.get(ni0, 0.0) < 0.95 or anchor_z_map.get(ni1, 0.0) < 0.95:
+            continue
+
+        chord = out_xy[ni1] - out_xy[ni0]
+        L_bay = float(np.linalg.norm(chord))
+        if L_bay < 1.2:
+            continue
+
+        # Inward perpendicular normal pointing toward canopy centroid
+        mid = 0.5 * (out_xy[ni0] + out_xy[ni1])
+        perp = np.array([-chord[1], chord[0]], dtype=np.float64) / L_bay
+        if float(np.dot(perp, np.array([cx - mid[0], cy - mid[1]]))) < 0.0:
+            perp = -perp
+
+        d_inset = min(0.72, (eff_pct / 100.0) * L_bay)
+        max_inset_m = max(max_inset_m, d_inset)
+        for lk in range(1, len(span_pos) - 1):
+            ni_cur = boundary_loop[span_pos[lk]]
+            if ni_cur in anchor_z_map:
+                continue
+            s = float(lk) / float(len(span_pos) - 1)
+            parab = 4.0 * s * (1.0 - s)
+            vec = perp * (d_inset * parab)
+            shift_b[ni_cur] = vec
+            carved_pts.append(out_xy[ni_cur].copy())
+            carved_vecs.append(vec)
+
+    for ni in boundary_loop:
+        if ni not in anchor_z_map:
+            out_xy[ni] += shift_b[ni]
+
+    # Blend inward scallop smoothly into nearby interior reference mesh nodes to preserve triangle quality
+    if carved_pts and len(int_idx) > 0:
+        c_pts = np.asarray(carved_pts, dtype=np.float64)
+        c_vecs = np.asarray(carved_vecs, dtype=np.float64)
+        i_pts = out_xy[int_idx]
+        diff = i_pts[:, None, :] - c_pts[None, :, :]
+        d2 = np.sum(diff * diff, axis=2)
+        near_j = np.argmin(d2, axis=1)
+        near_d = np.sqrt(d2[np.arange(len(int_idx)), near_j])
+        r_blend = 2.0
+        mask = near_d < r_blend
+        if np.any(mask):
+            idx_m = int_idx[mask]
+            w = 0.5 * (1.0 + np.cos(math.pi * near_d[mask] / r_blend)) * 0.72
+            out_xy[idx_m] += c_vecs[near_j[mask]] * w[:, None]
+
+    return out_xy, round(max_inset_m * 1000.0, 1)
+
+
 def _apply_border_gravity_droop_equilibrium(
     nodes: np.ndarray,
     boundary_loop: List[int],
@@ -1432,22 +1539,23 @@ def _apply_border_gravity_droop_equilibrium(
     use_v_bridles: bool,
     terrain: SiteTerrainConfig,
     obstacles: List[SiteObstacleSpec],
-) -> Tuple[np.ndarray, float, float]:
-    """Compute and apply authentic heavy-fabric (e.g. 720 g/m² Freeform F3 Pro) hanging border gravity droop
-    along open elevated eave bays between outer poles.
+    border_inset_pct: float = 7.5,
+    border_rope_tension_kn: float = 2.4,
+) -> Tuple[np.ndarray, float, float, float, float]:
+    """Compute and apply authentic heavy-fabric (e.g. 720 g/m² Freeform F3 Pro) border equilibrium
+    along open elevated eave bays between outer poles, supporting ALL THREE real rigging systems:
 
-    Physical mechanism:
-      - A modular knitted border carries both fabric apron self-weight (gsm * g * ~1.75 m overhang strip)
-        and its heavy 3-layer folded reinforced hem + 500 mm webbing lugs (~0.55 kg/m at 720 g/m²).
-      - WITHOUT 3-leg Window V-Bridles (4FS00020) and without an internal steel catenary edge rope,
-        the un-stretched knitted border between outer poles (~3.5-4.5 m span) relaxes inward and hangs
-        visibly downward under gravity: delta = q_border * L_free^2 / (8 * T_hem) (~150-240 mm droop!).
-      - WITH 3-leg Window V-Bridles clipped to flanking 500 mm patches (~1.15 m either side of each
-        outer pole), the free unsupported span shrinks to ~1.5-1.8 m AND outward bridle tension locks
-        T_hem taut, cutting border droop by ~75-85% down to a crisp ~20-40 mm eave!
+      1. Straight Modular WITHOUT V-Bridles: heavy 720 g/m² border + 3-ply hem hangs visibly downward
+         between outer poles: delta = q_border * L_bay^2 / (8 * T_hem) (~150-275 mm droop!).
+      2. Straight Modular WITH 3-Leg Window V-Bridles (4FS00020): flanking bridle legs clip ±1.15 m
+         either side of each outer pole, cutting droop by ~80-89% down to ~25-35 mm.
+      3. Scalloped Border Insets + Internal Border Tension Rope (BORDER_ROPE_12MM): curved little
+         arch cutouts between outer poles lift naturally into a crisp arch above the pole chord,
+         tensioned as needed by the internal Ø12 mm hem rope (border_rope_tension_kn)! Tightening
+         the internal rope pulls the little arch high & taut; loosening lets 720 g/m² gravity sag it!
     """
     if len(boundary_loop) < 6:
-        return nodes, 0.0, 0.0
+        return nodes, 0.0, 0.0, 0.0, 0.0
 
     out = nodes.copy()
     n_b = len(boundary_loop)
@@ -1458,29 +1566,31 @@ def _apply_border_gravity_droop_equilibrium(
 
     anchor_positions = [k for k, ni in enumerate(boundary_loop) if ni in fixed_anchor_set]
     if len(anchor_positions) < 2:
-        return out, 0.0, 0.0
+        return out, 0.0, 0.0, 0.0, 0.0
 
-    # Precompute interior proximity weighting for smooth NURBS-friendly blending behind hanging open eaves
     cx_m = float(np.mean(out[:, 0]))
     cy_m = float(np.mean(out[:, 1]))
     b_set = set(boundary_loop)
     interior_idx = np.array([i for i in range(len(out)) if i not in b_set and i not in fixed_anchor_set], dtype=np.int32)
 
-    droop_b_z = np.zeros(len(out), dtype=np.float64)
-    droop_b_xy = np.zeros((len(out), 2), dtype=np.float64)
+    delta_b_z = np.zeros(len(out), dtype=np.float64)
+    delta_b_xy = np.zeros((len(out), 2), dtype=np.float64)
+    touched_b = np.zeros(len(out), dtype=bool)
     max_actual_droop_m = 0.0
     max_no_bridle_droop_m = 0.0
-    hanging_pts_xy: List[np.ndarray] = []
-    hanging_dz_vals: List[float] = []
+    max_arch_rise_m = 0.0
+    max_inset_depth_m = 0.0
+    border_pts_xy: List[np.ndarray] = []
+    border_dz_vals: List[float] = []
 
     t_free_unbridled = max(0.08, 0.16 * max(0.45, float(ratchet_frac)))
     t_bridled = max(0.35, 1.05 * max(0.35, float(ratchet_frac)))
-    t_catenary = max(0.85, 2.55 * max(0.35, float(ratchet_frac)))
+    t_inset_rope = max(0.28, float(border_rope_tension_kn)) * max(0.45, float(ratchet_frac))
+    eff_inset_pct = max(0.0, min(16.0, float(border_inset_pct)))
 
     for ai in range(len(anchor_positions)):
         p0 = anchor_positions[ai]
         p1 = anchor_positions[(ai + 1) % len(anchor_positions)]
-        # Walk CCW from p0 to p1 along boundary_loop
         span_pos: List[int] = [p0]
         cur = p0
         while cur != p1 and len(span_pos) <= n_b:
@@ -1495,7 +1605,6 @@ def _apply_border_gravity_droop_equilibrium(
         zg1 = eval_terrain_z(float(out[ni1, 0]), float(out[ni1, 1]), terrain, obstacles)
         h0 = float(out[ni0, 2]) - zg0
         h1 = float(out[ni1, 2]) - zg1
-        # Only open elevated eave spans hang under gravity (closed 'down' hems are pinned to ground!)
         if h0 < 0.95 or h1 < 0.95:
             continue
 
@@ -1504,23 +1613,63 @@ def _apply_border_gravity_droop_equilibrium(
         if L_bay < 1.0:
             continue
 
-        # Analytical baseline droop if this bay had NO V-bridles & NO steel catenary rope
+        # Analytical baseline droop if this bay had NO V-bridles & NO internal border rope
         droop_nb = min(0.42, (q_border_kn_m * L_bay * L_bay) / (8.0 * t_free_unbridled))
         max_no_bridle_droop_m = max(max_no_bridle_droop_m, droop_nb)
 
-        # Partition this pole-to-pole bay into sub-spans at active V-bridle flanking patch nodes!
+        # Inward perpendicular direction toward canopy center
+        mid_pt = 0.5 * (out[ni0, :2] + out[ni1, :2])
+        perp_in = np.array([-bay_vec[1], bay_vec[0]], dtype=np.float64) / L_bay
+        if float(np.dot(perp_in, np.array([cx_m - mid_pt[0], cy_m - mid_pt[1]]))) < 0.0:
+            perp_in = -perp_in
+
+        if has_catenary_rope:
+            # Scalloped Inset Arch + Tensionable Internal Border Rope!
+            d_inset = min(0.72, (eff_inset_pct / 100.0) * L_bay)
+            max_inset_depth_m = max(max_inset_depth_m, d_inset)
+            # Gravity sag of the 720 g/m² border depends inversely on internal border rope tension!
+            sub_droop_max = min(0.36, (q_border_kn_m * L_bay * L_bay) / (8.0 * t_inset_rope))
+            max_actual_droop_m = max(max_actual_droop_m, sub_droop_max)
+
+            # Moving inward along the sloping canopy roof by d_inset creates the little upward arch between outer poles!
+            # Tightening the internal border rope pulls the arch higher & crisper; loosening lets gravity pull it down!
+            arch_geo_m = min(0.56, 0.92 * d_inset)
+            net_arch_m = arch_geo_m - sub_droop_max
+            max_arch_rise_m = max(max_arch_rise_m, max(0.0, net_arch_m))
+
+            z_chord_a = float(out[ni0, 2])
+            z_chord_b = float(out[ni1, 2])
+            xy_a = out[ni0, :2].copy()
+            xy_b = out[ni1, :2].copy()
+            # Tighter rope holds a crisper inset curve; slack rope allows slight outward sag
+            tension_shape = max(0.72, min(1.08, 0.72 + 0.14 * float(border_rope_tension_kn)))
+
+            for lk in range(1, len(span_pos) - 1):
+                ni_cur = boundary_loop[span_pos[lk]]
+                if ni_cur in fixed_anchor_set:
+                    continue
+                s = float(lk) / float(len(span_pos) - 1)
+                arch_parab = 4.0 * s * (1.0 - s)
+                z_chord = (1.0 - s) * z_chord_a + s * z_chord_b
+                target_z = z_chord + net_arch_m * arch_parab
+                dz = target_z - float(out[ni_cur, 2])
+                delta_b_z[ni_cur] = dz
+                touched_b[ni_cur] = True
+
+                # Enforce crisp scalloped inward arch curve in XY between the two outer poles
+                target_xy = (1.0 - s) * xy_a + s * xy_b + perp_in * (d_inset * tension_shape * arch_parab)
+                delta_b_xy[ni_cur] = target_xy - out[ni_cur, :2]
+                border_pts_xy.append(target_xy.copy())
+                border_dz_vals.append(dz)
+            continue
+
+        # Straight Modular Border: partition bay at active V-bridle flanking patch nodes
         sub_breaks = [0]
-        if use_v_bridles and not has_catenary_rope:
+        if use_v_bridles:
             for local_k in range(1, len(span_pos) - 1):
                 if boundary_loop[span_pos[local_k]] in v_bridle_node_set:
                     sub_breaks.append(local_k)
         sub_breaks.append(len(span_pos) - 1)
-
-        # Outward normal for subtle inward border scallop when un-bridled
-        mid_pt = 0.5 * (out[ni0, :2] + out[ni1, :2])
-        in_dir = np.array([cx_m - mid_pt[0], cy_m - mid_pt[1]], dtype=np.float64)
-        in_mag = float(np.linalg.norm(in_dir))
-        in_u = (in_dir / in_mag) if in_mag > 1.0e-5 else np.array([0.0, 0.0])
 
         for sb_i in range(len(sub_breaks) - 1):
             k_a = sub_breaks[sb_i]
@@ -1528,16 +1677,13 @@ def _apply_border_gravity_droop_equilibrium(
             na = boundary_loop[span_pos[k_a]]
             nb = boundary_loop[span_pos[k_b]]
             L_sub = float(np.linalg.norm(out[nb, :2] - out[na, :2]))
-            if has_catenary_rope:
-                t_eff = t_catenary
-            elif use_v_bridles and (na in v_bridle_node_set or nb in v_bridle_node_set):
+            if use_v_bridles and (na in v_bridle_node_set or nb in v_bridle_node_set):
                 t_eff = t_bridled
             else:
                 t_eff = t_free_unbridled
 
-            # Sub-span gravity catenary droop + tiny residual tensioned ripple (15-28 mm when V-bridled)
             sub_droop_max = min(0.42, (q_border_kn_m * L_sub * L_sub) / (8.0 * t_eff))
-            if use_v_bridles and not has_catenary_rope and L_sub > 0.6:
+            if use_v_bridles and L_sub > 0.6:
                 sub_droop_max = max(sub_droop_max, min(0.032, 0.014 * (eff_gsm / 720.0) * (L_sub / 1.5)))
             max_actual_droop_m = max(max_actual_droop_m, sub_droop_max)
 
@@ -1551,43 +1697,45 @@ def _apply_border_gravity_droop_equilibrium(
                 arch_parab = 4.0 * s * (1.0 - s)
                 z_chord = (1.0 - s) * z_chord_a + s * z_chord_b
                 target_z = z_chord - sub_droop_max * arch_parab
-                # Record downward border droop (relative to current raised DR position or chord)
                 dz = min(0.0, target_z - float(out[ni_cur, 2]))
-                droop_b_z[ni_cur] = min(droop_b_z[ni_cur], dz)
-                # Un-bridled heavy borders also bow slightly inward in plan as the fabric relaxes!
-                if (not use_v_bridles) and (not has_catenary_rope):
-                    droop_b_xy[ni_cur] += in_u * (0.42 * sub_droop_max * arch_parab)
-                hanging_pts_xy.append(out[ni_cur, :2].copy())
-                hanging_dz_vals.append(dz)
+                delta_b_z[ni_cur] = min(delta_b_z[ni_cur], dz)
+                touched_b[ni_cur] = True
+                if not use_v_bridles:
+                    delta_b_xy[ni_cur] += perp_in * (0.42 * sub_droop_max * arch_parab)
+                border_pts_xy.append(out[ni_cur, :2].copy())
+                border_dz_vals.append(dz)
 
-    # Apply border hanging deflection cleanly
+    # Apply border vertical & horizontal deflection cleanly
     for ni in boundary_loop:
-        if ni in fixed_anchor_set:
+        if ni in fixed_anchor_set or not touched_b[ni]:
             continue
-        if droop_b_z[ni] < -1.0e-5:
-            out[ni, 2] = max(float(obs_floor_z[ni]), float(out[ni, 2]) + float(droop_b_z[ni]))
-            out[ni, 0] += float(droop_b_xy[ni, 0])
-            out[ni, 1] += float(droop_b_xy[ni, 1])
+        out[ni, 2] = max(float(obs_floor_z[ni]), float(out[ni, 2]) + float(delta_b_z[ni]))
+        out[ni, 0] += float(delta_b_xy[ni, 0])
+        out[ni, 1] += float(delta_b_xy[ni, 1])
 
-    # Blend hanging border drape smoothly ~1.2 m inward so the smooth NURBS canopy drapes without kinks!
-    if hanging_pts_xy and len(interior_idx) > 0:
-        h_xy = np.asarray(hanging_pts_xy, dtype=np.float64)
-        h_dz = np.asarray(hanging_dz_vals, dtype=np.float64)
+    # Blend border arch lift / hanging droop smoothly ~1.7 m inward so the smooth NURBS canopy drapes cleanly!
+    if border_pts_xy and len(interior_idx) > 0:
+        h_xy = np.asarray(border_pts_xy, dtype=np.float64)
+        h_dz = np.asarray(border_dz_vals, dtype=np.float64)
         int_xy = out[interior_idx, :2]
-        # Nearest hanging border node for each interior node
         diff = int_xy[:, None, :] - h_xy[None, :, :]
         d2 = np.sum(diff * diff, axis=2)
         near_j = np.argmin(d2, axis=1)
         near_d2 = d2[np.arange(len(interior_idx)), near_j]
-        # Only blend within 1.6 m of the hanging open border
-        near_mask = near_d2 < (1.65 ** 2)
+        near_mask = near_d2 < (1.75 ** 2)
         if np.any(near_mask):
             idx_m = interior_idx[near_mask]
-            w_fade = np.exp(-near_d2[near_mask] / (0.82 ** 2)) * 0.72
+            w_fade = np.exp(-near_d2[near_mask] / (0.85 ** 2)) * 0.72
             dz_int = h_dz[near_j[near_mask]] * w_fade
             out[idx_m, 2] = np.maximum(obs_floor_z[idx_m], out[idx_m, 2] + dz_int)
 
-    return out, round(max_actual_droop_m * 1000.0, 1), round(max_no_bridle_droop_m * 1000.0, 1)
+    return (
+        out,
+        round(max_actual_droop_m * 1000.0, 1),
+        round(max_no_bridle_droop_m * 1000.0, 1),
+        round(max_arch_rise_m * 1000.0, 1),
+        round(max_inset_depth_m * 1000.0, 1),
+    )
 
 
 def _run_knitted_dr_loop(
@@ -2034,6 +2182,18 @@ def solve_stretch_form_finding(
         soldier_poles,
     ) = _build_flat_stretch_sheet(config)
 
+    inset_pct_cfg = max(0.0, min(16.0, float(getattr(config, "border_inset_pct", 7.5))))
+    t_border_rope_cfg = max(0.35, float(getattr(config, "border_rope_tension_kn", 2.4)))
+    ref_inset_depth_mm = 0.0
+    if config.catenary_boundary_rope and inset_pct_cfg > 0.2:
+        ref_xy, ref_inset_depth_mm = _apply_border_inset_cut_to_ref_xy(
+            ref_xy=ref_xy,
+            boundary_loop=boundary_loop,
+            boundary_anchors=boundary_anchors,
+            inset_pct=inset_pct_cfg,
+            shape=config.shape,
+        )
+
     n_nodes = len(ref_xy)
     n_tris = len(triangles)
     eave_h = float(config.eave_height_m)
@@ -2153,8 +2313,8 @@ def solve_stretch_form_finding(
     b_edges_a = np.array(boundary_loop, dtype=np.int32)
     b_edges_b = np.array(boundary_loop[1:] + boundary_loop[:1], dtype=np.int32)
     b_rest = np.linalg.norm(ref_xy[b_edges_b] - ref_xy[b_edges_a], axis=1)
-    # 3-layer folded reinforced hem + 500 mm webbing lugs dead weight (~0.55 kg/m scaled by GSM)
-    hem_kg_m = 0.55 * (eff_gsm / 720.0)
+    # 3-layer folded reinforced hem + 500 mm webbing lugs dead weight (~0.55 kg/m scaled by GSM, +0.115 kg/m internal rope)
+    hem_kg_m = 0.55 * (eff_gsm / 720.0) + (0.115 if config.catenary_boundary_rope else 0.0)
     hem_kn_m = hem_kg_m * 9.81 / 1000.0
     np.add.at(nodal_self_wt_f[:, 2], b_edges_a, -0.5 * b_rest * hem_kn_m)
     np.add.at(nodal_self_wt_f[:, 2], b_edges_b, -0.5 * b_rest * hem_kn_m)
@@ -2163,10 +2323,8 @@ def solve_stretch_form_finding(
     for fi in fixed_map:
         fixed_mask[fi] = True
 
-    # Build coupled 3D Window V-Bridle (4FS00020) tension ties on flanking 500 mm border patches
-    use_v_bridles_phys = bool(getattr(config, "use_window_v_bridles", True)) and (
-        (not config.catenary_boundary_rope) or (float(config.lug_spacing_m) <= 1.2)
-    )
+    # Build coupled 3D Window V-Bridle (4FS00020) tension ties on straight modular tents (replaced by inset arches + internal rope when enabled)
+    use_v_bridles_phys = bool(getattr(config, "use_window_v_bridles", True)) and (not config.catenary_boundary_rope)
     v_bridle_ties: List[Tuple[int, np.ndarray, float]] = []
     v_bridle_node_set: set = set()
     bridled_edge_set: set = set()
@@ -2200,10 +2358,11 @@ def solve_stretch_form_finding(
                     v_bridle_ties.append((n_flank, oring_pull, max(0.35, d0_br * 0.94)))
 
     if config.catenary_boundary_rope:
-        edge_rope_t0: Any = 3.8
-        edge_rope_ea: Any = 44.0
+        # Scalloped Inset Arches + Adjustable Internal Border Tension Rope (Ø12 mm braided PES/Dyneema)
+        edge_rope_t0: Any = t_border_rope_cfg
+        edge_rope_ea: Any = max(12.0, 18.0 * t_border_rope_cfg)
     elif use_v_bridles_phys and bridled_edge_set:
-        # V-bridled hem bays stay taut (1.55 kN / 19 kN); short un-bridled mid-gaps keep softer knitted hem tension
+        # V-bridled hem bays stay taut (1.65 kN / 20 kN); short un-bridled mid-gaps keep softer knitted hem tension
         edge_rope_t0 = np.full(len(b_rest), 0.72, dtype=np.float64)
         edge_rope_ea = np.full(len(b_rest), 9.5, dtype=np.float64)
         for ep in bridled_edge_set:
@@ -2211,11 +2370,11 @@ def solve_stretch_form_finding(
                 edge_rope_t0[ep] = 1.65
                 edge_rope_ea[ep] = 20.0
     else:
-        # Un-bridled modular knitted border (NO V-bridle, NO steel catenary edge rope): soft border relaxes!
+        # Un-bridled modular knitted border (NO V-bridle, NO internal border rope): soft border relaxes!
         edge_rope_t0 = 0.24
         edge_rope_ea = 4.2
 
-    # 1. Solve Nonlinear J-Shaped Knitted Equilibrium (with 720 g/m² gravity & active 3D V-Bridle stretching!)
+    # 1. Solve Nonlinear J-Shaped Knitted Equilibrium (with 720 g/m² gravity, V-Bridles or Internal Border Rope!)
     nodes, tri_stretch_pct, cap_forces_xyz, residual_ratio, iters_done = _run_knitted_dr_loop(
         nodes_init=nodes,
         ref_xy=ref_xy,
@@ -2247,11 +2406,19 @@ def solve_stretch_form_finding(
         v_bridle_ties=v_bridle_ties,
     )
 
-    # 1b. Heavy-Fabric Hanging Border Apron Gravity Equilibrium (quantifies & renders 720 g/m² eave hang vs V-Bridle!)
+    # 1b. Heavy-Fabric Border Equilibrium (720 g/m² hanging droop vs V-Bridle vs Scalloped Inset Arches + Border Rope!)
     border_eave_droop_mm = 0.0
     border_droop_no_bridle_mm = 0.0
+    border_inset_arch_rise_mm = 0.0
+    border_inset_depth_mm = ref_inset_depth_mm
     if stage > 1:
-        nodes, border_eave_droop_mm, border_droop_no_bridle_mm = _apply_border_gravity_droop_equilibrium(
+        (
+            nodes,
+            border_eave_droop_mm,
+            border_droop_no_bridle_mm,
+            border_inset_arch_rise_mm,
+            d_inset_3d_mm,
+        ) = _apply_border_gravity_droop_equilibrium(
             nodes=nodes,
             boundary_loop=boundary_loop,
             fixed_anchor_set=set(fixed_map.keys()),
@@ -2263,7 +2430,10 @@ def solve_stretch_form_finding(
             use_v_bridles=use_v_bridles_phys,
             terrain=terrain,
             obstacles=obstacles,
+            border_inset_pct=inset_pct_cfg,
+            border_rope_tension_kn=t_border_rope_cfg,
         )
+        border_inset_depth_mm = max(ref_inset_depth_mm, d_inset_3d_mm)
 
     # 2. Knit Lock-Up Regime Classification (Slack / Shaping / Locked Wind-Stable / Over-Stretched)
     tri_knit_zones, knit_summary = classify_knit_lockup_zones(tri_stretch_pct, fmodel)
@@ -2628,6 +2798,10 @@ def solve_stretch_form_finding(
                 )
                 b_left_xyz = _walk_boundary_offset_xyz(ni, 1.15, -1, nodes, boundary_loop, corner_node_set)
                 b_right_xyz = _walk_boundary_offset_xyz(ni, 1.15, +1, nodes, boundary_loop, corner_node_set)
+            elif config.catenary_boundary_rope and a_kind != "ground_tie":
+                # Tightening the internal border rope around scalloped insets transfers chord tension into outer guys & corners
+                rope_share = 0.36 if a_kind.startswith("corner") else 0.24
+                t_kn = t_kn + rope_share * t_border_rope_cfg + 0.06 * (eff_gsm / 720.0)
             else:
                 t_kn = t_kn + 0.06 * (eff_gsm / 720.0)
 
@@ -2709,7 +2883,12 @@ def solve_stretch_form_finding(
 
     areas_3d, _ = mesh.triangle_areas_and_normals()
     surf_area = float(np.sum(areas_3d))
-    hem_mass_kg = float(np.sum(b_rest)) * hem_kg_m
+    border_rope_len_m = (
+        round(float(np.sum(np.linalg.norm(nodes[b_edges_b] - nodes[b_edges_a], axis=1))), 1)
+        if config.catenary_boundary_rope
+        else 0.0
+    )
+    hem_mass_kg = float(np.sum(b_rest)) * (0.55 * (eff_gsm / 720.0))
     fabric_mass_kg = surf_area * (eff_gsm / 1000.0) + hem_mass_kg
     fabric_weight_kn = fabric_mass_kg * 9.81 / 1000.0
     k_g, k_h, anti_frac, ponding_nodes = _compute_curvatures_and_ponding(mesh)
@@ -2817,10 +2996,16 @@ def solve_stretch_form_finding(
     )
     stage_names = {1: "Stage 1 (Staked)", 2: "Stage 2 (Poles Up)", 3: "Stage 3 (Ratchet Locked)"}
     slip_tag = " | ⚠ POLE SLIP RISK!" if any_slip_risk else " | Poles Locked"
-    droop_tag = (
-        f" | {eff_gsm:.0f} g/m² ({fabric_mass_kg:.0f} kg), Eave Droop {border_eave_droop_mm:.0f} mm"
-        + (" (V-Bridle Taut)" if use_v_bridles_phys else (" (Catenary)" if config.catenary_boundary_rope else " (⚠ Un-Bridled Hang!)"))
-    )
+    if config.catenary_boundary_rope:
+        droop_tag = (
+            f" | {eff_gsm:.0f} g/m² ({fabric_mass_kg:.0f} kg), "
+            f"Insets +{border_inset_arch_rise_mm:.0f} mm Arch / Rope {t_border_rope_cfg:.1f} kN (Droop {border_eave_droop_mm:.0f} mm)"
+        )
+    else:
+        droop_tag = (
+            f" | {eff_gsm:.0f} g/m² ({fabric_mass_kg:.0f} kg), Eave Droop {border_eave_droop_mm:.0f} mm"
+            + (" (V-Bridle Taut)" if use_v_bridles_phys else " (⚠ Un-Bridled Hang!)")
+        )
     diag = (
         f"Knitted {fmodel.knit_type.upper()} DR [{stage_names[stage]}, {iters_done} iters]: "
         f"mean {mean_stretch:.1f}% / peak {peak_stretch:.1f}% (lock ~{fmodel.lock_strain_warp*100:.0f}%), "
@@ -2869,6 +3054,10 @@ def solve_stretch_form_finding(
         fabric_weight_kn=round(fabric_weight_kn, 3),
         border_eave_droop_mm=border_eave_droop_mm,
         border_droop_no_bridle_mm=border_droop_no_bridle_mm,
+        border_inset_arch_rise_mm=border_inset_arch_rise_mm,
+        border_inset_depth_mm=border_inset_depth_mm,
+        border_rope_tension_kn=round(t_border_rope_cfg, 2) if config.catenary_boundary_rope else 0.0,
+        border_rope_length_m=border_rope_len_m,
         modular_pole_pack=modular_pack,
         diagnostics=diag,
         tri_knit_zones=tri_knit_zones,
@@ -3629,7 +3818,18 @@ def build_stretch_tent_scene(
             allowed_sides=allow,
         )
 
-    # 4b. Protective Ground Sheet (FR100285) / Timber Event Flooring Deck
+    # 4b. Internal Perimeter Border Tension Rope (BORDER_ROPE_12MM) inside Scalloped Inset Hem Sleeve
+    border_inset_rope_shapes: List[Any] = []
+    if config.catenary_boundary_rope and stretch_res.mesh.edge_cables:
+        b_loop_raw = stretch_res.mesh.edge_cables[0].node_indices
+        b_loop_clean = b_loop_raw[:-1] if (len(b_loop_raw) > 2 and b_loop_raw[0] == b_loop_raw[-1]) else list(b_loop_raw)
+        border_inset_rope_shapes = build_internal_border_inset_rope_shapes(
+            nodes_m=stretch_res.mesh.nodes,
+            boundary_loop=b_loop_clean,
+            anchor_node_set=set(stretch_res.mesh.fixed_nodes),
+        )
+
+    # 4c. Protective Ground Sheet (FR100285) / Timber Event Flooring Deck
     floor_mode = str(getattr(config, "include_groundsheet_deck", "none") or "none")
     if floor_mode in ("groundsheet", "timber_deck"):
         terrain_fn = lambda x, y: eval_terrain_z(x, y, terrain, obstacles)
@@ -3643,7 +3843,7 @@ def build_stretch_tent_scene(
             )
         )
 
-    # 4c. 1.78 m Human Scale Reference Figure (positioned cleanly in front of main entrance!)
+    # 4d. 1.78 m Human Scale Reference Figure (positioned cleanly in front of main entrance!)
     if bool(getattr(config, "show_scale_figure", True)):
         fx = min(0.28 * float(config.width_m), 4.2)
         fy = -0.50 * float(config.length_m) - 0.85
@@ -3678,6 +3878,13 @@ def build_stretch_tent_scene(
     if anchor_base_plate_shapes:
         created += _add_comp("Stretch_AnchorBasePlates", f"4-Peg Corner Anchor Base Plates [4FS00260] ({len(anchor_base_plate_shapes)}x)", anchor_base_plate_shapes, (0.42, 0.46, 0.50))
     created += _add_comp("Stretch_RubberFeet", f"Non-Marking Rubber Pole Feet [4AR00080] ({len(rub_foot_shapes)}x)", rub_foot_shapes, (0.92, 0.92, 0.90))
+    if border_inset_rope_shapes:
+        created += _add_comp(
+            "Stretch_BorderInsetRope",
+            f"Internal Border Tension Rope [BORDER_ROPE_12MM] ({stretch_res.border_rope_length_m:.1f} m @ {stretch_res.border_rope_tension_kn:.1f} kN)",
+            border_inset_rope_shapes,
+            (0.95, 0.76, 0.22),
+        )
     if patch_std_shapes or patch_act_shapes:
         created += _add_comp("Stretch_PerimeterPatches", f"500 mm Perimeter Webbing Patches ({len(patch_std_shapes) + len(patch_act_shapes)}x)", patch_act_shapes + patch_std_shapes, (0.18, 0.52, 0.88))
     if bridle_shapes:
@@ -3717,15 +3924,16 @@ def build_stretch_tent_scene(
     mat_fab = get_membrane_material(config.fabric_id)
     eff_gsm = float(stretch_res.fabric_weight_g_m2 or mat_fab.weight_g_m2)
     fab_sku = "F3PRO_720" if (config.fabric_id == "stretch_v3_720" and abs(eff_gsm - 720.0) < 1.0) else f"FAB_{int(round(eff_gsm))}"
+    inset_tag = f", {config.border_inset_pct:.0f}% Insets" if config.catenary_boundary_rope else ""
     bom.append(
         RiggingBOMItem(
             part_id=fab_sku,
             name=(
                 f"[{fab_sku}] Freeform® F3 Pro Stretch Canopy + 3-Ply Hem "
-                f"({eff_gsm:.0f} g/m², {stretch_res.ff_result.surface_area_m2:.0f} m²)"
+                f"({eff_gsm:.0f} g/m², {stretch_res.ff_result.surface_area_m2:.0f} m²{inset_tag})"
                 if config.fabric_id == "stretch_v3_720"
                 else f"[{fab_sku}] {mat_fab.name.split('—')[0].strip()} Canopy + 3-Ply Hem "
-                f"({eff_gsm:.0f} g/m², {stretch_res.ff_result.surface_area_m2:.0f} m²)"
+                f"({eff_gsm:.0f} g/m², {stretch_res.ff_result.surface_area_m2:.0f} m²{inset_tag})"
             ),
             category="membrane",
             standard="EN 13782 / DIN 4102 B1",
@@ -3735,6 +3943,23 @@ def build_stretch_tent_scene(
             unit_wll_kn=round(mat_fab.tensile_strength_warp_kn_m / max(mat_fab.safety_factor_uls, 1.0), 1),
         )
     )
+    if config.catenary_boundary_rope and stretch_res.border_rope_length_m > 0.5:
+        rope_len = float(stretch_res.border_rope_length_m)
+        bom.append(
+            RiggingBOMItem(
+                part_id="BORDER_ROPE_12MM",
+                name=(
+                    f"[BORDER_ROPE_12MM] Internal Perimeter Hem Tension Rope "
+                    f"(Ø12 mm Braided PES, {rope_len:.1f} m @ {stretch_res.border_rope_tension_kn:.1f} kN)"
+                ),
+                category="tensioning",
+                standard="EN 13782",
+                quantity=1,
+                unit_length_m=rope_len,
+                total_mass_kg=round(rope_len * 0.115 + 0.8, 1),
+                unit_wll_kn=12.0,
+            )
+        )
 
     bom.append(
         RiggingBOMItem(

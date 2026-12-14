@@ -249,3 +249,51 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertGreater(res_heavy.border_eave_droop_mm, res_light.border_eave_droop_mm * 1.35)
         self.assertGreater(res_heavy.max_pole_load_kn, res_light.max_pole_load_kn)
 
+    def test_05_border_insets_little_arches_and_internal_tension_rope(self):
+        # Verify BORDER_ROPE_12MM SKU registered in official Freeform catalog
+        self.assertIn("BORDER_ROPE_12MM", FREEFORM_RIGGING_CATALOG)
+
+        # Configure 12x15 m F3 Pro 720 g/m² tent with Scalloped Border Insets + Adjustable Internal Border Rope
+        cfg_tight = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
+        cfg_tight.catenary_boundary_rope = True
+        cfg_tight.border_inset_pct = 9.0
+        cfg_tight.border_rope_tension_kn = 3.2
+        cfg_tight.fabric_weight_g_m2 = 720.0
+
+        cfg_rt = StretchTentConfig.from_dict(cfg_tight.to_dict())
+        self.assertTrue(cfg_rt.catenary_boundary_rope)
+        self.assertAlmostEqual(cfg_rt.border_inset_pct, 9.0, places=2)
+        self.assertAlmostEqual(cfg_rt.border_rope_tension_kn, 3.2, places=2)
+
+        _, res_tight, rig_tight = build_stretch_tent_scene(self.doc, cfg_rt)
+        # Little arches visibly rise between outer poles above eave_height_m and curve inward in plan
+        self.assertGreater(res_tight.border_inset_arch_rise_mm, 180.0)
+        self.assertGreater(res_tight.border_inset_depth_mm, 220.0)
+        self.assertGreater(res_tight.border_rope_length_m, 48.0)
+        self.assertAlmostEqual(res_tight.border_rope_tension_kn, 3.2, places=2)
+        b_idx = res_tight.mesh.edge_cables[0].node_indices
+        max_hem_z = float(res_tight.mesh.nodes[b_idx, 2].max())
+        self.assertGreater(max_hem_z, cfg_tight.eave_height_m + 0.16)
+
+        # 3D Internal Border Tension Rope object & BOM item present; redundant V-Bridles absent
+        rope_obj = self.doc.getObject("Stretch_BorderInsetRope")
+        self.assertIsNotNone(rope_obj, "Missing 3D Stretch_BorderInsetRope object")
+        self.assertFalse(rope_obj.Shape.isNull())
+        self.assertIsNone(self.doc.getObject("Stretch_WindowBridles"))
+        self.assertTrue(any("[BORDER_ROPE_12MM]" in item.name for item in rig_tight.bom))
+
+        # Tightening vs loosening internal border rope directly controls gravity sag, arch lift & guy tension!
+        cfg_loose = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
+        cfg_loose.catenary_boundary_rope = True
+        cfg_loose.border_inset_pct = 9.0
+        cfg_loose.border_rope_tension_kn = 0.5
+        cfg_loose.fabric_weight_g_m2 = 720.0
+        res_loose = solve_stretch_form_finding(cfg_loose)
+
+        self.assertGreater(res_loose.border_eave_droop_mm, 75.0)
+        self.assertLess(res_tight.border_eave_droop_mm, 25.0)
+        self.assertLess(res_tight.border_eave_droop_mm, 0.30 * res_loose.border_eave_droop_mm)
+        self.assertGreater(res_tight.border_inset_arch_rise_mm, res_loose.border_inset_arch_rise_mm + 45.0)
+        self.assertGreater(res_tight.max_peg_pullout_kgf, res_loose.max_peg_pullout_kgf)
+
+

@@ -98,6 +98,7 @@ FREEFORM_RIGGING_CATALOG: Dict[str, FreeformRiggingItem] = {
     "FR100285": FreeformRiggingItem("FR100285", "Protective Ground Sheet / Rigging Mat", "accessories", 0.24, 0.0),
     "GUTTER_V3": FreeformRiggingItem("GUTTER_V3", "Waterproof Joining Gutter V3 + Double Keder", "accessories", 1.25, 15.0),
     "SIDEWALL_V3_CLEAR": FreeformRiggingItem("SIDEWALL_V3_CLEAR", "Drop-Down Side V3 Clear PVC Framed Panel", "accessories", 12.5, 4.0),
+    "BORDER_ROPE_12MM": FreeformRiggingItem("BORDER_ROPE_12MM", "Internal Perimeter Hem Tension Rope (Ø12 mm Braided PES/Dyneema Sleeve Cable + Cleats)", "tensioning", 0.115, 12.0),
     # Rigging Tools & Transport Bags
     "4FS00221": FreeformRiggingItem("4FS00221", "Manual Pole Lifter Lever Tool", "tools", 4.50, 0.0),
     "4FS00224": FreeformRiggingItem("4FS00224", "Telescopic Pole Guiding Tool", "tools", 2.20, 0.0),
@@ -651,3 +652,48 @@ def build_human_scale_figure_shape(pos_xyz_m: Tuple[float, float, float]):
         Part.makeSphere(115.0, FreeCAD.Vector(x, y, z + 1635.0)),
     ]
     return Part.makeCompound(parts)
+
+
+def build_internal_border_inset_rope_shapes(
+    nodes_m: np.ndarray,
+    boundary_loop: List[int],
+    anchor_node_set: set,
+) -> List[Any]:
+    """Build 3D Ø12 mm braided internal border tension rope tracing inside the scalloped inset hem sleeve,
+    plus stainless exit thimbles / tension cleats at outer pole and corner attachment stations.
+    """
+    import FreeCAD
+    import Part
+
+    if len(boundary_loop) < 3 or len(nodes_m) == 0:
+        return []
+
+    shapes: List[Any] = []
+    n_b = len(boundary_loop)
+    # Continuous braided border rope tucked cleanly along the inset hem lip (-10 mm Z for visibility)
+    for k in range(n_b):
+        na = boundary_loop[k]
+        nb = boundary_loop[(k + 1) % n_b]
+        pa = np.array([nodes_m[na, 0], nodes_m[na, 1], nodes_m[na, 2] - 0.010], dtype=np.float64)
+        pb = np.array([nodes_m[nb, 0], nodes_m[nb, 1], nodes_m[nb, 2] - 0.010], dtype=np.float64)
+        seg = _aligned_cyl_mm(pa, pb, radius_mm=8.5)
+        if seg is not None:
+            shapes.append(seg)
+
+        # Stainless rope exit thimble / tensioning cleat ring at each outer pole & corner station
+        if na in anchor_node_set:
+            p_prev = nodes_m[boundary_loop[(k - 1) % n_b]]
+            p_next = nodes_m[nb]
+            tvec = FreeCAD.Vector(
+                float(p_next[0] - p_prev[0]),
+                float(p_next[1] - p_prev[1]),
+                float(p_next[2] - p_prev[2]),
+            )
+            if tvec.Length > 1.0e-5:
+                tvec.normalize()
+            else:
+                tvec = FreeCAD.Vector(1.0, 0.0, 0.0)
+            c_v = FreeCAD.Vector(float(pa[0]) * 1000.0, float(pa[1]) * 1000.0, float(pa[2]) * 1000.0 - 14.0)
+            shapes.append(Part.makeTorus(26.0, 6.5, c_v, tvec))
+    return shapes
+

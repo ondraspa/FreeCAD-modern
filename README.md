@@ -457,6 +457,20 @@ flowchart LR
       Displays real-time fabric weight (<code>720 g/m&sup2;</code>, canopy + 3-ply hem mass in kg &amp; kN), live border eave droop status (<em>V-Bridle Taut</em> vs <em>Hanging Warning</em>), an explicit <code>[F3PRO_720]</code> canopy row in the Rigging BOM without mass double-counting, and transfers the true fabric self-weight into pole axial loads, peg pull-out checks, and the EN 13782 Tentbook <code>CO1</code> load combination.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_border_insets_workspace.png" width="100%" alt="Freeform stretch tent workspace showing scalloped border insets with little arches between outer poles, golden internal border rope in the 2D plan, and live Inset % and Rope kN controls">
+      <br><br>
+      <strong>Border Insets (Little Arches Between Outer Poles) &amp; Tensionable Internal Rope</strong><br>
+      Switch any stretch tent from straight modular V-bridles to the <strong>Inset Arches + Border Rope</strong> version with live <strong>Inset %</strong> (0&ndash;15%) and <strong>Rope Tension (kN)</strong> (0.4&ndash;6.0 kN) controls. Carves scalloped catenary cutouts into the flat reference pattern, updates the golden scalloped border in the 2D plan, and logs <code>[BORDER_ROPE_12MM]</code> length &amp; mass in the Rigging BOM.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_border_insets_closeup.png" width="100%" alt="3D eye-level closeup of 12x15 m stretch tent showing crisp upward little arches between every pair of outer poles and the continuous braided internal border tension rope">
+      <br><br>
+      <strong>3D Arched Eaves, Internal Hem Rope &amp; Tension-Coupled Equilibrium</strong><br>
+      Each bay between outer poles sweeps gracefully upward into a taut architectural arch (+353 mm rise at 9% inset / 3.0 kN rope) traced by the visible braided &Oslash;12 mm internal border rope and stainless apex exit cleats&mdash;tightening the internal rope pulls the 720 g/m&sup2; border razor-taut (15 mm sag) and transfers real chord tension into the outer guy anchors.
+    </td>
+  </tr>
 </table>
 
 ---

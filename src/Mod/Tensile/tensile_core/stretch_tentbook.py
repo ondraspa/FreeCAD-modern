@@ -569,10 +569,15 @@ def evaluate_en13782_tentbook(
 
     eff_gsm_tb = float(getattr(result, "fabric_weight_g_m2", 0.0) or mat.weight_g_m2)
     droop_mm_tb = float(getattr(result, "border_eave_droop_mm", 0.0) or 0.0)
+    border_note = (
+        f" + {config.border_inset_pct:.0f}% Inset Rope ({result.border_rope_tension_kn:.1f} kN)"
+        if config.catenary_boundary_rope
+        else (" + V-Bridles" if getattr(config, "use_window_v_bridles", True) else " (Un-Bridled)")
+    )
     combos: List[TentbookLoadCombination] = [
         TentbookLoadCombination(
             combo_id="CO1",
-            title=f"Self-Weight ({eff_gsm_tb:.0f} g/m²) + Perimeter Pretension",
+            title=f"Self-Weight ({eff_gsm_tb:.0f} g/m²){border_note}",
             formula="LC1 (Self-Wt) + LC2 (Pretension)",
             cp_factor=0.0,
             net_pressure_kn_m2=-round((eff_gsm_tb / 1000.0) * 9.81e-3, 4),

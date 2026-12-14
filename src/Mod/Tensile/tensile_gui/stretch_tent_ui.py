@@ -261,7 +261,10 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         _, frgb = STRETCH_FABRIC_COLORS.get(cfg.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
         fill_col = QtGui.QColor(int(frgb[0] * 255), int(frgb[1] * 255), int(frgb[2] * 255), 70)
         painter.setBrush(fill_col)
-        painter.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), 2.0))
+        if cfg.catenary_boundary_rope:
+            painter.setPen(QtGui.QPen(QtGui.QColor("#facc15"), 2.4))
+        else:
+            painter.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), 2.0))
         painter.drawPolygon(poly)
 
         # 2b. Site Obstacles (Trees, Walls, Boulders)
@@ -533,7 +536,12 @@ class StretchPlanCanvas(QtWidgets.QWidget):
             painter.setPen(QtGui.QColor("#86efac"))
             painter.drawText(8, 26, t_badge)
         painter.setPen(QtGui.QColor("#facc15"))
-        painter.drawText(8, self.height() - 6, "● King/Queen  ● Side+V-Bridle  ∧ V-Pegs  ■ 4FS00260")
+        legend_txt = (
+            "● King/Queen  ━ Inset Rope  ∧ V-Pegs  ■ 4FS00260"
+            if cfg.catenary_boundary_rope
+            else "● King/Queen  ● Side+V-Bridle  ∧ V-Pegs  ■ 4FS00260"
+        )
+        painter.drawText(8, self.height() - 6, legend_txt)
 
 
 # ---------------------------------------------------------------------------
@@ -757,6 +765,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         f1.addRow("View:", col_row)
 
         opts_row = QtWidgets.QHBoxLayout()
+        opts_row.setSpacing(6)
         self.prestretch_spin = QtWidgets.QDoubleSpinBox()
         self.prestretch_spin.setRange(1.0, 22.0)
         self.prestretch_spin.setValue(12.0)
@@ -765,11 +774,43 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.prestretch_spin.setToolTip(
             "Perimeter ratchet tension stretch driving knitted fabric into its ~18-22% stitch lock-up zone"
         )
-        self.catenary_chk = QtWidgets.QCheckBox("Catenary Edge Rope")
-        self.catenary_chk.toggled.connect(self._on_side_override_changed)
+        self.catenary_chk = QtWidgets.QCheckBox("Inset Arches + Border Rope")
+        self.catenary_chk.setToolTip(
+            "Scalloped little arches (insets) between outer poles with an internal Ø12 mm border rope stretched as needed"
+        )
+        self.catenary_chk.toggled.connect(self._on_border_inset_toggled)
         opts_row.addWidget(self.prestretch_spin)
         opts_row.addWidget(self.catenary_chk)
         f1.addRow("Ratchet:", opts_row)
+
+        inset_row = QtWidgets.QHBoxLayout()
+        inset_row.setSpacing(6)
+        self.inset_pct_spin = QtWidgets.QDoubleSpinBox()
+        self.inset_pct_spin.setRange(0.0, 15.0)
+        self.inset_pct_spin.setDecimals(1)
+        self.inset_pct_spin.setSingleStep(0.5)
+        self.inset_pct_spin.setValue(7.5)
+        self.inset_pct_spin.setPrefix("Inset: ")
+        self.inset_pct_spin.setSuffix(" %")
+        self.inset_pct_spin.setToolTip(
+            "Scallop inset depth between outer poles (% of bay span) shaping the little upward arches along open borders"
+        )
+        self.inset_pct_spin.valueChanged.connect(self._on_side_override_changed)
+
+        self.border_rope_kn_spin = QtWidgets.QDoubleSpinBox()
+        self.border_rope_kn_spin.setRange(0.4, 6.0)
+        self.border_rope_kn_spin.setDecimals(1)
+        self.border_rope_kn_spin.setSingleStep(0.2)
+        self.border_rope_kn_spin.setValue(2.4)
+        self.border_rope_kn_spin.setPrefix("Rope: ")
+        self.border_rope_kn_spin.setSuffix(" kN")
+        self.border_rope_kn_spin.setToolTip(
+            "Tension pulled on the internal Ø12 mm braided border rope (tighten to pull the 720 g/m² inset arches taut)"
+        )
+        self.border_rope_kn_spin.valueChanged.connect(self._on_side_override_changed)
+        inset_row.addWidget(self.inset_pct_spin, 1)
+        inset_row.addWidget(self.border_rope_kn_spin, 1)
+        f1.addRow("Insets:", inset_row)
 
         self.show_calc_mesh_chk = QtWidgets.QCheckBox("Show Calculation Mesh (FEA / Form-Finding)")
         self.show_calc_mesh_chk.setChecked(False)
@@ -1218,7 +1259,11 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.fabric_gsm_spin.setValue(eff_gsm_ui)
         self.prestretch_spin.setValue(c.pre_stretch_pct)
         self.catenary_chk.setChecked(c.catenary_boundary_rope)
-        self.v_bridle_chk.setChecked(bool(getattr(c, "use_window_v_bridles", True)))
+        self.inset_pct_spin.setValue(float(getattr(c, "border_inset_pct", 7.5)))
+        self.border_rope_kn_spin.setValue(float(getattr(c, "border_rope_tension_kn", 2.4)))
+        self.inset_pct_spin.setEnabled(bool(c.catenary_boundary_rope))
+        self.border_rope_kn_spin.setEnabled(bool(c.catenary_boundary_rope))
+        self.v_bridle_chk.setChecked(bool(getattr(c, "use_window_v_bridles", True)) and not c.catenary_boundary_rope)
         self.storm_chk.setChecked(c.include_storm_belts)
         self.v_peg_chk.setChecked(bool(getattr(c, "use_v_peg_straps", True)))
         self.swivel_base_chk.setChecked(bool(getattr(c, "use_outer_swivel_bases", False)))
@@ -1294,6 +1339,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.show_scale_figure = self.scale_fig_chk.isChecked()
         c.pre_stretch_pct = float(self.prestretch_spin.value())
         c.catenary_boundary_rope = self.catenary_chk.isChecked()
+        c.border_inset_pct = float(self.inset_pct_spin.value())
+        c.border_rope_tension_kn = float(self.border_rope_kn_spin.value())
         c.include_storm_belts = self.storm_chk.isChecked()
         c.rigging_stage = int(self.stage_combo.currentData() or 3)
         c.terrain = SiteTerrainConfig(
@@ -1310,6 +1357,17 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.run_ponding_check = self.pond_chk.isChecked()
         for sname, cb in self.side_combos.items():
             c.side_modes[sname] = str(cb.currentData())
+
+    def _on_border_inset_toggled(self, checked: bool):
+        self.inset_pct_spin.setEnabled(bool(checked))
+        self.border_rope_kn_spin.setEnabled(bool(checked))
+        if self._updating:
+            return
+        if checked and self.v_bridle_chk.isChecked():
+            self._updating = True
+            self.v_bridle_chk.setChecked(False)
+            self._updating = False
+        self._solve_and_update_3d(fit_view=False)
 
     def _on_fabric_changed(self):
         if self._updating:
@@ -1605,10 +1663,16 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         eff_gsm = float(getattr(res, "fabric_weight_g_m2", 720.0) or 720.0)
         eave_droop = float(getattr(res, "border_eave_droop_mm", 0.0) or 0.0)
         raw_droop = float(getattr(res, "border_droop_no_bridle_mm", 0.0) or 0.0)
+        arch_rise = float(getattr(res, "border_inset_arch_rise_mm", 0.0) or 0.0)
+        rope_kn = float(getattr(res, "border_rope_tension_kn", 0.0) or 0.0)
         use_vb = bool(getattr(self._config, "use_window_v_bridles", True))
         if self._config.catenary_boundary_rope:
-            droop_col = "#4ade80"
-            droop_txt = f"{eave_droop:.0f} mm (Catenary)"
+            if eave_droop >= 65.0:
+                droop_col = "#fbbf24"
+                droop_txt = f"Inset +{arch_rise:.0f}mm | Rope {rope_kn:.1f}kN (Sag {eave_droop:.0f}mm)"
+            else:
+                droop_col = "#4ade80"
+                droop_txt = f"Inset +{arch_rise:.0f}mm | Rope {rope_kn:.1f}kN ({eave_droop:.0f}mm)"
         elif use_vb:
             droop_col = "#4ade80" if eave_droop < 65.0 else "#fbbf24"
             saved_mm = max(0.0, raw_droop - eave_droop)
@@ -1695,15 +1759,21 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.pole_table.setItem(r, 4, st_it)
         self.pole_table.resizeRowsToContents()
 
-        # Populate live Wind Gust, Rain Ponding & Border Gravity Droop banner on Tab 3
+        # Populate live Wind Gust, Rain Ponding & Border Gravity / Inset Arch banner on Tab 3
         lines = []
-        if (not self._config.catenary_boundary_rope) and (not use_vb) and eave_droop >= 85.0:
+        if self._config.catenary_boundary_rope:
+            lines.append(
+                f"<b>Border Insets + Internal Rope ({eff_gsm:.0f} g/m²):</b> "
+                f"{self._config.border_inset_pct:.1f}% scallop insets rise +{arch_rise:.0f} mm into arches between outer poles; "
+                f"internal Ø12 mm rope ({res.border_rope_length_m:.1f} m @ {rope_kn:.1f} kN) holds droop to {eave_droop:.0f} mm."
+            )
+        elif (not use_vb) and eave_droop >= 85.0:
             lines.append(
                 f"<span style='color:#fb7185'><b>Border Gravity Hang ({eff_gsm:.0f} g/m²):</b> "
                 f"Open border drops {eave_droop:.0f} mm between outer poles without 3-Leg Window V-Bridles! "
-                f"Enable <b>V-Bridles</b> on Tab 2 to stretch hem taut.</span>"
+                f"Enable <b>V-Bridles</b> or <b>Inset Arches + Border Rope</b>.</span>"
             )
-        elif (not self._config.catenary_boundary_rope) and use_vb and raw_droop > eave_droop + 30.0:
+        elif use_vb and raw_droop > eave_droop + 30.0:
             lines.append(
                 f"<b>Border Tensioning ({eff_gsm:.0f} g/m², {res.fabric_mass_kg:.0f} kg):</b> "
                 f"3-Leg Window V-Bridles [4FS00020] cut border hang from {raw_droop:.0f} mm down to {eave_droop:.0f} mm."
