@@ -36,6 +36,14 @@ from .threads_fasteners import (
     create_standard_fastener,
     detect_spec_from_diameter,
 )
+from .weldments import (
+    STRUCTURAL_PROFILES,
+    WeldmentCutListReport,
+    build_weldment_frame,
+    export_cutlist_csv,
+    export_cutlist_html,
+    extract_segments_from_objects,
+)
 
 
 def _groupbox_qss(obj_name: str) -> str:
@@ -1180,4 +1188,286 @@ class DfmAnalyzerDialog(QtWidgets.QDialog):
         if path:
             export_dfm_report_html(self._report, path)
             self.status_lbl.setText(f"Exported DFM HTML scorecard -> {path}")
+
+
+# ---------------------------------------------------------------------------
+# 24.1 Structural Weldments & Extruded Aluminum Frame Builder Dialog
+# ---------------------------------------------------------------------------
+class WeldmentFrameDialog(QtWidgets.QDialog):
+    """Interactive Structural Weldments & Extruded Aluminum Frame Builder with live Saw Cut-List & Nesting."""
+
+    _PRESETS = [
+        ("workbench", "Industrial Workbench / Table Frame"),
+        ("cube_printer", "Enclosed Cube Frame (3D Printer / Robotics)"),
+        ("cantilever_rack", "Cantilever Heavy Rack + Knee Braces"),
+        ("equipment_skid", "Equipment Skid / Cross-Member Base"),
+        ("selected", "Selected Sketch / 3D Wire Edges"),
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(parent or FreeCADGui.getMainWindow())
+        self.setObjectName("ModernWeldmentFrameDialog")
+        self.setWindowTitle("Structural Weldments & Extruded Frame Builder")
+        self.setMinimumSize(520, 565)
+        self.resize(540, 585)
+        self.setStyleSheet(_groupbox_qss("ModernWeldmentFrameDialog"))
+        self._report: Optional[WeldmentCutListReport] = None
+        self._build_ui()
+
+    def _build_ui(self):
+        root = QtWidgets.QVBoxLayout(self)
+        root.setSpacing(6)
+        root.setContentsMargins(10, 8, 10, 8)
+
+        hdr = QtWidgets.QLabel(
+            "<b>Structural Weldments &amp; Extruded Frame Builder</b> "
+            "<span style='color:#94a3b8'>— SHS · RHS · IPE · UPN · Angle · Pipe · T-Slot 2020–4080 · Auto Miters &amp; Saw Cut-List</span>"
+        )
+        hdr.setWordWrap(True)
+        root.addWidget(hdr)
+
+        cfg_box = QtWidgets.QGroupBox("Skeleton, Structural Profile && Corner Details")
+        cf = QtWidgets.QFormLayout(cfg_box)
+        cf.setVerticalSpacing(5)
+
+        src_row = QtWidgets.QHBoxLayout()
+        self.preset_combo = QtWidgets.QComboBox()
+        for key, lbl in self._PRESETS:
+            self.preset_combo.addItem(lbl, key)
+        self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
+
+        self.profile_combo = QtWidgets.QComboBox()
+        for pid, spec in STRUCTURAL_PROFILES.items():
+            self.profile_combo.addItem(spec.label, pid)
+        default_idx = self.profile_combo.findData("SHS_40x40x3")
+        if default_idx >= 0:
+            self.profile_combo.setCurrentIndex(default_idx)
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+
+        src_row.addWidget(self.preset_combo, 1)
+        src_row.addWidget(self.profile_combo, 1)
+        cf.addRow("Frame:", src_row)
+
+        dim_row = QtWidgets.QHBoxLayout()
+        self.len_spin = QtWidgets.QDoubleSpinBox()
+        self.len_spin.setRange(150.0, 12000.0)
+        self.len_spin.setValue(1400.0)
+        self.len_spin.setSingleStep(50.0)
+        self.len_spin.setPrefix("L ")
+        self.len_spin.setSuffix(" mm")
+
+        self.wid_spin = QtWidgets.QDoubleSpinBox()
+        self.wid_spin.setRange(150.0, 8000.0)
+        self.wid_spin.setValue(750.0)
+        self.wid_spin.setSingleStep(50.0)
+        self.wid_spin.setPrefix("W ")
+        self.wid_spin.setSuffix(" mm")
+
+        self.hgt_spin = QtWidgets.QDoubleSpinBox()
+        self.hgt_spin.setRange(150.0, 5000.0)
+        self.hgt_spin.setValue(820.0)
+        self.hgt_spin.setSingleStep(50.0)
+        self.hgt_spin.setPrefix("H ")
+        self.hgt_spin.setSuffix(" mm")
+
+        dim_row.addWidget(self.len_spin)
+        dim_row.addWidget(self.wid_spin)
+        dim_row.addWidget(self.hgt_spin)
+        cf.addRow("Size:", dim_row)
+
+        trim_row = QtWidgets.QHBoxLayout()
+        self.trim_combo = QtWidgets.QComboBox()
+        self.trim_combo.addItem("Auto (45° Rail Miters + Butt Legs)", "auto")
+        self.trim_combo.addItem("All 45° Bisector Miters", "miter")
+        self.trim_combo.addItem("Square Butt Trims (90°)", "butt")
+        self.trim_combo.addItem("Untrimmed Centerlines", "none")
+
+        self.stock_spin = QtWidgets.QDoubleSpinBox()
+        self.stock_spin.setRange(1000.0, 12000.0)
+        self.stock_spin.setValue(6000.0)
+        self.stock_spin.setSingleStep(500.0)
+        self.stock_spin.setPrefix("Bar ")
+        self.stock_spin.setSuffix(" mm")
+
+        trim_row.addWidget(self.trim_combo, 1)
+        trim_row.addWidget(self.stock_spin)
+        cf.addRow("Corners:", trim_row)
+
+        opt_row = QtWidgets.QHBoxLayout()
+        self.braces_chk = QtWidgets.QCheckBox("Mid Braces")
+        self.braces_chk.setChecked(True)
+        self.gussets_chk = QtWidgets.QCheckBox("Corner Gussets (75 mm)")
+        self.gussets_chk.setChecked(True)
+        self.caps_chk = QtWidgets.QCheckBox("End-Caps / Baseplates")
+        self.caps_chk.setChecked(True)
+        opt_row.addWidget(self.braces_chk)
+        opt_row.addWidget(self.gussets_chk)
+        opt_row.addWidget(self.caps_chk)
+        cf.addRow("Details:", opt_row)
+        root.addWidget(cfg_box)
+
+        self.kpi_card = QtWidgets.QLabel(
+            "Configure a structural steel or T-slot aluminum frame and click <b>Build Weldment Frame</b>."
+        )
+        self.kpi_card.setWordWrap(True)
+        self.kpi_card.setStyleSheet(
+            "background:#0f172a;color:#f8fafc;padding:8px 10px;border-radius:6px;font-size:11.2px;"
+        )
+        root.addWidget(self.kpi_card)
+
+        self.nesting_lbl = QtWidgets.QLabel("Stock-Bar Nesting: ready (First-Fit Decreasing · 3.0 mm saw kerf)")
+        self.nesting_lbl.setWordWrap(True)
+        self.nesting_lbl.setStyleSheet(
+            "background:#1e293b;color:#cbd5e1;padding:5px 8px;border-radius:4px;font-size:10.8px;"
+        )
+        root.addWidget(self.nesting_lbl)
+
+        self.cut_table = QtWidgets.QTableWidget(0, 5)
+        self.cut_table.setHorizontalHeaderLabels(["Item", "Qty", "Cut (mm)", "Miter Angles", "Mass (kg)"])
+        ch = self.cut_table.horizontalHeader()
+        ch.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        ch.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        ch.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
+        ch.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
+        ch.setSectionResizeMode(4, QtWidgets.QHeaderView.ResizeToContents)
+        self.cut_table.verticalHeader().setVisible(False)
+        self.cut_table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.cut_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.cut_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        root.addWidget(self.cut_table, 1)
+
+        btn_row = QtWidgets.QHBoxLayout()
+        self.build_btn = QtWidgets.QPushButton("Build Weldment Frame")
+        self.build_btn.setStyleSheet("font-weight:bold;padding:6px 12px;")
+        self.build_btn.clicked.connect(self._build_frame)
+        self.csv_btn = QtWidgets.QPushButton("Export CSV...")
+        self.csv_btn.clicked.connect(self._export_csv)
+        self.html_btn = QtWidgets.QPushButton("Shop HTML...")
+        self.html_btn.clicked.connect(self._export_html)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.clicked.connect(self.close)
+        btn_row.addWidget(self.build_btn, 1)
+        btn_row.addWidget(self.csv_btn)
+        btn_row.addWidget(self.html_btn)
+        btn_row.addWidget(close_btn)
+        root.addLayout(btn_row)
+
+        self.status_lbl = QtWidgets.QLabel("Tip: Select any 2D/3D Sketch or Wire and choose 'Selected Sketch / 3D Wire Edges' to frame custom paths.")
+        self.status_lbl.setWordWrap(True)
+        root.addWidget(self.status_lbl)
+
+    def _on_preset_changed(self):
+        is_sel = (str(self.preset_combo.currentData()) == "selected")
+        for w in (self.len_spin, self.wid_spin, self.hgt_spin, self.braces_chk):
+            w.setEnabled(not is_sel)
+
+    def _on_profile_changed(self):
+        pid = str(self.profile_combo.currentData() or "SHS_40x40x3")
+        spec = STRUCTURAL_PROFILES.get(pid)
+        if spec is not None:
+            self.stock_spin.setValue(spec.stock_bar_mm)
+
+    def _build_frame(self):
+        doc = FreeCAD.ActiveDocument
+        if doc is None:
+            doc = FreeCAD.newDocument("WeldmentProject")
+        preset = str(self.preset_combo.currentData() or "workbench")
+        pid = str(self.profile_combo.currentData() or "SHS_40x40x3")
+        trim_mode = str(self.trim_combo.currentData() or "auto")
+
+        custom_segs = None
+        if preset == "selected":
+            sel_objs = [s.Object for s in FreeCADGui.Selection.getSelectionEx() if getattr(s, "Object", None) is not None]
+            custom_segs = extract_segments_from_objects(sel_objs)
+            if not custom_segs:
+                self.status_lbl.setText("No linear edges found in selection. Select a Sketch or 3D Wire first.")
+                return
+
+        try:
+            grp, rep = build_weldment_frame(
+                doc,
+                segments=custom_segs,
+                profile_id=pid,
+                trim_mode=trim_mode,
+                add_gussets=self.gussets_chk.isChecked(),
+                add_end_caps=self.caps_chk.isChecked(),
+                stock_bar_mm=float(self.stock_spin.value()),
+                frame_name=f"Weldment_{pid}",
+                preset=preset,
+                length_mm=float(self.len_spin.value()),
+                width_mm=float(self.wid_spin.value()),
+                height_mm=float(self.hgt_spin.value()),
+                add_mid_braces=self.braces_chk.isChecked(),
+            )
+            self._report = rep
+            self._populate_report(rep)
+            try:
+                view = FreeCADGui.ActiveDocument.ActiveView
+                view.viewIsometric()
+                view.fitAll()
+            except Exception:
+                pass
+            self.status_lbl.setText(f"Built {grp.Label} ({rep.member_count} members, {rep.gusset_count} gussets, {rep.endcap_count} caps/plates).")
+        except Exception as exc:
+            self.status_lbl.setText(f"Weldment Error: {exc}")
+
+    def _populate_report(self, rep: WeldmentCutListReport):
+        import html as _html
+
+        yield_col = "#4ade80" if rep.overall_utilization_pct >= 80.0 else "#facc15"
+        self.kpi_card.setText(
+            f"<b style='color:#38bdf8'>{_html.escape(rep.profile_label)}</b> &nbsp;|&nbsp; "
+            f"{_html.escape(rep.material)}<br>"
+            f"Members: <b>{rep.member_count}</b> ({rep.total_length_m:.2f} m) &nbsp;|&nbsp; "
+            f"Gussets: <b>{rep.gusset_count}</b> &nbsp;|&nbsp; "
+            f"Caps/Plates: <b>{rep.endcap_count}</b><br>"
+            f"Stock Bars ({rep.stock_bar_mm / 1000.0:.1f} m): <b style='color:{yield_col}'>{rep.bars_required} bars ({rep.overall_utilization_pct:.1f}% yield)</b> &nbsp;|&nbsp; "
+            f"Total Mass: <b style='color:#fbbf24'>{rep.total_steel_mass_kg:.1f} kg</b>"
+        )
+        bar_bits = [
+            f"Bar {b.bar_index}: {' + '.join(f'{c:.0f}' for c in b.cuts_mm)} mm (offcut {b.offcut_mm:.0f} mm)"
+            for b in rep.stock_bars[:3]
+        ]
+        if len(rep.stock_bars) > 3:
+            bar_bits.append(f"+ {len(rep.stock_bars) - 3} more bar(s)")
+        self.nesting_lbl.setText("<b>Stock Nesting:</b> " + " &nbsp;|&nbsp; ".join(bar_bits))
+
+        self.cut_table.setRowCount(len(rep.grouped_rows))
+        for r, row in enumerate(rep.grouped_rows):
+            self.cut_table.setItem(r, 0, QtWidgets.QTableWidgetItem(f"#{row.item_no}"))
+            q_it = QtWidgets.QTableWidgetItem(f"{row.quantity}×")
+            q_it.setForeground(QtGui.QColor("#38bdf8"))
+            self.cut_table.setItem(r, 1, q_it)
+            self.cut_table.setItem(r, 2, QtWidgets.QTableWidgetItem(f"{row.cut_length_mm:.1f}"))
+            ang_txt = (
+                f"{row.start_cut_deg:.0f}° / {row.end_cut_deg:.0f}° Miter"
+                if (row.start_cut_deg < 89.0 or row.end_cut_deg < 89.0)
+                else "90° / 90° Square"
+            )
+            a_it = QtWidgets.QTableWidgetItem(ang_txt)
+            a_it.setForeground(QtGui.QColor("#fbbf24" if "Miter" in ang_txt else "#4ade80"))
+            self.cut_table.setItem(r, 3, a_it)
+            self.cut_table.setItem(r, 4, QtWidgets.QTableWidgetItem(f"{row.total_mass_kg:.2f}"))
+        self.cut_table.resizeRowsToContents()
+
+    def _export_csv(self):
+        if self._report is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export Weldment Cut-List CSV", f"cutlist_{self._report.profile_id}.csv", "CSV Files (*.csv)"
+        )
+        if path:
+            export_cutlist_csv(self._report, path)
+            self.status_lbl.setText(f"Exported Saw Cut-List CSV -> {path}")
+
+    def _export_html(self):
+        if self._report is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export Printable Shop Cut-List & Nesting HTML", f"shop_cutlist_{self._report.profile_id}.html", "HTML Report (*.html)"
+        )
+        if path:
+            export_cutlist_html(self._report, path)
+            self.status_lbl.setText(f"Exported Printable Shop Cut-List HTML -> {path}")
+
 

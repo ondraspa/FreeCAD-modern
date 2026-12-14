@@ -104,6 +104,7 @@ set(PartDesign_ModernCadScripts
     modern_cad/sheet_metal.py
     modern_cad/surface_decal.py
     modern_cad/dfm_analyzer.py
+    modern_cad/weldments.py
     modern_cad/ui_dialogs.py
     modern_cad/commands.py
 )
@@ -117,6 +118,7 @@ set(PartDesign_ModernCadIcons
     modern_cad/icons/Modern_Sketch3D.svg
     modern_cad/icons/Modern_TubeSweep.svg
     modern_cad/icons/Modern_SheetMetal.svg
+    modern_cad/icons/Modern_WeldmentFrame.svg
     modern_cad/icons/Modern_ThreadTool.svg
     modern_cad/icons/Modern_Fasteners.svg
     modern_cad/icons/Modern_MeshToCad.svg

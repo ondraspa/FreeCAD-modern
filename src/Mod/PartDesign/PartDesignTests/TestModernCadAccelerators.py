@@ -338,3 +338,89 @@ class TestModernCadAccelerators(unittest.TestCase):
         self.assertEqual(rep.print3d_status, "PASS")
         self.assertEqual(rep.overall_score_pct, 100)
 
+    def test_10_weldment_frame_miters_gussets_baseplates_and_nesting(self):
+        from modern_cad.weldments import build_weldment_frame, export_cutlist_csv, export_cutlist_html
+
+        grp, rep = build_weldment_frame(
+            self.doc,
+            profile_id="SHS_40x40x3",
+            trim_mode="auto",
+            add_gussets=True,
+            add_end_caps=True,
+            stock_bar_mm=6000.0,
+            saw_kerf_mm=3.0,
+            frame_name="WorkbenchSHS",
+            preset="workbench",
+            length_mm=1400.0,
+            width_mm=750.0,
+            height_mm=820.0,
+            add_mid_braces=True,
+        )
+        self.assertIsNotNone(grp)
+        # Workbench with mid braces: 4 top rails + 4 legs + 3 lower stretchers + 2 mid braces = 13 members
+        self.assertEqual(rep.member_count, 13)
+        self.assertGreaterEqual(rep.gusset_count, 4)
+        # 4 open leg bottoms at Z=0 receive bolted floor baseplates
+        self.assertEqual(rep.endcap_count, 4)
+        self.assertGreater(rep.total_steel_mass_kg, 20.0)
+        # Top perimeter rails must have 45 deg bisector miters on both ends
+        mitered = [m for m in rep.members if m.start_cut_deg == 45.0 and m.end_cut_deg == 45.0]
+        self.assertEqual(len(mitered), 4)
+        # FFD stock-bar nesting packs all cuts into valid 6000 mm bars with positive utilization
+        self.assertGreaterEqual(rep.bars_required, 2)
+        self.assertGreater(rep.overall_utilization_pct, 65.0)
+        for bar in rep.stock_bars:
+            self.assertLessEqual(bar.used_length_mm, bar.stock_length_mm + 0.1)
+        # Every generated solid inside the group must have positive volume
+        self.assertEqual(len(grp.Group), rep.member_count + rep.gusset_count + rep.endcap_count)
+        for child in grp.Group:
+            self.assertGreater(child.Shape.Volume, 100.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = os.path.join(tmp, "cutlist.csv")
+            html_path = os.path.join(tmp, "cutlist.html")
+            export_cutlist_csv(rep, csv_path)
+            export_cutlist_html(rep, html_path)
+            self.assertTrue(os.path.isfile(csv_path))
+            self.assertTrue(os.path.isfile(html_path))
+            self.assertIn("SHS 40×40×3", open(csv_path, "r", encoding="utf-8").read())
+            html_body = open(html_path, "r", encoding="utf-8").read()
+            self.assertIn("<svg", html_body)
+            self.assertIn("45° / 45°", html_body)
+
+    def test_11_weldment_tslot_extrusion_and_custom_wire_cutlist(self):
+        from modern_cad.weldments import build_weldment_frame, extract_segments_from_objects
+
+        # Build a custom L-bracket wireframe from edges and frame it in T-Slot 4040 aluminum!
+        wire_obj = self.doc.addObject("Part::Feature", "CustomWire")
+        wire_obj.Shape = Part.makePolygon([
+            FreeCAD.Vector(0, 0, 0),
+            FreeCAD.Vector(600, 0, 0),
+            FreeCAD.Vector(600, 450, 0),
+            FreeCAD.Vector(600, 450, 400),
+        ])
+        self.doc.recompute()
+
+        segs = extract_segments_from_objects([wire_obj])
+        self.assertEqual(len(segs), 3)
+
+        grp, rep = build_weldment_frame(
+            self.doc,
+            segments=segs,
+            profile_id="TSLOT_4040",
+            trim_mode="miter",
+            add_gussets=True,
+            add_end_caps=True,
+            frame_name="RoboticsTSlot4040",
+        )
+        self.assertEqual(rep.member_count, 3)
+        self.assertEqual(rep.stock_bar_mm, 3000.0)
+        self.assertEqual(rep.bars_required, 1)
+        self.assertIn("Aluminum", rep.material)
+        self.assertGreaterEqual(rep.gusset_count, 2)
+        self.assertEqual(rep.endcap_count, 2)
+        # Verify real T-slot cross-section geometry has many faces (T-channels + central bore)
+        first_member = grp.Group[0]
+        self.assertGreater(len(first_member.Shape.Faces), 20)
+
+

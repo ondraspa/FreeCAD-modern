@@ -48,6 +48,7 @@ def register_modern_cad_commands() -> None:
         SmartFeatureDialog,
         SurfaceDecalDialog,
         ThreadsFastenersDialog,
+        WeldmentFrameDialog,
     )
 
     specs = [
@@ -59,6 +60,7 @@ def register_modern_cad_commands() -> None:
         ("Part_Sketch3D", "Modern_Sketch3D.svg", "3D Sketch", "Create parametric 3D polyline, bent-arc, or B-Spline paths in 3D space", lambda: Sketch3DTubeDialog(0), False),
         ("Part_TubeFrameSweep", "Modern_TubeSweep.svg", "Tube Sweep", "Sweep round, square, or rectangular hollow structural tubes along a 3D path", lambda: Sketch3DTubeDialog(1), False),
         ("PartDesign_SheetMetalTools", "Modern_SheetMetal.svg", "Sheet Metal", "Base flange, bent edge flanges, K-factor presets, and 1-click flat-pattern DXF", lambda: SheetMetalDialog(), False),
+        ("Part_WeldmentFrame", "Modern_WeldmentFrame.svg", "Weldments", "Build structural steel & T-slot aluminum frames with 45° miters, corner gussets, baseplates & stock-bar Saw Cut-List", lambda: WeldmentFrameDialog(), False),
         ("PartDesign_ThreadTool", "Modern_ThreadTool.svg", "Threads", "Apply lightweight cosmetic threads (for Drawing callouts) or physical 3D-print helical threads", lambda: ThreadsFastenersDialog(1), False),
         ("PartDesign_FastenerLibrary", "Modern_Fasteners.svg", "Fasteners", "Insert built-in ISO/DIN/ANSI screws, bolts, nuts, washers, dowel pins & bearings", lambda: ThreadsFastenersDialog(0), False),
         ("Part_MeshToCadWizard", "Modern_MeshToCad.svg", "Mesh to CAD", "Convert STL/OBJ/3MF meshes into unified OCCT BREP solids & cross-section sketches", lambda: MeshToCadDialog(), False),

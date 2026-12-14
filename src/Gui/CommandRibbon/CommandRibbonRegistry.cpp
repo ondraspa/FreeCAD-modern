@@ -295,6 +295,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Part_Sketch3D", Large, "3D Sketch"},
                     {"Part_TubeFrameSweep", Compact, "Tube Sweep"},
                     {"PartDesign_SheetMetalTools", Compact, "Sheet Metal"},
+                    {"Part_WeldmentFrame", Compact, "Weldments"},
                 },
             },
             RibbonGroupDef {

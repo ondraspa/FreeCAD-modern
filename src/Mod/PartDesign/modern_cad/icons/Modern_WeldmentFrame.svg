@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="beamA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="beamB" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#93c5fd"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="gusset" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <!-- Horizontal mitered beam -->
+  <polygon points="8,10 56,10 44,22 8,22" fill="url(#beamB)" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Vertical mitered beam -->
+  <polygon points="56,10 56,56 44,56 44,22" fill="url(#beamA)" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- 45 deg miter seam accent -->
+  <line x1="56" y1="10" x2="44" y2="22" stroke="#f8fafc" stroke-width="2"/>
+  <!-- Corner triangular gusset -->
+  <polygon points="44,22 22,22 44,44" fill="url(#gusset)" stroke="#0f172a" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Cut-list tick marks on bottom left -->
+  <rect x="8" y="34" width="22" height="5" rx="1.5" fill="#34d399" stroke="#0f172a" stroke-width="1.5"/>
+  <rect x="8" y="43" width="16" height="5" rx="1.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1.5"/>
+  <rect x="8" y="52" width="26" height="5" rx="1.5" fill="#fb923c" stroke="#0f172a" stroke-width="1.5"/>
+</svg>

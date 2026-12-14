@@ -158,6 +158,20 @@ Designed for clean 1280×800+ desktop viewports without losing access to any Fre
       Instantly color-codes every face in the 3D viewport — crimson red thin ribs (<code>0.70 mm</code>), emerald teal nominal walls, and amber sink-mark bosses (<code>12.0 mm</code>) — with lossless 1-click color restore and instant mode switching.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_weldment_steel_cutlist.png" width="100%" alt="Structural Weldments builder generating SHS 40x40x3 workbench with 45-degree miters, gussets, baseplates, and stock-bar nesting cut-list">
+      <br><br>
+      <strong>Structural Weldments &amp; Saw Cut-List Nesting (<code>Reference → Weldments</code>)</strong><br>
+      Generate steel frames (<code>SHS · RHS · IPE · UPN · Angle · Pipe</code>) from presets or any 2D/3D sketch with automatic <strong>45° bisector miters</strong>, flush T-junction butt trims, corner gussets, bolted floor baseplates, and <strong>6 m stock-bar FFD nesting</strong> (CSV &amp; printable SVG HTML).
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_weldment_tslot_4040.png" width="100%" alt="Modular T-Slot 4040 anodized aluminum robotics cube frame with real extruded channels and gussets">
+      <br><br>
+      <strong>Modular Extruded T-Slot Aluminum Frames (<code>2020 · 3030 · 4040 · 4080</code>)</strong><br>
+      Extrude true multi-channel 6063-T6 aluminum T-slot profiles with central threaded bores, mitered or butt-trimmed corners, corner gusset brackets, and 3 m aluminum bar cut-lists for enclosures, robotics, and machine guarding.
+    </td>
+  </tr>
 </table>
 
 ---
