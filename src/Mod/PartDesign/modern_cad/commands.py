@@ -38,8 +38,9 @@ class _ModernCadDialogCommand:
 
 
 def register_modern_cad_commands() -> None:
-    """Register all 12 Phase 16 CAD accelerator commands idempotently."""
+    """Register all Phase 16 & Phase 23 CAD accelerator and DFM commands idempotently."""
     from .ui_dialogs import (
+        DfmAnalyzerDialog,
         DirectEditDialog,
         MeshToCadDialog,
         SheetMetalDialog,
@@ -62,6 +63,7 @@ def register_modern_cad_commands() -> None:
         ("PartDesign_FastenerLibrary", "Modern_Fasteners.svg", "Fasteners", "Insert built-in ISO/DIN/ANSI screws, bolts, nuts, washers, dowel pins & bearings", lambda: ThreadsFastenersDialog(0), False),
         ("Part_MeshToCadWizard", "Modern_MeshToCad.svg", "Mesh to CAD", "Convert STL/OBJ/3MF meshes into unified OCCT BREP solids & cross-section sketches", lambda: MeshToCadDialog(), False),
         ("Part_SurfaceDecal", "Modern_SurfaceDecal.svg", "Surface Decal", "Project PNG/SVG logos & labels onto planar or cylindrical faces (persisted to GLB/Blender)", lambda: SurfaceDecalDialog(), False),
+        ("Part_DfmAnalyzer", "Modern_DfmAnalyzer.svg", "DFM Check", "Analyze Draft Angle, Undercuts, Ray-Cast Wall Thickness & 3D-Print Overhangs with live 3D overlays", lambda: DfmAnalyzerDialog(), False),
     ]
 
     for cmd_id, icon_file, title, tip, launcher, needs_doc in specs:

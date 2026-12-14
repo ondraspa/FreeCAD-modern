@@ -103,6 +103,7 @@ set(PartDesign_ModernCadScripts
     modern_cad/mesh_to_cad.py
     modern_cad/sheet_metal.py
     modern_cad/surface_decal.py
+    modern_cad/dfm_analyzer.py
     modern_cad/ui_dialogs.py
     modern_cad/commands.py
 )
@@ -120,6 +121,7 @@ set(PartDesign_ModernCadIcons
     modern_cad/icons/Modern_Fasteners.svg
     modern_cad/icons/Modern_MeshToCad.svg
     modern_cad/icons/Modern_SurfaceDecal.svg
+    modern_cad/icons/Modern_DfmAnalyzer.svg
 )
 
 set(PartDesign_WizardShaft

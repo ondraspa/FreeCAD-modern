@@ -144,6 +144,20 @@ Designed for clean 1280×800+ desktop viewports without losing access to any Fre
       Build bent spaceframes with 3D polyline/fillet Tube Sweep, edit imported STEP solids with <em>Delete Face / Offset Face / Split Body</em>, and drop in parametric ISO fasteners (SHCS, hex bolts, nuts, washers), ball bearings, cosmetic threads, and surface decals.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_dfm_studio_dialog.png" width="100%" alt="DFM Manufacturability Studio scorecard, thresholds, and click-to-highlight face diagnostics">
+      <br><br>
+      <strong>DFM Manufacturability Studio (<code>Evaluate → DFM Check</code>)</strong><br>
+      Evaluate exact OCCT <strong>Draft Angles</strong>, <strong>Mold Undercuts</strong>, hybrid <strong>Ray-Cast + Rolling-Ball Wall Thickness</strong>, and <strong>3D-Print Overhangs</strong> with traffic-light Molding / CNC / 3D-Print readiness scorecards, click-row-to-highlight face picking, and HTML report export.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/part_dfm_wall_thickness_3d.png" width="100%" alt="Live 3D wall thickness heatmap highlighting thin red fin, nominal teal walls, and amber thick boss">
+      <br><br>
+      <strong>Live Non-Destructive 3D DFM Overlays</strong><br>
+      Instantly color-codes every face in the 3D viewport — crimson red thin ribs (<code>0.70 mm</code>), emerald teal nominal walls, and amber sink-mark bosses (<code>12.0 mm</code>) — with lossless 1-click color restore and instant mode switching.
+    </td>
+  </tr>
 </table>
 
 ---

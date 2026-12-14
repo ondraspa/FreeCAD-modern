@@ -259,3 +259,82 @@ class TestModernCadAccelerators(unittest.TestCase):
             self.assertGreater(g_info["bytes"], 200)
             raw = open(glb_path, "rb").read()
             self.assertIn(b"image/png", raw)
+
+    def test_08_dfm_draft_thickness_undercut_and_overhang_analyzer(self):
+        from modern_cad.dfm_analyzer import analyze_solid_dfm, export_dfm_report_html
+
+        # Realistic housing with deliberate DFM issues:
+        # - Vertical 0 deg walls (low draft)
+        # - Thin 0.7 mm web/fin (< 1.2 mm limit)
+        # - Thick 10.0 mm solid boss (> 4.5 mm sink-mark limit)
+        # - Elevated side snap-hook ledge at z=12..16 mm (undercut + 90 deg overhang!)
+        outer = Part.makeBox(60.0, 40.0, 20.0)
+        cavity = Part.makeBox(55.0, 35.0, 17.5, FreeCAD.Vector(2.5, 2.5, 2.5))
+        shell = outer.cut(cavity)
+        thin_fin = Part.makeBox(0.7, 24.0, 14.0, FreeCAD.Vector(20.0, 8.0, 2.5))
+        thick_boss = Part.makeBox(12.0, 12.0, 15.0, FreeCAD.Vector(36.0, 14.0, 2.5))
+        hook_ledge = Part.makeBox(8.0, 14.0, 4.0, FreeCAD.Vector(60.0, 13.0, 12.0))
+        part_shape = shell.fuse([thin_fin, thick_boss, hook_ledge]).removeSplitter()
+
+        obj = self.doc.addObject("Part::Feature", "MoldedHousing")
+        obj.Shape = part_shape
+        self.doc.recompute()
+
+        rep = analyze_solid_dfm(
+            obj,
+            pull_direction=(0.0, 0.0, 1.0),
+            min_draft_deg=2.0,
+            min_wall_mm=1.2,
+            max_wall_mm=4.5,
+            max_overhang_deg=45.0,
+        )
+        self.assertGreaterEqual(rep.undercut_face_count, 1)
+        self.assertGreaterEqual(rep.insufficient_draft_count, 4)
+        self.assertGreaterEqual(rep.thin_wall_face_count, 2)
+        self.assertGreaterEqual(rep.thick_wall_face_count, 1)
+        self.assertGreaterEqual(rep.support_face_count, 1)
+        self.assertAlmostEqual(rep.global_min_wall_mm, 0.7, delta=0.12)
+        self.assertEqual(rep.molding_status, "FAIL")
+        self.assertEqual(rep.print3d_status, "FAIL")
+        self.assertLess(rep.overall_score_pct, 80)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            html_path = os.path.join(tmp, "dfm_scorecard.html")
+            export_dfm_report_html(rep, html_path)
+            self.assertTrue(os.path.isfile(html_path))
+            body = open(html_path, "r", encoding="utf-8").read()
+            self.assertIn("DFM Manufacturability Scorecard", body)
+            self.assertIn("Injection Molding: FAIL", body)
+
+    def test_09_dfm_well_drafted_part_passes_all_processes(self):
+        from modern_cad.dfm_analyzer import analyze_solid_dfm
+
+        # Real hollow positively-drafted injection-molded cup:
+        # Outer wall narrows upward (R_bot=28 -> R_top=25, H=20 => +8.5 deg positive draft along +Z!)
+        # Inner cavity opens upward (R_bot=20 -> R_top=22.5, z=2.5..20 => +8.1 deg positive draft along +Z!)
+        # Wall thickness ~2.5-3.0 mm everywhere -> PASS for Injection Molding, CNC, and 3D Print!
+        outer_c = Part.makeCone(28.0, 25.0, 20.0)
+        inner_c = Part.makeCone(20.0, 22.5, 18.0, FreeCAD.Vector(0.0, 0.0, 2.5))
+        cup = outer_c.cut(inner_c)
+        obj = self.doc.addObject("Part::Feature", "DraftedCup")
+        obj.Shape = cup
+        self.doc.recompute()
+
+        rep = analyze_solid_dfm(
+            obj,
+            pull_direction=(0.0, 0.0, 1.0),
+            min_draft_deg=2.0,
+            min_wall_mm=1.2,
+            max_wall_mm=7.5,
+            max_overhang_deg=45.0,
+        )
+        self.assertEqual(rep.undercut_face_count, 0)
+        self.assertEqual(rep.insufficient_draft_count, 0)
+        self.assertEqual(rep.thin_wall_face_count, 0)
+        self.assertEqual(rep.support_face_count, 0)
+        self.assertGreaterEqual(rep.positive_draft_count, 2)
+        self.assertEqual(rep.molding_status, "PASS")
+        self.assertEqual(rep.cnc_status, "PASS")
+        self.assertEqual(rep.print3d_status, "PASS")
+        self.assertEqual(rep.overall_score_pct, 100)
+

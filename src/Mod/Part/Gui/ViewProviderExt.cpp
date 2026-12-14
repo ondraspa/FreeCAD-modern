@@ -693,9 +693,6 @@ void ViewProviderPartExt::setHighlightedFaces(const std::vector<App::Material>& 
         getObject()->touch(true);
     }
 
-    Gui::SoUpdateVBOAction action;
-    action.apply(this->faceset);
-
     int size = static_cast<int>(materials.size());
     if (size > 1 && size == this->faceset->partIndex.getNum()) {
         pcFaceBind->value = SoMaterialBinding::PER_PART;
@@ -751,6 +748,14 @@ void ViewProviderPartExt::setHighlightedFaces(const std::vector<App::Material>& 
         pcFaceBind->value = SoMaterialBinding::OVERALL;
         setCoinAppearance(materials[0]);
     }
+
+    // SoBrepFaceSet::overrideMaterialBinding() supplies packed per-part colors
+    // to Coin via SoLazyElement::setPacked(..., this, ...). Touching faceset
+    // after updating pcShapeMaterial bumps its nodeId so Coin's render cache
+    // and VBO color buffer refresh immediately when per-face colors change.
+    this->faceset->touch();
+    Gui::SoUpdateVBOAction action;
+    action.apply(this->faceset);
 }
 
 void ViewProviderPartExt::setHighlightedFaces(const App::PropertyMaterialList& appearance)

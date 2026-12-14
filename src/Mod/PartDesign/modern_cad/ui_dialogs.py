@@ -9,8 +9,15 @@ from typing import List, Optional, Tuple
 
 import FreeCAD
 import FreeCADGui
-from PySide import QtCore, QtWidgets
+from PySide import QtCore, QtGui, QtWidgets
 
+from .dfm_analyzer import (
+    DfmAnalysisReport,
+    analyze_solid_dfm,
+    apply_dfm_overlay,
+    clear_dfm_overlay,
+    export_dfm_report_html,
+)
 from .direct_edit import direct_delete_face_heal, direct_offset_face, direct_split_body
 from .mesh_to_cad import convert_mesh_to_cad_solid, extract_cross_section_sketch
 from .sheet_metal import (
@@ -828,3 +835,349 @@ class SurfaceDecalDialog(QtWidgets.QDialog):
             )
         except Exception as exc:
             self.status_lbl.setText(f"Error: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# 23.1 DFM Manufacturability Studio Dialog (Draft, Wall Thickness, Undercuts & 3D Overhangs)
+# ---------------------------------------------------------------------------
+class DfmAnalyzerDialog(QtWidgets.QDialog):
+    """Interactive DFM Manufacturability Studio with live opaque 3D face overlays and click-to-highlight."""
+
+    _PULL_AXES = {
+        "+Z": ("+Z (Top Pull / Build Up)", (0.0, 0.0, 1.0)),
+        "-Z": ("-Z (Bottom Pull)", (0.0, 0.0, -1.0)),
+        "+X": ("+X Axis", (1.0, 0.0, 0.0)),
+        "-X": ("-X Axis", (-1.0, 0.0, 0.0)),
+        "+Y": ("+Y Axis", (0.0, 1.0, 0.0)),
+        "-Y": ("-Y Axis", (0.0, -1.0, 0.0)),
+    }
+
+    def __init__(self, parent=None):
+        super().__init__(parent or FreeCADGui.getMainWindow())
+        self.setObjectName("ModernDfmAnalyzerDialog")
+        self.setWindowTitle("DFM Manufacturability Studio (Draft · Wall Thickness · Overhang)")
+        self.setMinimumSize(510, 560)
+        self.resize(540, 585)
+        self.setStyleSheet(_groupbox_qss("ModernDfmAnalyzerDialog"))
+        self._report: Optional[DfmAnalysisReport] = None
+        self._active_obj = None
+        self._build_ui()
+        self._populate_solids()
+        if self._active_obj is not None:
+            self._run_analysis()
+
+    def _build_ui(self):
+        root = QtWidgets.QVBoxLayout(self)
+        root.setSpacing(6)
+        root.setContentsMargins(10, 8, 10, 8)
+
+        hdr = QtWidgets.QLabel(
+            "<b>DFM Manufacturability Studio</b> "
+            "<span style='color:#94a3b8'>— Exact OCCT Draft, Undercuts, Ray-Cast Wall Thickness &amp; 3D-Print Overhangs</span>"
+        )
+        hdr.setWordWrap(True)
+        root.addWidget(hdr)
+
+        cfg_box = QtWidgets.QGroupBox("Target Solid, Pull / Build Axis && Thresholds")
+        cf = QtWidgets.QFormLayout(cfg_box)
+        cf.setVerticalSpacing(5)
+
+        self.obj_combo = QtWidgets.QComboBox()
+        self.obj_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.obj_combo.setMinimumContentsLength(16)
+        cf.addRow("Solid:", self.obj_combo)
+
+        row_mode = QtWidgets.QHBoxLayout()
+        self.mode_combo = QtWidgets.QComboBox()
+        self.mode_combo.addItem("Draft Angle & Undercuts", "draft")
+        self.mode_combo.addItem("Wall Thickness (Ray-Cast)", "thickness")
+        self.mode_combo.addItem("3D-Print Overhangs", "overhang")
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+
+        self.axis_combo = QtWidgets.QComboBox()
+        for k, (lbl, _) in self._PULL_AXES.items():
+            self.axis_combo.addItem(lbl, k)
+        row_mode.addWidget(self.mode_combo, 1)
+        row_mode.addWidget(self.axis_combo, 1)
+        cf.addRow("Check:", row_mode)
+
+        thr_row = QtWidgets.QHBoxLayout()
+        self.draft_spin = QtWidgets.QDoubleSpinBox()
+        self.draft_spin.setRange(0.2, 15.0)
+        self.draft_spin.setValue(2.0)
+        self.draft_spin.setSingleStep(0.5)
+        self.draft_spin.setPrefix("Draft ")
+        self.draft_spin.setSuffix("°")
+
+        self.min_w_spin = QtWidgets.QDoubleSpinBox()
+        self.min_w_spin.setRange(0.2, 20.0)
+        self.min_w_spin.setValue(1.2)
+        self.min_w_spin.setSingleStep(0.2)
+        self.min_w_spin.setPrefix("Min ")
+        self.min_w_spin.setSuffix("mm")
+
+        self.max_w_spin = QtWidgets.QDoubleSpinBox()
+        self.max_w_spin.setRange(1.0, 100.0)
+        self.max_w_spin.setValue(4.5)
+        self.max_w_spin.setSingleStep(0.5)
+        self.max_w_spin.setPrefix("Max ")
+        self.max_w_spin.setSuffix("mm")
+
+        self.ov_spin = QtWidgets.QDoubleSpinBox()
+        self.ov_spin.setRange(20.0, 80.0)
+        self.ov_spin.setValue(45.0)
+        self.ov_spin.setSingleStep(5.0)
+        self.ov_spin.setPrefix("Ov ")
+        self.ov_spin.setSuffix("°")
+
+        thr_row.addWidget(self.draft_spin)
+        thr_row.addWidget(self.min_w_spin)
+        thr_row.addWidget(self.max_w_spin)
+        thr_row.addWidget(self.ov_spin)
+        cf.addRow("Limits:", thr_row)
+        root.addWidget(cfg_box)
+
+        # Scorecard KPI card
+        self.score_card = QtWidgets.QLabel("Select a solid and click Run DFM Check.")
+        self.score_card.setWordWrap(True)
+        self.score_card.setStyleSheet(
+            "background:#0f172a;color:#f8fafc;padding:8px 10px;border-radius:6px;font-size:11.2px;"
+        )
+        root.addWidget(self.score_card)
+
+        # Active overlay color legend strip
+        self.legend_lbl = QtWidgets.QLabel()
+        self.legend_lbl.setWordWrap(True)
+        self.legend_lbl.setStyleSheet(
+            "background:#1e293b;color:#e2e8f0;padding:5px 8px;border-radius:4px;font-size:10.8px;"
+        )
+        root.addWidget(self.legend_lbl)
+        self._update_legend("draft")
+
+        # Per-face diagnostics table (click row -> highlights FaceN in 3D!)
+        self.face_table = QtWidgets.QTableWidget(0, 5)
+        self.face_table.setHorizontalHeaderLabels(["Face", "Type", "Draft °", "Wall (mm)", "Finding"])
+        fh = self.face_table.horizontalHeader()
+        fh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        fh.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        fh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
+        fh.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeToContents)
+        fh.setSectionResizeMode(4, QtWidgets.QHeaderView.Stretch)
+        self.face_table.verticalHeader().setVisible(False)
+        self.face_table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.face_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.face_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.face_table.itemClicked.connect(self._on_face_row_clicked)
+        root.addWidget(self.face_table, 1)
+
+        # Action footer
+        btn_row = QtWidgets.QHBoxLayout()
+        self.run_btn = QtWidgets.QPushButton("Run DFM Check")
+        self.run_btn.setStyleSheet("font-weight:bold;padding:6px 12px;")
+        self.run_btn.clicked.connect(self._run_analysis)
+        self.restore_btn = QtWidgets.QPushButton("Restore Colors")
+        self.restore_btn.clicked.connect(self._restore_colors)
+        self.export_btn = QtWidgets.QPushButton("Export HTML...")
+        self.export_btn.clicked.connect(self._export_html)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.clicked.connect(self.close)
+        btn_row.addWidget(self.run_btn, 1)
+        btn_row.addWidget(self.restore_btn)
+        btn_row.addWidget(self.export_btn)
+        btn_row.addWidget(close_btn)
+        root.addLayout(btn_row)
+
+        self.status_lbl = QtWidgets.QLabel("Click any face row to highlight that face in the 3D viewport.")
+        self.status_lbl.setWordWrap(True)
+        root.addWidget(self.status_lbl)
+
+    def _populate_solids(self):
+        self.obj_combo.clear()
+        doc = FreeCAD.ActiveDocument
+        if doc is None:
+            return
+        sel_obj, _ = _selected_obj_and_subs()
+        sel_idx = 0
+        for obj in doc.Objects:
+            sh = getattr(obj, "Shape", None)
+            if sh is None or sh.isNull() or not getattr(sh, "Solids", None):
+                continue
+            # Prefer visible top-level bodies / features
+            if getattr(obj, "ViewObject", None) is not None and not obj.ViewObject.Visibility:
+                if sel_obj is None or obj.Name != sel_obj.Name:
+                    continue
+            self.obj_combo.addItem(f"{obj.Label} ({len(sh.Faces)} faces)", obj.Name)
+            if sel_obj is not None and obj.Name == sel_obj.Name:
+                sel_idx = self.obj_combo.count() - 1
+        if self.obj_combo.count() > 0:
+            self.obj_combo.setCurrentIndex(sel_idx)
+            self._active_obj = doc.getObject(str(self.obj_combo.currentData()))
+
+    def _update_legend(self, mode: str):
+        if mode == "thickness":
+            txt = (
+                "<b>Wall Thickness Map:</b> "
+                "<span style='color:#f87171'>■ Thin (&lt;Min)</span> &nbsp; "
+                "<span style='color:#34d399'>■ Nominal Wall</span> &nbsp; "
+                "<span style='color:#fb923c'>■ Thick (&gt;Max Sink Risk)</span>"
+            )
+        elif mode == "overhang":
+            txt = (
+                "<b>3D-Print Overhang Map:</b> "
+                "<span style='color:#34d399'>■ Self-Supporting</span> &nbsp; "
+                "<span style='color:#fb923c'>■ Moderate Support (45–65°)</span> &nbsp; "
+                "<span style='color:#f87171'>■ Steep/Bridge Support (&gt;65°)</span>"
+            )
+        else:
+            txt = (
+                "<b>Draft &amp; Undercut Map:</b> "
+                "<span style='color:#34d399'>■ Positive Draft</span> &nbsp; "
+                "<span style='color:#facc15'>■ Low/0° Draft</span> &nbsp; "
+                "<span style='color:#f87171'>■ Undercut</span> &nbsp; "
+                "<span style='color:#e879f9'>■ Straddle</span> &nbsp; "
+                "<span style='color:#93c5fd'>■ Parting Flat</span>"
+            )
+        self.legend_lbl.setText(txt)
+
+    def _on_mode_changed(self):
+        mode = str(self.mode_combo.currentData() or "draft")
+        self._update_legend(mode)
+        if self._active_obj is not None and self._report is not None:
+            apply_dfm_overlay(self._active_obj, self._report, mode=mode)
+            self._populate_table(self._report, mode)
+
+    def _run_analysis(self):
+        doc = FreeCAD.ActiveDocument
+        if doc is None or self.obj_combo.count() == 0:
+            self.status_lbl.setText("No solid body found in the active document.")
+            return
+        obj = doc.getObject(str(self.obj_combo.currentData()))
+        if obj is None:
+            return
+        self._active_obj = obj
+        axis_key = str(self.axis_combo.currentData() or "+Z")
+        _, pull_vec = self._PULL_AXES.get(axis_key, self._PULL_AXES["+Z"])
+        mode = str(self.mode_combo.currentData() or "draft")
+        try:
+            rep = analyze_solid_dfm(
+                obj,
+                pull_direction=pull_vec,
+                min_draft_deg=float(self.draft_spin.value()),
+                min_wall_mm=float(self.min_w_spin.value()),
+                max_wall_mm=float(self.max_w_spin.value()),
+                max_overhang_deg=float(self.ov_spin.value()),
+            )
+            self._report = rep
+            apply_dfm_overlay(obj, rep, mode=mode)
+            self._update_legend(mode)
+            self._populate_scorecard(rep)
+            self._populate_table(rep, mode)
+            self.status_lbl.setText(rep.recommendations[0] if rep.recommendations else rep.summary)
+        except Exception as exc:
+            self.status_lbl.setText(f"DFM Analysis Error: {exc}")
+
+    def _populate_scorecard(self, rep: DfmAnalysisReport):
+        import html as _html
+
+        col_map = {"PASS": "#4ade80", "WARN": "#facc15", "FAIL": "#fb7185"}
+        sc_col = "#4ade80" if rep.overall_score_pct >= 85 else ("#facc15" if rep.overall_score_pct >= 65 else "#fb7185")
+        dx, dy, dz = rep.bounding_box_mm
+        self.score_card.setText(
+            f"<b style='color:#38bdf8'>{_html.escape(rep.object_label)}</b> "
+            f"({dx:.1f}×{dy:.1f}×{dz:.1f} mm, {rep.volume_cm3:.1f} cm³) &nbsp;|&nbsp; "
+            f"Score: <b style='color:{sc_col}'>{rep.overall_score_pct}/100</b><br>"
+            f"Molding: <b style='color:{col_map[rep.molding_status]}'>{rep.molding_status}</b> &nbsp;|&nbsp; "
+            f"CNC 3-Axis: <b style='color:{col_map[rep.cnc_status]}'>{rep.cnc_status}</b> &nbsp;|&nbsp; "
+            f"3D Print: <b style='color:{col_map[rep.print3d_status]}'>{rep.print3d_status}</b><br>"
+            f"Wall Range: <b>{rep.global_min_wall_mm:.2f}–{rep.global_max_wall_mm:.2f} mm</b> | "
+            f"Undercuts: <b style='color:{'#fb7185' if rep.undercut_face_count else '#4ade80'}'>{rep.undercut_face_count}</b> | "
+            f"Low Draft: <b>{rep.insufficient_draft_count}</b> | "
+            f"Thin Walls: <b style='color:{'#fb7185' if rep.thin_wall_face_count else '#4ade80'}'>{rep.thin_wall_face_count}</b> | "
+            f"Supports: <b>{rep.support_face_count}</b>"
+        )
+
+    def _populate_table(self, rep: DfmAnalysisReport, mode: str):
+        # Prioritize flagged/problematic faces at the top of the table so engineers spot issues immediately!
+        def _rank(f):
+            if mode == "thickness":
+                return (0 if f.thickness_zone == "thin" else (1 if f.thickness_zone == "thick" else 2), f.min_thickness_mm if f.min_thickness_mm > 0 else 999.0)
+            if mode == "overhang":
+                return (0 if f.needs_support else 1, -f.overhang_deg)
+            return (0 if f.undercut else (1 if f.draft_zone == "insufficient" else (2 if f.draft_zone == "positive" else 3)), f.draft_angle_deg)
+
+        sorted_faces = sorted(rep.faces, key=_rank)
+        self.face_table.setRowCount(len(sorted_faces))
+        for r, f in enumerate(sorted_faces):
+            f_it = QtWidgets.QTableWidgetItem(f"Face{f.face_index}")
+            f_it.setData(QtCore.Qt.UserRole, f.face_index)
+            self.face_table.setItem(r, 0, f_it)
+            self.face_table.setItem(r, 1, QtWidgets.QTableWidgetItem(f.surface_type))
+            self.face_table.setItem(r, 2, QtWidgets.QTableWidgetItem(f"{f.draft_angle_deg:+.1f}°"))
+            w_txt = f"{f.min_thickness_mm:.2f}" if f.min_thickness_mm > 0 else "—"
+            self.face_table.setItem(r, 3, QtWidgets.QTableWidgetItem(w_txt))
+
+            if mode == "thickness":
+                if f.thickness_zone == "thin":
+                    msg, fg = f"THIN WALL (< {rep.min_wall_mm:.1f} mm)", "#fb7185"
+                elif f.thickness_zone == "thick":
+                    msg, fg = f"THICK BOSS (> {rep.max_wall_mm:.1f} mm)", "#fb923c"
+                elif f.thickness_zone == "ok":
+                    msg, fg = "Wall OK", "#4ade80"
+                else:
+                    msg, fg = "Unmeasured", "#94a3b8"
+            elif mode == "overhang":
+                if f.needs_support:
+                    msg, fg = f"NEEDS SUPPORT ({f.overhang_deg:.0f}°)", "#fb7185" if f.overhang_deg >= 65 else "#fb923c"
+                else:
+                    msg, fg = f"Self-Supporting ({f.overhang_deg:.0f}°)", "#4ade80"
+            else:
+                if f.draft_zone == "negative":
+                    msg, fg = "UNDERCUT (Slider/Flip)", "#fb7185"
+                elif f.draft_zone == "straddle":
+                    msg, fg = "STRADDLE (Split Parting)", "#e879f9"
+                elif f.draft_zone == "insufficient":
+                    msg, fg = f"LOW DRAFT (< {rep.min_draft_req_deg:.1f}°)", "#facc15"
+                elif f.draft_zone == "positive":
+                    msg, fg = "Positive Draft OK", "#4ade80"
+                else:
+                    msg, fg = "Parting Flat", "#93c5fd"
+
+            m_it = QtWidgets.QTableWidgetItem(msg)
+            m_it.setForeground(QtGui.QColor(fg))
+            self.face_table.setItem(r, 4, m_it)
+        self.face_table.resizeRowsToContents()
+
+    def _on_face_row_clicked(self, item):
+        if self._active_obj is None:
+            return
+        row = item.row()
+        f_it = self.face_table.item(row, 0)
+        if f_it is None:
+            return
+        face_name = f_it.text()
+        try:
+            FreeCADGui.Selection.clearSelection()
+            FreeCADGui.Selection.addSelection(self._active_obj.Document.Name, self._active_obj.Name, face_name)
+            self.status_lbl.setText(f"Highlighted {self._active_obj.Label}.{face_name} in 3D viewport.")
+        except Exception:
+            pass
+
+    def _restore_colors(self):
+        if self._active_obj is not None and clear_dfm_overlay(self._active_obj):
+            self.status_lbl.setText(f"Restored original viewport colors on {self._active_obj.Label}.")
+        else:
+            self.status_lbl.setText("No DFM overlay active to restore.")
+
+    def _export_html(self):
+        if self._report is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            "Export DFM Manufacturability Report",
+            f"dfm_report_{self._report.object_name}.html",
+            "HTML Report (*.html)",
+        )
+        if path:
+            export_dfm_report_html(self._report, path)
+            self.status_lbl.setText(f"Exported DFM HTML scorecard -> {path}")
+

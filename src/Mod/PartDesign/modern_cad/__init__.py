@@ -2,6 +2,14 @@
 
 """Phase 16 — Core CAD Accelerators (Smart Extrude/Revolve, Direct Edit, 3D Sketch/Tube, Threads/Fasteners, Mesh-to-CAD, Sheet Metal, Decals)."""
 
+from .dfm_analyzer import (
+    DfmAnalysisReport,
+    DfmFaceResult,
+    analyze_solid_dfm,
+    apply_dfm_overlay,
+    clear_dfm_overlay,
+    export_dfm_report_html,
+)
 from .direct_edit import direct_delete_face_heal, direct_offset_face, direct_split_body
 from .mesh_to_cad import convert_mesh_to_cad_solid, extract_cross_section_sketch
 from .sheet_metal import (
@@ -24,11 +32,16 @@ from .threads_fasteners import (
 
 __all__ = [
     "BEARING_SPECS",
+    "DfmAnalysisReport",
+    "DfmFaceResult",
     "SHEET_METAL_PRESETS",
     "THREAD_SPECS",
     "add_edge_flange",
+    "analyze_solid_dfm",
     "apply_cosmetic_thread",
+    "apply_dfm_overlay",
     "apply_surface_decal",
+    "clear_dfm_overlay",
     "compute_bend_allowance",
     "convert_mesh_to_cad_solid",
     "create_3d_sketch_wire",
@@ -38,6 +51,7 @@ __all__ = [
     "direct_delete_face_heal",
     "direct_offset_face",
     "direct_split_body",
+    "export_dfm_report_html",
     "extract_cross_section_sketch",
     "infer_extrude_operation",
     "smart_extrude",
