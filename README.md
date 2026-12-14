@@ -373,6 +373,20 @@ flowchart LR
       Rig stretch tents on sloped hillsides, terraced patios, or undulating rough ground with 3D terrain-following pole baseplates and ground pegs, unilateral canopy draping over retaining walls &amp; boulders, and automated tree trunk/branch clearance checks.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_stretch_sun_shade_sim.png" width="100%" alt="Stretch tent 5. Sun & Crew workspace showing hourly guest floor shade table, sun azimuth vector, and Crew Field Sheet export">
+      <br><br>
+      <strong>Sun-Path Shade Schedule &amp; Crew Field Rigging Sheet</strong><br>
+      Astronomical sun-path calculator with 9 European site presets (Madrid, Barcelona, Marbella, Ibiza, Prague, Brno, Vienna, Lisbon, London), compass rotation, live 09:00–19:00 guest-floor shade coverage table, one-click sun-facing side drop, and printable self-contained HTML + SVG field crew stakeout &amp; modular pole-stack assembly sheets.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_stretch_3d_sun_shadow.png" width="100%" alt="3D sloped terrain with stretch tent, golden sun ray vector, and projected ground shadow at 19:30">
+      <br><br>
+      <strong>Real-Time 3D Sloped-Terrain Shade Projection</strong><br>
+      Ray-casts the knitted 3D canopy onto flat or sloped undulating terrain in real time as you scrub the solar hour slider, rendering the 3D sun beacon, incoming ray vector, and crisp ground shadow polygon alongside surrounding trees and walls for accurate ceremony and dining shade planning.
+    </td>
+  </tr>
 </table>
 
 ---

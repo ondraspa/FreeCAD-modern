@@ -20,6 +20,16 @@ from tensile_core.stretch_physics import (
     SiteObstacleSpec,
     SiteTerrainConfig,
 )
+from tensile_core.stretch_sun_and_field import (
+    SITE_LOCATIONS,
+    DailyShadeProfile,
+    ShadeSnapshot,
+    clear_3d_shade_overlay,
+    export_crew_field_sheet_html,
+    simulate_daily_shade_profile,
+    simulate_shade_at_time,
+    update_3d_shade_overlay,
+)
 from tensile_core.stretch_tent import (
     STRETCH_ANCHOR_SYSTEMS,
     STRETCH_FABRIC_COLORS,
@@ -69,6 +79,7 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         self.setMinimumSize(270, 260)
         self._config: Optional[StretchTentConfig] = None
         self._result: Optional[StretchFormFindingResult] = None
+        self._shade_snapshot: Optional[ShadeSnapshot] = None
         self._selected_idx: int = 0
         self._add_mode: bool = False
         self.setCursor(QtCore.Qt.PointingHandCursor)
@@ -82,6 +93,10 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         self._config = config
         self._result = result
         self._selected_idx = selected_idx
+        self.update()
+
+    def set_shade_snapshot(self, snapshot: Optional[ShadeSnapshot]) -> None:
+        self._shade_snapshot = snapshot
         self.update()
 
     def set_add_mode(self, enabled: bool) -> None:
@@ -162,6 +177,40 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         painter.setPen(pen_plot)
         painter.setBrush(QtCore.Qt.NoBrush)
         painter.drawRect(plot_rect)
+
+        # 1b. Projected Real-Time Solar Shadow Hull & Sun Indicator beneath tent
+        if (
+            self._shade_snapshot is not None
+            and self._shade_snapshot.solar.daylight
+            and len(self._shade_snapshot.shadow_hull_2d_m) >= 3
+        ):
+            sh_poly = QtGui.QPolygonF(
+                [self._world_to_px(x, y) for x, y in self._shade_snapshot.shadow_hull_2d_m]
+            )
+            painter.setBrush(QtGui.QColor(30, 58, 138, 115))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#60a5fa"), 1.4, QtCore.Qt.DashLine))
+            painter.drawPolygon(sh_poly)
+            sx, sy, _ = self._shade_snapshot.solar.sun_vec_local
+            hxy = math.hypot(sx, sy)
+            if hxy > 1.0e-3:
+                ux_s, uy_s = sx / hxy, sy / hxy
+                r_sun = max(0.5 * pw, 0.5 * pl) * 1.05
+                sun_pt = self._world_to_px(ux_s * r_sun, uy_s * r_sun)
+                rim_pt = self._world_to_px(ux_s * 0.45 * min(w, l), uy_s * 0.45 * min(w, l))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#facc15"), 1.6, QtCore.Qt.DotLine))
+                painter.drawLine(sun_pt, rim_pt)
+                painter.setBrush(QtGui.QColor("#fbbf24"))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#0f172a"), 1.0))
+                painter.drawEllipse(sun_pt, 5.5, 5.5)
+                hr_v = self._shade_snapshot.solar.local_hour
+                hh_s = int(hr_v)
+                mm_s = int(round((hr_v - hh_s) * 60.0))
+                painter.setPen(QtGui.QColor("#fde047"))
+                painter.drawText(
+                    QtCore.QRectF(sun_pt.x() - 28, sun_pt.y() - 18, 56, 12),
+                    QtCore.Qt.AlignCenter,
+                    f"☀ {hh_s:02d}:{mm_s:02d}",
+                )
 
         # 2. Tent Canopy Footprint Polygon (using actual form-found boundary loop if available!)
         poly = QtGui.QPolygonF()
@@ -362,6 +411,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self._config = self._load_initial_config()
         self._last_res: Optional[StretchFormFindingResult] = None
         self._last_rig = None
+        self._last_shade: Optional[ShadeSnapshot] = None
+        self._last_daily_shade: Optional[DailyShadeProfile] = None
         self._selected_pole_idx = 0
         self._updating = False
 
@@ -653,7 +704,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         hl.addWidget(btn_fea)
         hl.addWidget(btn_rep)
         l3.addWidget(handoff_box)
-        self.tabs.addTab(t3, "3. Poles && Wind")
+        self.tabs.addTab(t3, "3. Poles")
 
         # TAB 4: Non-Flat Site Terrain, Obstacles, Rigging Sequence & Physics Controls
         t4 = QtWidgets.QWidget()
@@ -764,7 +815,96 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         l4.addWidget(phys_box)
         l4.addStretch(1)
 
-        self.tabs.addTab(t4, "4. Site && Physics")
+        self.tabs.addTab(t4, "4. Site")
+
+        # TAB 5: Sun-Path & Real-Time Shade Projection + Printable Crew Field Sheet
+        t5 = QtWidgets.QWidget()
+        l5 = QtWidgets.QVBoxLayout(t5)
+        l5.setSpacing(6)
+
+        sun_box = QtWidgets.QGroupBox("Sun-Path && Real-Time 3D Shade Simulator")
+        sf = QtWidgets.QFormLayout(sun_box)
+        sf.setVerticalSpacing(5)
+
+        self.loc_combo = QtWidgets.QComboBox()
+        self.loc_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.loc_combo.setMinimumContentsLength(14)
+        for lid, lspec in SITE_LOCATIONS.items():
+            self.loc_combo.addItem(lspec.label, lid)
+        loc_idx = self.loc_combo.findData("madrid_es")
+        if loc_idx >= 0:
+            self.loc_combo.setCurrentIndex(loc_idx)
+        self.loc_combo.currentIndexChanged.connect(self._on_sun_params_changed)
+        sf.addRow("Site:", self.loc_combo)
+
+        date_row = QtWidgets.QHBoxLayout()
+        date_row.setSpacing(4)
+        self.month_combo = QtWidgets.QComboBox()
+        for m_num, m_lbl in ((5, "May"), (6, "Jun"), (7, "Jul"), (8, "Aug"), (9, "Sep"), (10, "Oct")):
+            self.month_combo.addItem(f"{m_lbl} ({m_num})", m_num)
+        self.month_combo.setCurrentIndex(2)  # July
+        self.month_combo.currentIndexChanged.connect(self._on_sun_params_changed)
+
+        self.orient_spin = QtWidgets.QSpinBox()
+        self.orient_spin.setRange(0, 355)
+        self.orient_spin.setSingleStep(15)
+        self.orient_spin.setPrefix("N +")
+        self.orient_spin.setSuffix("°")
+        self.orient_spin.valueChanged.connect(self._on_sun_params_changed)
+
+        self.show_3d_sun_chk = QtWidgets.QCheckBox("3D Shadow")
+        self.show_3d_sun_chk.setChecked(False)
+        self.show_3d_sun_chk.toggled.connect(self._on_sun_params_changed)
+
+        date_row.addWidget(self.month_combo)
+        date_row.addWidget(self.orient_spin)
+        date_row.addWidget(self.show_3d_sun_chk)
+        sf.addRow("Date:", date_row)
+
+        hr_row = QtWidgets.QHBoxLayout()
+        self.hour_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.hour_slider.setRange(16, 40)  # 08:00 .. 20:00 in 0.5h steps
+        self.hour_slider.setValue(33)  # 16:30
+        self.hour_slider.setTickInterval(2)
+        self.hour_slider.setTickPosition(QtWidgets.QSlider.TicksBelow)
+        self.hour_slider.valueChanged.connect(self._on_sun_params_changed)
+        self.hour_lbl = QtWidgets.QLabel("<b>16:30</b>")
+        self.hour_lbl.setMinimumWidth(42)
+        hr_row.addWidget(self.hour_slider, 1)
+        hr_row.addWidget(self.hour_lbl)
+        sf.addRow("Time:", hr_row)
+
+        self.sun_summary_lbl = QtWidgets.QLabel("Move Time slider or toggle 3D Shadow to project canopy shade.")
+        self.sun_summary_lbl.setWordWrap(True)
+        self.sun_summary_lbl.setStyleSheet(
+            "background:#0f172a;color:#e2e8f0;padding:6px 8px;border-radius:6px;font-size:10.8px;"
+        )
+        sf.addRow(self.sun_summary_lbl)
+        l5.addWidget(sun_box)
+
+        self.shade_table = QtWidgets.QTableWidget(0, 4)
+        self.shade_table.setHorizontalHeaderLabels(["Hour", "Sun Alt / Az", "Guest Floor Shaded", "Shadow Area"])
+        sh_h = self.shade_table.horizontalHeader()
+        sh_h.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        sh_h.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        sh_h.setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
+        sh_h.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeToContents)
+        self.shade_table.verticalHeader().setVisible(False)
+        self.shade_table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.shade_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        l5.addWidget(self.shade_table, 1)
+
+        crew_box = QtWidgets.QGroupBox("Field Crew Stakeout && Rigging Sheet")
+        cr_l = QtWidgets.QHBoxLayout(crew_box)
+        self.btn_drop_sun = QtWidgets.QPushButton("Drop Sun Side")
+        self.btn_drop_sun.clicked.connect(self._drop_sun_facing_side)
+        self.btn_crew_html = QtWidgets.QPushButton("Export Crew Sheet (HTML + SVG)...")
+        self.btn_crew_html.clicked.connect(self._export_crew_sheet)
+        cr_l.addWidget(self.btn_drop_sun)
+        cr_l.addWidget(self.btn_crew_html, 1)
+        l5.addWidget(crew_box)
+
+        self.tabs.addTab(t5, "5. Sun && Crew")
 
         split.addWidget(self.tabs, 6)
         root.addLayout(split, 1)
@@ -774,9 +914,12 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.solve_btn = QtWidgets.QPushButton("Solve Knitted Stretch Physics && Build 3D Rig")
         self.solve_btn.setStyleSheet("font-weight:bold;padding:8px;")
         self.solve_btn.clicked.connect(lambda: self._solve_and_update_3d(fit_view=True))
+        self.crew_foot_btn = QtWidgets.QPushButton("Crew Sheet...")
+        self.crew_foot_btn.clicked.connect(self._export_crew_sheet)
         btns = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
         btns.rejected.connect(self.close)
         foot.addWidget(self.solve_btn, 1)
+        foot.addWidget(self.crew_foot_btn)
         foot.addWidget(btns)
         root.addLayout(foot)
 
@@ -1056,6 +1199,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self._last_rig = rig
             self.canvas.set_state(self._config, res, self._selected_pole_idx)
             self._populate_metrics(res, rig)
+            self._refresh_sun_shade()
 
             if FreeCAD.GuiUp and FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.ActiveView:
                 if fit_view:
@@ -1188,3 +1332,125 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             )
         except Exception as exc:
             self.status_lbl.setText(f"FEA Error: {exc}")
+
+    def _on_sun_params_changed(self):
+        if self._updating:
+            return
+        hr_val = self.hour_slider.value() * 0.5
+        hh = int(hr_val)
+        mm = int(round((hr_val - hh) * 60.0))
+        self.hour_lbl.setText(f"<b>{hh:02d}:{mm:02d}</b>")
+        self._refresh_sun_shade()
+
+    def _refresh_sun_shade(self):
+        if self._last_res is None:
+            return
+        loc_id = str(self.loc_combo.currentData() or "madrid_es")
+        loc = SITE_LOCATIONS.get(loc_id, SITE_LOCATIONS["madrid_es"])
+        month = int(self.month_combo.currentData() or 7)
+        north_rot = float(self.orient_spin.value())
+        hr_val = self.hour_slider.value() * 0.5
+        hh = int(hr_val)
+        mm = int(round((hr_val - hh) * 60.0))
+        self.hour_lbl.setText(f"<b>{hh:02d}:{mm:02d}</b>")
+
+        snap = simulate_shade_at_time(
+            self._config,
+            self._last_res,
+            lat_deg=loc.lat_deg,
+            lon_deg=loc.lon_deg,
+            month=month,
+            day=15,
+            local_hour=hr_val,
+            utc_offset_h=loc.utc_offset_h,
+            north_rotation_deg=north_rot,
+        )
+        daily = simulate_daily_shade_profile(
+            self._config,
+            self._last_res,
+            location_label=loc.label,
+            lat_deg=loc.lat_deg,
+            lon_deg=loc.lon_deg,
+            month=month,
+            day=15,
+            utc_offset_h=loc.utc_offset_h,
+            north_rotation_deg=north_rot,
+        )
+        self._last_shade = snap
+        self._last_daily_shade = daily
+
+        import html as _html
+
+        sh_col = "#4ade80" if snap.guest_floor_shaded_pct >= 75.0 else ("#fbbf24" if snap.guest_floor_shaded_pct >= 50.0 else "#fb7185")
+        drop_txt = f"Drop {snap.recommended_drop_side.upper()} side" if snap.recommended_drop_side != "none" else "Full Shade OK"
+        self.sun_summary_lbl.setText(
+            f"<b style='color:#fbbf24'>☀ {hh:02d}:{mm:02d}</b> ({_html.escape(loc.label)})<br>"
+            f"Alt: <b>{snap.solar.altitude_deg:.1f}°</b> · Az: <b>{snap.solar.azimuth_deg:.0f}°</b> | "
+            f"Guest Shade: <b style='color:{sh_col}'>{snap.guest_floor_shaded_pct:.0f}%</b> ({snap.shaded_ground_area_m2:.0f} m²) | "
+            f"<b>{drop_txt}</b>"
+        )
+
+        self.shade_table.setRowCount(len(daily.points))
+        for r, pt in enumerate(daily.points):
+            self.shade_table.setItem(r, 0, QtWidgets.QTableWidgetItem(f"{pt.hour:02.0f}:00"))
+            self.shade_table.setItem(r, 1, QtWidgets.QTableWidgetItem(f"{pt.altitude_deg:.0f}° / {pt.azimuth_deg:.0f}°"))
+            g_col = "#4ade80" if pt.guest_shaded_pct >= 75.0 else ("#fbbf24" if pt.guest_shaded_pct >= 50.0 else "#fb7185")
+            pct_it = QtWidgets.QTableWidgetItem(f"{pt.guest_shaded_pct:.0f}%")
+            pct_it.setForeground(QtGui.QColor(g_col))
+            self.shade_table.setItem(r, 2, pct_it)
+            self.shade_table.setItem(r, 3, QtWidgets.QTableWidgetItem(f"{pt.shaded_area_m2:.0f} m²"))
+        self.shade_table.resizeRowsToContents()
+
+        show_sun = self.show_3d_sun_chk.isChecked()
+        self.canvas.set_shade_snapshot(snap if show_sun else None)
+        if show_sun:
+            update_3d_shade_overlay(self._doc, self._study, snap, config=self._config)
+        else:
+            clear_3d_shade_overlay(self._doc)
+
+    def _drop_sun_facing_side(self):
+        if self._last_shade is None:
+            self._refresh_sun_shade()
+        if self._last_shade is None:
+            return
+        side = self._last_shade.recommended_drop_side
+        if side == "none":
+            sx, sy, _ = self._last_shade.solar.sun_vec_local
+            if abs(sx) >= abs(sy):
+                side = "east" if sx > 0 else "west"
+            else:
+                side = "north" if sy > 0 else "south"
+        cb = self.side_combos.get(side)
+        if cb is not None:
+            self._updating = True
+            idx = cb.findData("down")
+            if idx >= 0:
+                cb.setCurrentIndex(idx)
+            self._updating = False
+            self._solve_and_update_3d(fit_view=False)
+            self.status_lbl.setText(f"Dropped {side.upper()} perimeter side toward low sun angle.")
+
+    def _export_crew_sheet(self):
+        if self._last_res is None or self._last_rig is None:
+            self.status_lbl.setText("Solve the stretch tent model first before exporting the Crew Field Sheet.")
+            return
+        if self._last_shade is None or self._last_daily_shade is None:
+            self._refresh_sun_shade()
+        default_name = f"crew_field_sheet_{self._config.preset_id}.html"
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            "Export Printable Crew Field Rigging Sheet & Stakeout Plan",
+            default_name,
+            "HTML Field Sheet (*.html)",
+        )
+        if path:
+            export_crew_field_sheet_html(
+                self._config,
+                self._last_res,
+                self._last_rig,
+                path,
+                shade_snapshot=self._last_shade,
+                daily_profile=self._last_daily_shade,
+            )
+            self.status_lbl.setText(f"Exported Printable Crew Field Sheet (HTML + SVG Stakeout Plan) -> {path}")
+
