@@ -23,6 +23,7 @@ SET(Tensile_Core_SRCS
     tensile_core/stretch_physics.py
     tensile_core/stretch_sun_and_field.py
     tensile_core/stretch_tent.py
+    tensile_core/stretch_tentbook.py
 )
 
 SET(Tensile_Gui_SRCS
@@ -42,6 +43,7 @@ SET(Tensile_Test_SRCS
     tensile_test/test_stretch_tent.py
     tensile_test/test_stretch_knitted_physics.py
     tensile_test/test_stretch_sun_and_field.py
+    tensile_test/test_stretch_tentbook.py
     tensile_test/test_parametric_surface.py
 )
 

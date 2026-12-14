@@ -693,14 +693,63 @@ def export_crew_field_sheet_html(
         f"fill='#f5e6cc' fill-opacity='0.22' stroke='#38bdf8' stroke-width='2.2'/>"
     )
 
-    # Guy ropes + ground anchor markers
+    # 500 mm Perimeter Side Patches
+    for patch in getattr(result, "perimeter_patches", []) or []:
+        px0, py0 = float(patch.x_m), float(patch.y_m)
+        nx_p, ny_p = float(patch.normal_xy[0]), float(patch.normal_xy[1])
+        x0p, y0p = _sx(px0), _sy(py0)
+        x1p, y1p = _sx(px0 + 0.34 * nx_p), _sy(py0 + 0.34 * ny_p)
+        if patch.role in ("pole_patch", "corner_patch", "coupled_seam"):
+            svg_elems.append(f"<line x1='{x0p:.1f}' y1='{y0p:.1f}' x2='{x1p:.1f}' y2='{y1p:.1f}' stroke='#facc15' stroke-width='2.0'/>")
+        elif patch.role == "bridle_patch":
+            svg_elems.append(f"<line x1='{x0p:.1f}' y1='{y0p:.1f}' x2='{x1p:.1f}' y2='{y1p:.1f}' stroke='#38bdf8' stroke-width='1.3'/>")
+        elif patch.role == "ground_tie":
+            svg_elems.append(f"<line x1='{x0p:.1f}' y1='{y0p:.1f}' x2='{x1p:.1f}' y2='{y1p:.1f}' stroke='#fb7185' stroke-width='1.3'/>")
+        else:
+            svg_elems.append(f"<line x1='{x0p:.1f}' y1='{y0p:.1f}' x2='{x1p:.1f}' y2='{y1p:.1f}' stroke='#64748b' stroke-width='0.9'/>")
+
+    # Guy ropes, 3-leg V-bridle windows, O-rings & ground anchor markers
     for idx_a, ac in enumerate(result.anchor_checks, start=1):
         tx, ty = _sx(ac.top_xyz_m[0]), _sy(ac.top_xyz_m[1])
         gx, gy = _sx(ac.ground_xyz_m[0]), _sy(ac.ground_xyz_m[1])
-        col = "#f97316" if ac.recommend_two_peg_plate else "#38bdf8"
+        col = "#fb7185" if ac.anchor_kind == "ground_tie" else ("#f97316" if ac.recommend_two_peg_plate else "#38bdf8")
+        if ac.o_ring_xyz_m is not None:
+            ox_r, oy_r = _sx(ac.o_ring_xyz_m[0]), _sy(ac.o_ring_xyz_m[1])
+            svg_elems.append(f"<line x1='{tx:.1f}' y1='{ty:.1f}' x2='{ox_r:.1f}' y2='{oy_r:.1f}' stroke='#38bdf8' stroke-width='1.2'/>")
+            if ac.bridle_left_xyz_m is not None:
+                lx_r, ly_r = _sx(ac.bridle_left_xyz_m[0]), _sy(ac.bridle_left_xyz_m[1])
+                svg_elems.append(f"<line x1='{lx_r:.1f}' y1='{ly_r:.1f}' x2='{ox_r:.1f}' y2='{oy_r:.1f}' stroke='#38bdf8' stroke-width='1.1'/>")
+            if ac.bridle_right_xyz_m is not None:
+                rx_r, ry_r = _sx(ac.bridle_right_xyz_m[0]), _sy(ac.bridle_right_xyz_m[1])
+                svg_elems.append(f"<line x1='{rx_r:.1f}' y1='{ry_r:.1f}' x2='{ox_r:.1f}' y2='{oy_r:.1f}' stroke='#38bdf8' stroke-width='1.1'/>")
+            svg_elems.append(
+                f"<line x1='{ox_r:.1f}' y1='{oy_r:.1f}' x2='{gx:.1f}' y2='{gy:.1f}' stroke='#e2e8f0' stroke-width='1.4'/>"
+                f"<circle cx='{ox_r:.1f}' cy='{oy_r:.1f}' r='2.5' fill='#0f172a' stroke='#facc15' stroke-width='1.2'/>"
+                f"<circle cx='{tx:.1f}' cy='{ty:.1f}' r='4.2' fill='#38bdf8' stroke='#ffffff' stroke-width='1.2'/>"
+            )
+        else:
+            lcol = "#fb7185" if ac.anchor_kind == "ground_tie" else "#cbd5e1"
+            svg_elems.append(f"<line x1='{tx:.1f}' y1='{ty:.1f}' x2='{gx:.1f}' y2='{gy:.1f}' stroke='{lcol}' stroke-width='1.2'/>")
+        svg_elems.append(f"<circle cx='{gx:.1f}' cy='{gy:.1f}' r='3.5' fill='{col}'/>")
+
+    # Over-canopy 6000 daN Storm Belts
+    for sb in getattr(result, "storm_belts", []) or []:
+        sx0, sy0 = _sx(sb.start_anchor_xyz_m[0]), _sy(sb.start_anchor_xyz_m[1])
+        sx1, sy1 = _sx(sb.end_anchor_xyz_m[0]), _sy(sb.end_anchor_xyz_m[1])
         svg_elems.append(
-            f"<line x1='{tx:.1f}' y1='{ty:.1f}' x2='{gx:.1f}' y2='{gy:.1f}' stroke='#94a3b8' stroke-width='1'/>"
-            f"<circle cx='{gx:.1f}' cy='{gy:.1f}' r='3.5' fill='{col}'/>"
+            f"<line x1='{sx0:.1f}' y1='{sy0:.1f}' x2='{sx1:.1f}' y2='{sy1:.1f}' "
+            f"stroke='#f97316' stroke-width='2.0' stroke-dasharray='7,4'/>"
+            f"<rect x='{sx0 - 3:.1f}' y='{sy0 - 3:.1f}' width='6' height='6' fill='#f97316'/>"
+            f"<rect x='{sx1 - 3:.1f}' y='{sy1 - 3:.1f}' width='6' height='6' fill='#f97316'/>"
+        )
+
+    # 1.5 m-inset Side Wall Soldier Poles
+    for sp in getattr(result, "soldier_poles", []) or []:
+        pxs, pys = _sx(sp.x_m), _sy(sp.y_m)
+        svg_elems.append(
+            f"<circle cx='{pxs:.1f}' cy='{pys:.1f}' r='5.0' fill='#10b981' stroke='#0f172a' stroke-width='1.3'/>"
+            f"<text x='{pxs:.1f}' y='{pys + 13:.1f}' text-anchor='middle' font-size='9' font-weight='700' fill='#6ee7b7'>"
+            f"{_html.escape(sp.pole_id)}</text>"
         )
 
     # Internal poles with labels & status colors

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from typing import List, Optional
 
 import FreeCAD
@@ -45,6 +46,7 @@ from tensile_core.stretch_tent import (
     create_stretch_preset_config,
     solve_stretch_form_finding,
 )
+from tensile_core.stretch_tentbook import generate_en13782_tentbook
 from tensile_core.tensile_fea import run_tensile_fea_for_study
 
 
@@ -275,17 +277,85 @@ class StretchPlanCanvas(QtWidgets.QWidget):
             painter.setPen(QtGui.QPen(QtGui.QColor("#0ea5e9"), 3.5))
             painter.drawLine(g0, g1)
 
-        # 4. Guy Ropes & Ground Anchors
+        # 3b. 500 mm Reinforced Perimeter Webbing Patches along canopy border
+        if self._result is not None and getattr(self._result, "perimeter_patches", None):
+            for patch in self._result.perimeter_patches:
+                px0, py0 = float(patch.x_m), float(patch.y_m)
+                nx, ny = float(patch.normal_xy[0]), float(patch.normal_xy[1])
+                p_in = self._world_to_px(px0, py0)
+                p_out = self._world_to_px(px0 + 0.34 * nx, py0 + 0.34 * ny)
+                if patch.role in ("pole_patch", "corner_patch", "coupled_seam"):
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#facc15"), 2.0))
+                    painter.drawLine(p_in, p_out)
+                    dot_col = "#38bdf8" if patch.role == "pole_patch" else "#f97316"
+                    painter.setBrush(QtGui.QColor(dot_col))
+                    painter.setPen(QtCore.Qt.NoPen)
+                    painter.drawEllipse(p_in, 2.3, 2.3)
+                elif patch.role == "bridle_patch":
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), 1.3))
+                    painter.drawLine(p_in, p_out)
+                elif patch.role == "ground_tie":
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#fb7185"), 1.3))
+                    painter.drawLine(p_in, p_out)
+                else:
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#64748b"), 0.9))
+                    painter.drawLine(p_in, p_out)
+
+        # 4. Guy Ropes, 3-Leg Window V-Bridles, Steel O-Rings, Corner Guys & Ground Ties
         if self._result is not None:
             for ac in self._result.anchor_checks:
                 pt_top = self._world_to_px(ac.top_xyz_m[0], ac.top_xyz_m[1])
                 pt_gnd = self._world_to_px(ac.ground_xyz_m[0], ac.ground_xyz_m[1])
-                painter.setPen(QtGui.QPen(QtGui.QColor("#94a3b8"), 1.0))
-                painter.drawLine(pt_top, pt_gnd)
-                acol = QtGui.QColor("#f97316") if ac.recommend_two_peg_plate else QtGui.QColor("#38bdf8")
+                if ac.o_ring_xyz_m is not None:
+                    pt_or = self._world_to_px(ac.o_ring_xyz_m[0], ac.o_ring_xyz_m[1])
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), 1.2))
+                    painter.drawLine(pt_top, pt_or)
+                    if ac.bridle_left_xyz_m is not None:
+                        pt_bl = self._world_to_px(ac.bridle_left_xyz_m[0], ac.bridle_left_xyz_m[1])
+                        painter.drawLine(pt_bl, pt_or)
+                    if ac.bridle_right_xyz_m is not None:
+                        pt_br = self._world_to_px(ac.bridle_right_xyz_m[0], ac.bridle_right_xyz_m[1])
+                        painter.drawLine(pt_br, pt_or)
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#e2e8f0"), 1.5))
+                    painter.drawLine(pt_or, pt_gnd)
+                    painter.setBrush(QtGui.QColor("#0f172a"))
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#facc15"), 1.2))
+                    painter.drawEllipse(pt_or, 2.4, 2.4)
+                    painter.setBrush(QtGui.QColor("#38bdf8"))
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.2))
+                    painter.drawEllipse(pt_top, 4.2, 4.2)
+                elif ac.anchor_kind == "ground_tie":
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#fb7185"), 1.3))
+                    painter.drawLine(pt_top, pt_gnd)
+                else:
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#cbd5e1"), 1.3))
+                    painter.drawLine(pt_top, pt_gnd)
+
+                if ac.anchor_kind == "ground_tie":
+                    acol = QtGui.QColor("#fb7185")
+                    arad = 2.3
+                elif ac.recommend_two_peg_plate:
+                    acol = QtGui.QColor("#f97316")
+                    arad = 3.2
+                else:
+                    acol = QtGui.QColor("#38bdf8")
+                    arad = 2.8
                 painter.setBrush(acol)
                 painter.setPen(QtCore.Qt.NoPen)
-                painter.drawEllipse(pt_gnd, 2.8, 2.8)
+                painter.drawEllipse(pt_gnd, arad, arad)
+
+        # 4b. Over-Canopy 6000 daN Safety Storm Belts
+        if self._result is not None and getattr(self._result, "storm_belts", None):
+            sb_pen = QtGui.QPen(QtGui.QColor("#f97316"), 2.1, QtCore.Qt.DashLine)
+            for sb in self._result.storm_belts:
+                p_a = self._world_to_px(sb.start_anchor_xyz_m[0], sb.start_anchor_xyz_m[1])
+                p_b = self._world_to_px(sb.end_anchor_xyz_m[0], sb.end_anchor_xyz_m[1])
+                painter.setPen(sb_pen)
+                painter.drawLine(p_a, p_b)
+                painter.setBrush(QtGui.QColor("#f97316"))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#0f172a"), 0.8))
+                for anc_pt in (p_a, p_b):
+                    painter.drawRect(QtCore.QRectF(anc_pt.x() - 3.2, anc_pt.y() - 3.2, 6.4, 6.4))
 
         # 5. Side Mode Badges (N / S / E / W)
         mode_colors = {
@@ -296,10 +366,10 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         }
         if cfg.shape != "octa":
             for sname, wx, wy in (
-                ("north", 0.0, 0.5 * l + 0.55),
-                ("south", 0.0, -0.5 * l - 0.55),
-                ("east", 0.5 * w + 0.75, 0.0),
-                ("west", -0.5 * w - 0.75, 0.0),
+                ("north", 0.0, 0.5 * l + 1.45),
+                ("south", 0.0, -0.5 * l - 1.45),
+                ("east", 0.5 * w + 1.55, 0.0),
+                ("west", -0.5 * w - 1.55, 0.0),
             ):
                 m = cfg.side_modes.get(sname, "up")
                 pt = self._world_to_px(wx, wy)
@@ -320,6 +390,20 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                     mid = QtCore.QPointF(0.5 * (p1.x() + p2.x()), 0.5 * (p1.y() + p2.y()) - 10.0)
                     painter.setPen(QtGui.QColor("#fda4af"))
                     painter.drawText(QtCore.QRectF(mid.x() - 38, mid.y() - 7, 76, 14), QtCore.Qt.AlignCenter, f"{d_ij:.1f}m < 5m!")
+
+        # 5c. 1.5 m-Inset Side Wall Soldier Poles (on closed/down sides)
+        if self._result is not None and getattr(self._result, "soldier_poles", None):
+            for sp in self._result.soldier_poles:
+                p_sol = self._world_to_px(sp.x_m, sp.y_m)
+                painter.setPen(QtGui.QPen(QtGui.QColor("#0f172a"), 1.3))
+                painter.setBrush(QtGui.QColor("#10b981"))
+                painter.drawEllipse(p_sol, 5.0, 5.0)
+                painter.setPen(QtGui.QColor("#6ee7b7"))
+                painter.drawText(
+                    QtCore.QRectF(p_sol.x() - 26, p_sol.y() + 6, 52, 12),
+                    QtCore.Qt.AlignCenter,
+                    sp.pole_id,
+                )
 
         # 6. Internal King (250mm gold) & Queen (150mm amber) Push-Up Poles + Live Slip Vectors
         pole_stab = self._result.pole_stability if self._result is not None else {}
@@ -388,7 +472,7 @@ class StretchPlanCanvas(QtWidgets.QWidget):
             painter.setPen(QtGui.QColor("#86efac"))
             painter.drawText(8, 26, t_badge)
         painter.setPen(QtGui.QColor("#facc15"))
-        painter.drawText(8, self.height() - 6, "● King  ● Queen  ● Red=Slip Risk (→Vector)  --- 5m Rule")
+        painter.drawText(8, self.height() - 6, "● King/Queen  ● Side+V-Bridle  ● Soldier  - - Storm Belt")
 
 
 # ---------------------------------------------------------------------------
@@ -700,9 +784,12 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         btn_fea.clicked.connect(self._run_calculix_fea)
         btn_rep = QtWidgets.QPushButton("Norm Report...")
         btn_rep.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_ComplianceReport"))
+        btn_tb = QtWidgets.QPushButton("Tentbook...")
+        btn_tb.clicked.connect(lambda: self._export_en13782_tentbook())
         hl.addWidget(btn_wind)
         hl.addWidget(btn_fea)
         hl.addWidget(btn_rep)
+        hl.addWidget(btn_tb)
         l3.addWidget(handoff_box)
         self.tabs.addTab(t3, "3. Poles")
 
@@ -916,10 +1003,13 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.solve_btn.clicked.connect(lambda: self._solve_and_update_3d(fit_view=True))
         self.crew_foot_btn = QtWidgets.QPushButton("Crew Sheet...")
         self.crew_foot_btn.clicked.connect(self._export_crew_sheet)
+        self.tentbook_foot_btn = QtWidgets.QPushButton("EN 13782 Tentbook...")
+        self.tentbook_foot_btn.clicked.connect(lambda: self._export_en13782_tentbook())
         btns = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
         btns.rejected.connect(self.close)
         foot.addWidget(self.solve_btn, 1)
         foot.addWidget(self.crew_foot_btn)
+        foot.addWidget(self.tentbook_foot_btn)
         foot.addWidget(btns)
         root.addLayout(foot)
 
@@ -1270,6 +1360,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         status_colors = {
             "LOCKED": "#4ade80",
             "ANCHORED": "#94a3b8",
+            "SOLDIER": "#34d399",
             "MARGINAL": "#f59e0b",
             "SLIP RISK": "#fb7185",
             "UNLOAD RISK": "#fb7185",
@@ -1286,6 +1377,10 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
                     f" ({pc.predicted_lean_deg:.0f}°)" if pc.predicted_lean_deg > 0.5 else ""
                 )
                 lg_txt = f"{pc.axial_load_kn:.1f}/{pc.wind_gust_load_kn:.1f}kN"
+            elif pc.role == "soldier":
+                dist_txt = "1.5m Inset"
+                ov_txt = "Wall Dome"
+                lg_txt = f"{pc.axial_load_kn:.1f}kN (FoS {pc.buckling_fos:.0f})"
             else:
                 dist_txt = "Perim."
                 ov_txt = "Pinned Lug"
@@ -1453,4 +1548,36 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
                 daily_profile=self._last_daily_shade,
             )
             self.status_lbl.setText(f"Exported Printable Crew Field Sheet (HTML + SVG Stakeout Plan) -> {path}")
+
+    def _export_en13782_tentbook(self, out_dir: Optional[str] = None):
+        if self._last_res is None:
+            self.status_lbl.setText("Solve the stretch tent model first before exporting the EN 13782 Tentbook.")
+            return None
+        if not out_dir:
+            out_dir = QtWidgets.QFileDialog.getExistingDirectory(
+                self, "Select Output Folder for EN 13782 Structural Tentbook"
+            )
+        if not out_dir:
+            return None
+        loc_id = str(self.loc_combo.currentData() or "madrid_es")
+        country = "ES" if loc_id.endswith("_es") else ("CZ" if loc_id.endswith("_cz") else "EU")
+        proj_name = f"Stretch Tent {self._config.width_m:.1f}x{self._config.length_m:.1f}m"
+        try:
+            tb = generate_en13782_tentbook(
+                self._config,
+                self._last_res,
+                rigging=self._last_rig,
+                output_dir=out_dir,
+                country=country,
+                project_name=proj_name,
+                export_pdf=True,
+            )
+            verdict = "PASS" if tb.overall_ok else "REVIEW"
+            self.status_lbl.setText(
+                f"Exported EN 13782 Tentbook (Max UC={tb.max_uc:.2f}, {verdict}) -> {tb.html_path}"
+            )
+            return tb
+        except Exception as exc:
+            self.status_lbl.setText(f"Tentbook Export Error: {exc}")
+            return None
 

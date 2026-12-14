@@ -885,6 +885,23 @@ class ComplianceReportDialog(QtWidgets.QDialog):
             files = [os.path.basename(rep.html_path), os.path.basename(rep.json_path)]
             if rep.pdf_path:
                 files.append(os.path.basename(rep.pdf_path))
+            cfg_json = getattr(self._study, "StretchConfigJSON", "") if self._study is not None else ""
+            if cfg_json:
+                from tensile_core.stretch_tent import StretchTentConfig, solve_stretch_form_finding
+                from tensile_core.stretch_tentbook import generate_en13782_tentbook
+
+                st_cfg = StretchTentConfig.from_dict(json.loads(cfg_json))
+                st_res = solve_stretch_form_finding(st_cfg)
+                tb = generate_en13782_tentbook(
+                    st_cfg,
+                    st_res,
+                    rigging=self._rigging,
+                    output_dir=out_dir,
+                    country=self._wind_calc.country,
+                    project_name=self.proj_edit.text().strip() or "Stretch Tent EN 13782 Tentbook",
+                    export_pdf=True,
+                )
+                files.append(os.path.basename(tb.html_path))
             self.status_lbl.setText(
                 f"Exported ({rep.passed_count}/{rep.total_checks} PASS): {', '.join(files)} -> {out_dir}"
             )

@@ -401,6 +401,20 @@ flowchart LR
       Ray-casts the knitted 3D canopy onto flat or sloped undulating terrain in real time as you scrub the solar hour slider, rendering the 3D sun beacon, incoming ray vector, and crisp ground shadow polygon alongside surrounding trees and walls for accurate ceremony and dining shade planning.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_stretch_topview_patches_vbridle.png" width="100%" alt="Stretch tent workspace showing 500 mm perimeter patches, 3-leg V-bridle window guys, perpendicular side guys, 45 deg and dual-orthogonal corner guys, 1.5 m soldier poles, and 6000 daN storm belts">
+      <br><br>
+      <strong>500 mm Perimeter Patches, Window V-Bridles &amp; Soldier Poles</strong><br>
+      Models 500 mm 3-layer perimeter webbing patches, 11°-leaning outer side poles with rubber feet and apex pins/shackles, 3-leg &Oslash;10 mm Window V-Bridles + O-rings pulling perpendicularly (90&deg;) to each side, 45&deg; low corners or dual orthogonal raised corner guys, 1.5 m-inset &Oslash;50&times;1.6 wall soldier poles on closed sides, and over-canopy 6000 daN safety storm belts.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_en13782_tentbook_blueprint.png" width="100%" alt="Automated EN 13782 Tentbook multi-view blueprint with Top View, Front/Side Elevations, hardware specification block, and plot dimensions">
+      <br><br>
+      <strong>EN 13782 Structural Tentbook &amp; Multi-View Blueprint</strong><br>
+      Generates complete EN 13782 verification dossiers (HTML + vector SVG + PDF + JSON) with Top/Front/Side elevations, 5-terrain-category evacuation wind table, C<sub>p</sub> = &minus;0.70 / &minus;1.30 combinations, 10 Eurocode Alu/Wood/Membrane/Guy Unity Checks, EN 13782 Table 5 stake &amp; ballast matrices, and 3D node reaction schedules.
+    </td>
+  </tr>
 </table>
 
 ---
