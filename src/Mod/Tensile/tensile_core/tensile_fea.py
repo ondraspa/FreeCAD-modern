@@ -1143,13 +1143,13 @@ def _apply_fea_result_to_study(study, mesh: TensileMesh, fea_res: TensileFeaResu
                         # Blue (low) -> Cyan -> Green -> Yellow -> Red (high)
                         if u < 0.35:
                             t = u / 0.35
-                            face_colors.append((0.12, 0.45 + 0.40 * t, 0.90 - 0.20 * t, 0.0))
+                            face_colors.append((0.12, 0.45 + 0.40 * t, 0.90 - 0.20 * t, 1.0))
                         elif u < 0.70:
                             t = (u - 0.35) / 0.35
-                            face_colors.append((0.12 + 0.80 * t, 0.85, 0.70 - 0.55 * t, 0.0))
+                            face_colors.append((0.12 + 0.80 * t, 0.85, 0.70 - 0.55 * t, 1.0))
                         else:
                             t = (u - 0.70) / 0.30
-                            face_colors.append((0.95, 0.85 - 0.65 * t, 0.15, 0.0))
+                            face_colors.append((0.95, 0.85 - 0.65 * t, 0.15, 1.0))
                 if len(face_colors) == len(shell_obj.Shape.Faces):
                     surf_obj = study.Document.getObject(f"{study.Name}_MembraneSurface")
                     if surf_obj is not None and surf_obj.ViewObject is not None:
@@ -1158,6 +1158,7 @@ def _apply_fea_result_to_study(study, mesh: TensileMesh, fea_res: TensileFeaResu
                     show_mesh_edges = bool(getattr(study, "ShowCalculationMesh", False))
                     shell_obj.ViewObject.DisplayMode = "Flat Lines" if show_mesh_edges else "Shaded"
                     shell_obj.ViewObject.DiffuseColor = face_colors
+                    shell_obj.ViewObject.Transparency = 0
         except Exception:
             pass
 

@@ -7,4 +7,5 @@ from tensile_test.test_tensile_fea import TestTensileFea  # noqa: F401
 from tensile_test.test_tensile_patterning import TestTensilePatterning  # noqa: F401
 from tensile_test.test_wind_rigging_compliance import TestWindRiggingCompliance  # noqa: F401
 from tensile_test.test_stretch_tent import TestStretchTentWorkspace  # noqa: F401
+from tensile_test.test_stretch_knitted_physics import TestStretchKnittedPhysics  # noqa: F401
 from tensile_test.test_parametric_surface import TestParametricMembraneSurface  # noqa: F401

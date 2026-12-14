@@ -644,9 +644,10 @@ def apply_membrane_display_state(
                 for tri in mesh.triangles:
                     k_tri = float(np.mean(k_arr[tri]))
                     r, g, b = _color_from_curvature(k_tri)
-                    face_colors.append((r, g, b, 0.0))
+                    face_colors.append((r, g, b, 1.0))
                 if len(face_colors) == len(shell_obj.Shape.Faces):
                     shell_obj.ViewObject.DiffuseColor = face_colors
+                    shell_obj.ViewObject.Transparency = 0
         else:
             if smooth and not show_calc_mesh and surf_obj is not None and surf_obj.ViewObject is not None:
                 surf_obj.ViewObject.Visibility = True

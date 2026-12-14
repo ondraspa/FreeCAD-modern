@@ -319,10 +319,24 @@ flowchart LR
       Slice geodesic, planar, or radial seams, flatten doubly-curved panels with LSCM/ARAP isometry, apply biaxial warp/weft fabric compensation, add weld allowances, cable pockets, alignment V-notches &amp; corner patches, preview roll waste, and export layered 1:1 <strong>DXF + SVG + Hardware Cut List CSV</strong>.
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/tensile_stretch_tent_studio.png" width="100%" alt="Freeform Stretch Tent Design Workspace with 2D pole planner and elastomeric form-finding">
+      <img src="docs/images/tensile_stretch_tent_studio.png" width="100%" alt="Freeform Stretch Tent Design Workspace with 2D pole planner and knitted stretch form-finding">
       <br><br>
       <strong>Freeform Stretch Tent Design Studio</strong><br>
-      Interactive 2D King (250 mm mushroom) &amp; Queen (150 mm dome) push-up pole planner, adjusted large-strain elastomeric form-finding with strain-limit &amp; ponding checks, modular aluminum/timber pole section decomposition, perimeter side styles (<em>Up / Arch / Down / Sidewall</em>), twin waterproof gutters, and full stretch rigging BOM.
+      Interactive 2D King (250 mm mushroom) &amp; Queen (150 mm dome) push-up pole planner, <strong>semi-elastic 4-way &amp; 2-way knitted fabric</strong> J-curve physics (~18–22% soft shaping into 15–25× stiff knit lock-up), 3-stage rigging sequence (<em>Staked → Poles Up → Ratchet Locked</em>), modular aluminum/timber pole decomposition, perimeter styles, twin gutters &amp; rigging BOM.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_stretch_pole_slip.png" width="100%" alt="Too-close center poles triggering 5 m spacing warning, low fabric overflow, and inward pole slip vectors">
+      <br><br>
+      <strong>Knitted Lock-Up Map, 360° Pole Overflow &amp; Slip Vectors</strong><br>
+      Enforces field rigging spacing (&ge;&nbsp;5.0&nbsp;m between poles &amp; outer borders, ~3.5&nbsp;m @ 5&nbsp;m edge &rarr; 5.0&nbsp;m @ 7.5&nbsp;m), detects low-overflow mushroom caps that slide/lean into each other with 2D/3D slip arrows, checks nonlinear wind-gust pole unload, and runs coupled priority-flood rainwater ponding FSI.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_stretch_rough_terrain.png" width="100%" alt="15x20m stretch tent rigged on sloped rough undulating terrain with 3D trees, retaining wall, and boulders">
+      <br><br>
+      <strong>Non-Flat Sloped Terrain, Trees, Walls &amp; Obstacles</strong><br>
+      Rig stretch tents on sloped hillsides, terraced patios, or undulating rough ground with 3D terrain-following pole baseplates and ground pegs, unilateral canopy draping over retaining walls &amp; boulders, and automated tree trunk/branch clearance checks.
     </td>
   </tr>
 </table>

@@ -15,6 +15,11 @@ import FreeCADGui
 from PySide import QtCore, QtGui, QtWidgets
 
 from tensile_core.cad_builder import get_active_tensile_study, set_calculation_mesh_visibility
+from tensile_core.stretch_physics import (
+    SITE_TERRAIN_MODES,
+    SiteObstacleSpec,
+    SiteTerrainConfig,
+)
 from tensile_core.stretch_tent import (
     STRETCH_ANCHOR_SYSTEMS,
     STRETCH_FABRIC_COLORS,
@@ -25,6 +30,7 @@ from tensile_core.stretch_tent import (
     StretchFormFindingResult,
     StretchPoleSpec,
     StretchTentConfig,
+    _apply_stretch_viewport_colors,
     build_stretch_tent_scene,
     create_stretch_preset_config,
     solve_stretch_form_finding,
@@ -53,7 +59,7 @@ def _ws_qss() -> str:
 # ---------------------------------------------------------------------------
 
 class StretchPlanCanvas(QtWidgets.QWidget):
-    """Interactive 2D top-down stretch tent plan showing footprint, guy plot, sides & clickable poles."""
+    """Interactive 2D top-down stretch tent plan showing footprint, guy plot, obstacles, spacing & pole slip vectors."""
 
     poleSelected = QtCore.Signal(int)
     poleAdded = QtCore.Signal(float, float)
@@ -146,7 +152,7 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         sc, cx, cy = self._transform_params()
         w, l = cfg.width_m, cfg.length_m
 
-        # 1. Required Site Plot rectangle (dashed amber)
+        # 1. Required Site Plot rectangle (dashed slate)
         pw = self._result.plot_width_m if self._result else (w + 2.0 * cfg.guy_offset_m)
         pl = self._result.plot_length_m if self._result else (l + 2.0 * cfg.guy_offset_m)
         p_tl = self._world_to_px(-0.5 * pw, 0.5 * pl)
@@ -174,6 +180,45 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         painter.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), 2.0))
         painter.drawPolygon(poly)
 
+        # 2b. Site Obstacles (Trees, Walls, Boulders)
+        font_sm = painter.font()
+        font_sm.setPointSize(7)
+        font_sm.setBold(True)
+        painter.setFont(font_sm)
+        for ob in (cfg.obstacles or []):
+            op = self._world_to_px(ob.x_m, ob.y_m)
+            if ob.kind == "tree":
+                cr_px = max(8.0, ob.width_m * sc)
+                tr_px = max(3.5, ob.radius_m * sc)
+                painter.setBrush(QtGui.QColor(34, 197, 94, 75))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#22c55e"), 1.2, QtCore.Qt.DashLine))
+                painter.drawEllipse(op, cr_px, cr_px)
+                painter.setBrush(QtGui.QColor("#92400e"))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#fef3c7"), 1.0))
+                painter.drawEllipse(op, tr_px, tr_px)
+                painter.setPen(QtGui.QColor("#86efac"))
+                painter.drawText(QtCore.QRectF(op.x() - 28, op.y() - cr_px - 12, 56, 12), QtCore.Qt.AlignCenter, ob.obs_id)
+            elif ob.kind == "wall":
+                if ob.wall_axis == "y":
+                    wx_px = max(5.0, ob.width_m * sc)
+                    wy_px = max(12.0, 2.0 * ob.radius_m * sc)
+                else:
+                    wx_px = max(12.0, 2.0 * ob.radius_m * sc)
+                    wy_px = max(5.0, ob.width_m * sc)
+                wrect = QtCore.QRectF(op.x() - 0.5 * wx_px, op.y() - 0.5 * wy_px, wx_px, wy_px)
+                painter.setBrush(QtGui.QColor(214, 211, 209, 175))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#f5f5f4"), 1.4))
+                painter.drawRect(wrect)
+                painter.setPen(QtGui.QColor("#e7e5e4"))
+                painter.drawText(QtCore.QRectF(op.x() - 28, wrect.top() - 12, 56, 12), QtCore.Qt.AlignCenter, ob.obs_id)
+            elif ob.kind == "boulder":
+                br_px = max(5.5, ob.radius_m * sc)
+                painter.setBrush(QtGui.QColor(148, 163, 184, 170))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#cbd5e1"), 1.2))
+                painter.drawEllipse(op, br_px, br_px)
+                painter.setPen(QtGui.QColor("#e2e8f0"))
+                painter.drawText(QtCore.QRectF(op.x() - 24, op.y() - br_px - 12, 48, 12), QtCore.Qt.AlignCenter, ob.obs_id)
+
         # 3. Joining Gutter highlight on Twin Joined tents
         if cfg.shape == "joined_twin":
             g0 = self._world_to_px(0.0, -0.5 * l)
@@ -200,10 +245,6 @@ class StretchPlanCanvas(QtWidgets.QWidget):
             "down": "#fb7185",
             "sidewall": "#a78bfa",
         }
-        font_sm = painter.font()
-        font_sm.setPointSize(7)
-        font_sm.setBold(True)
-        painter.setFont(font_sm)
         if cfg.shape != "octa":
             for sname, wx, wy in (
                 ("north", 0.0, 0.5 * l + 0.55),
@@ -217,30 +258,88 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                 lbl = f"{sname[0].upper()}:{m.upper()}"
                 painter.drawText(QtCore.QRectF(pt.x() - 36, pt.y() - 8, 72, 16), QtCore.Qt.AlignCenter, lbl)
 
-        # 6. Internal King (250mm gold) & Queen (150mm amber) Push-Up Poles
+        # 5b. 5.0 m Minimum Spacing Violation Connectors between too-close center poles!
+        for i in range(len(cfg.poles)):
+            for j in range(i + 1, len(cfg.poles)):
+                pi, pj = cfg.poles[i], cfg.poles[j]
+                d_ij = math.hypot(pi.x_m - pj.x_m, pi.y_m - pj.y_m)
+                if d_ij < 4.95:
+                    p1 = self._world_to_px(pi.x_m, pi.y_m)
+                    p2 = self._world_to_px(pj.x_m, pj.y_m)
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#f43f5e"), 2.0, QtCore.Qt.DashLine))
+                    painter.drawLine(p1, p2)
+                    mid = QtCore.QPointF(0.5 * (p1.x() + p2.x()), 0.5 * (p1.y() + p2.y()) - 10.0)
+                    painter.setPen(QtGui.QColor("#fda4af"))
+                    painter.drawText(QtCore.QRectF(mid.x() - 38, mid.y() - 7, 76, 14), QtCore.Qt.AlignCenter, f"{d_ij:.1f}m < 5m!")
+
+        # 6. Internal King (250mm gold) & Queen (150mm amber) Push-Up Poles + Live Slip Vectors
+        pole_stab = self._result.pole_stability if self._result is not None else {}
         for i, p in enumerate(cfg.poles):
             pp = self._world_to_px(p.x_m, p.y_m)
             rad = 9.0 if p.role == "king" else 6.8
-            col = QtGui.QColor("#facc15") if p.role == "king" else QtGui.QColor("#fb923c")
+            ps = pole_stab.get(p.pole_id)
+            is_slip = ps is not None and ps.status == "SLIP RISK"
+            is_marg = ps is not None and ps.status == "MARGINAL"
+
+            # Draw subtle 5.0 m clearance warning ring when pole violates spacing rule
+            if ps is not None and (not ps.spacing_ok):
+                r_warn = 2.5 * sc
+                painter.setBrush(QtGui.QColor(244, 63, 94, 24))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#fb7185"), 1.1, QtCore.Qt.DotLine))
+                painter.drawEllipse(pp, r_warn, r_warn)
+
+            # Draw bold crimson 2D slip vector arrow when pole leans/slips!
+            if ps is not None and math.hypot(ps.slip_vec_xy_m[0], ps.slip_vec_xy_m[1]) > 0.04:
+                sdx, sdy = ps.slip_vec_xy_m
+                mag = math.hypot(sdx, sdy)
+                ux, uy = sdx / mag, sdy / mag
+                arrow_len_m = min(2.4, max(1.1, mag * 2.0))
+                tip = self._world_to_px(p.x_m + ux * arrow_len_m, p.y_m + uy * arrow_len_m)
+                painter.setPen(QtGui.QPen(QtGui.QColor("#ff2d55"), 2.8))
+                painter.drawLine(pp, tip)
+                # Arrowhead wings in pixel space
+                ang_px = math.atan2(tip.y() - pp.y(), tip.x() - pp.x())
+                ah = 8.5
+                w1 = QtCore.QPointF(tip.x() - ah * math.cos(ang_px - 0.5), tip.y() - ah * math.sin(ang_px - 0.5))
+                w2 = QtCore.QPointF(tip.x() - ah * math.cos(ang_px + 0.5), tip.y() - ah * math.sin(ang_px + 0.5))
+                painter.setBrush(QtGui.QColor("#ff2d55"))
+                painter.drawPolygon(QtGui.QPolygonF([tip, w1, w2]))
+
+            if is_slip:
+                col = QtGui.QColor("#ef4444")
+            elif is_marg:
+                col = QtGui.QColor("#f59e0b")
+            else:
+                col = QtGui.QColor("#facc15") if p.role == "king" else QtGui.QColor("#fb923c")
+
             if i == self._selected_idx:
                 painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 2.4))
             else:
                 painter.setPen(QtGui.QPen(QtGui.QColor("#0f172a"), 1.4))
             painter.setBrush(col)
             painter.drawEllipse(pp, rad, rad)
-            painter.setPen(QtGui.QColor("#f8fafc"))
+            painter.setPen(QtGui.QColor("#fecdd3") if is_slip else QtGui.QColor("#f8fafc"))
+            tag = f"{p.pole_id} {p.height_m:.1f}m" + (" SLIP!" if is_slip else "")
+            # Stagger label above/below when two poles are placed very close together
+            lbl_y = (pp.y() - rad - 14) if (is_slip and i % 2 == 1) else (pp.y() + rad + 2)
             painter.drawText(
-                QtCore.QRectF(pp.x() - 32, pp.y() + rad + 1, 64, 13),
+                QtCore.QRectF(pp.x() - 42, lbl_y, 84, 13),
                 QtCore.Qt.AlignCenter,
-                f"{p.pole_id} {p.height_m:.1f}m",
+                tag,
             )
 
-        # 7. Legend & Mode Header
+        # 7. Legend, Terrain Badge & Mode Header
         painter.setPen(QtGui.QColor("#cbd5e1"))
         mode_txt = "CLICK INSIDE TENT TO ADD POLE" if self._add_mode else f"Plot: {pw:.1f} × {pl:.1f} m  |  Click pole to edit"
-        painter.drawText(8, 15, mode_txt)
+        painter.drawText(8, 14, mode_txt)
+        if cfg.terrain is not None and cfg.terrain.mode != "flat":
+            t_badge = f"Site: {cfg.terrain.mode.replace('_', ' ').upper()}"
+            if abs(cfg.terrain.slope_x_pct) > 0.1 or abs(cfg.terrain.slope_y_pct) > 0.1:
+                t_badge += f" ({cfg.terrain.slope_x_pct:+.0f}% X / {cfg.terrain.slope_y_pct:+.0f}% Y)"
+            painter.setPen(QtGui.QColor("#86efac"))
+            painter.drawText(8, 26, t_badge)
         painter.setPen(QtGui.QColor("#facc15"))
-        painter.drawText(8, self.height() - 6, "● King (250mm)   ● Queen (150mm)   --- Site Plot")
+        painter.drawText(8, self.height() - 6, "● King  ● Queen  ● Red=Slip Risk (→Vector)  --- 5m Rule")
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +353,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         super().__init__(parent or FreeCADGui.getMainWindow())
         self.setObjectName("TensileStretchWorkspaceDialog")
         self.setWindowTitle("Freeform Stretch Tent Design Workspace")
-        self.setMinimumSize(760, 585)
+        self.setMinimumSize(750, 580)
+        self.resize(780, 595)
         self.setStyleSheet(_ws_qss())
 
         self._doc = FreeCAD.ActiveDocument or FreeCAD.newDocument("StretchTentProject")
@@ -275,7 +375,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
                 return StretchTentConfig.from_dict(json.loads(self._study.StretchConfigJSON))
             except Exception:
                 pass
-        return create_stretch_preset_config("modular_medium_10_5x15", rigging_style="corners_down")
+        return create_stretch_preset_config("classic_15x20", rigging_style="corners_down")
 
     def _build_ui(self):
         root = QtWidgets.QVBoxLayout(self)
@@ -284,31 +384,32 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         hdr = QtWidgets.QLabel(
             "<b>Freeform Stretch Tent Design Workspace</b> "
-            "<span style='color:#94a3b8'>— Adjusted Elastomeric Large-Strain Form-Finding (Mushroom-Dome Contact) &amp; Complete Rigging Kit</span>"
+            "<span style='color:#94a3b8'>— Knitted Lock-Up Physics (~20% Jam), Pole Slip, Wind Gust &amp; Site Terrain</span>"
         )
         hdr.setWordWrap(True)
         root.addWidget(hdr)
 
         split = QtWidgets.QHBoxLayout()
-        split.setSpacing(10)
+        split.setSpacing(8)
 
         # ---- LEFT COLUMN: Live 2D Pole Plan Canvas + Engineering KPI Summary ----
         left_col = QtWidgets.QVBoxLayout()
         left_col.setSpacing(6)
 
-        plan_box = QtWidgets.QGroupBox("Interactive 2D Pole && Perimeter Plan")
+        plan_box = QtWidgets.QGroupBox("Interactive 2D Pole, Spacing (≥5m) && Site Plan")
         pl = QtWidgets.QVBoxLayout(plan_box)
         pl.setContentsMargins(6, 8, 6, 6)
         self.canvas = StretchPlanCanvas()
+        self.canvas.setMinimumSize(250, 235)
         self.canvas.poleSelected.connect(self._on_canvas_pole_selected)
         self.canvas.poleAdded.connect(self._on_canvas_pole_added)
         pl.addWidget(self.canvas, 1)
 
         plan_btns = QtWidgets.QHBoxLayout()
-        self.add_mode_btn = QtWidgets.QPushButton("+ Click Plan to Add Pole")
+        self.add_mode_btn = QtWidgets.QPushButton("+ Add Pole")
         self.add_mode_btn.setCheckable(True)
         self.add_mode_btn.toggled.connect(self.canvas.set_add_mode)
-        self.del_pole_btn = QtWidgets.QPushButton("Delete Selected Pole")
+        self.del_pole_btn = QtWidgets.QPushButton("Delete Pole")
         self.del_pole_btn.clicked.connect(self._delete_selected_pole)
         plan_btns.addWidget(self.add_mode_btn)
         plan_btns.addWidget(self.del_pole_btn)
@@ -317,15 +418,15 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         self.kpi_card = QtWidgets.QLabel()
         self.kpi_card.setWordWrap(True)
-        self.kpi_card.setMinimumHeight(112)
+        self.kpi_card.setMinimumHeight(124)
         self.kpi_card.setStyleSheet(
-            "background:#0f172a;color:#f8fafc;padding:8px 10px;border-radius:6px;font-size:11.5px;"
+            "background:#0f172a;color:#f8fafc;padding:7px 9px;border-radius:6px;font-size:11px;"
         )
         left_col.addWidget(self.kpi_card)
         split.addLayout(left_col, 4)
 
-        # ---- RIGHT COLUMN: 3 Clean Tabs (Shape/Style, Rigging/Poles, Checks/Wind) ----
-        tabs = QtWidgets.QTabWidget()
+        # ---- RIGHT COLUMN: 4 Clean Tabs (Shape/Style, Rigging Kit, Pole & Wind Checks, Site & Physics) ----
+        self.tabs = QtWidgets.QTabWidget()
 
         # TAB 1: Shape, Fabric & Rigging Style
         t1 = QtWidgets.QWidget()
@@ -334,7 +435,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         self.preset_combo = QtWidgets.QComboBox()
         self.preset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.preset_combo.setMinimumContentsLength(22)
+        self.preset_combo.setMinimumContentsLength(14)
         for pid, pinfo in STRETCH_PRESETS.items():
             self.preset_combo.addItem(pinfo["name"], pid)
         self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
@@ -361,7 +462,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         self.style_combo = QtWidgets.QComboBox()
         self.style_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.style_combo.setMinimumContentsLength(22)
+        self.style_combo.setMinimumContentsLength(14)
         for sid, (slbl, _) in STRETCH_RIGGING_STYLES.items():
             self.style_combo.addItem(slbl, sid)
         self.style_combo.currentIndexChanged.connect(self._on_rigging_style_changed)
@@ -369,7 +470,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         # Per-side override dropdowns (clean 2x2 grid so full labels always show!)
         side_grid = QtWidgets.QGridLayout()
-        side_grid.setHorizontalSpacing(8)
+        side_grid.setHorizontalSpacing(6)
         side_grid.setVerticalSpacing(4)
         self.side_combos = {}
         for idx_s, (sname, short) in enumerate((("north", "North"), ("south", "South"), ("east", "East"), ("west", "West"))):
@@ -385,41 +486,51 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         self.fabric_combo = QtWidgets.QComboBox()
         self.fabric_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.fabric_combo.setMinimumContentsLength(22)
-        self.fabric_combo.addItem("Elastomeric V3 2-Way FR 720 g/m² (Rental)", "stretch_v3_720")
-        self.fabric_combo.addItem("Elastomeric M2Pro Heavy FR 730 g/m² (Semi-Perm)", "stretch_m2pro_730")
-        self.fabric_combo.addItem("Elastomeric Light 4-Way FR 560 g/m² (Event)", "stretch_light_560")
+        self.fabric_combo.setMinimumContentsLength(14)
+        self.fabric_combo.addItem("Knitted 4-Way FR 720 g/m² (~20% Lock-Up)", "stretch_v3_720")
+        self.fabric_combo.addItem("Knitted 4-Way Heavy 730 g/m² (~18% Lock-Up)", "stretch_m2pro_730")
+        self.fabric_combo.addItem("Knitted 4-Way Light 560 g/m² (~22% Lock-Up)", "stretch_light_560")
+        self.fabric_combo.addItem("Knitted 2-Way Aniso 740 g/m² (14%/22%)", "stretch_2way_740")
         f1.addRow("Fabric:", self.fabric_combo)
 
         col_row = QtWidgets.QHBoxLayout()
         self.color_combo = QtWidgets.QComboBox()
+        self.color_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.color_combo.setMinimumContentsLength(10)
         for cid, (cname, _rgb) in STRETCH_FABRIC_COLORS.items():
             self.color_combo.addItem(cname, cid)
         self.view_mode_combo = QtWidgets.QComboBox()
-        self.view_mode_combo.addItem("Fabric Shade", "fabric")
-        self.view_mode_combo.addItem("Stretch Strain % Map", "stretch_strain")
-        self.view_mode_combo.currentIndexChanged.connect(self._on_side_override_changed)
+        self.view_mode_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.view_mode_combo.setMinimumContentsLength(12)
+        self.view_mode_combo.addItem("Fabric Shade (NURBS)", "fabric")
+        self.view_mode_combo.addItem("Knit Lock-Up Heatmap", "knit_lockup")
+        self.view_mode_combo.addItem("Biaxial Strain % Map", "stretch_strain")
+        self.view_mode_combo.addItem("Rain Ponding Basins", "rain_ponding")
+        self.view_mode_combo.currentIndexChanged.connect(self._on_view_mode_changed)
         col_row.addWidget(self.color_combo, 1)
         col_row.addWidget(self.view_mode_combo, 1)
-        f1.addRow("Color:", col_row)
+        f1.addRow("View:", col_row)
 
         opts_row = QtWidgets.QHBoxLayout()
         self.prestretch_spin = QtWidgets.QDoubleSpinBox()
-        self.prestretch_spin.setRange(1.0, 10.0)
-        self.prestretch_spin.setValue(3.5)
-        self.prestretch_spin.setSingleStep(0.5)
+        self.prestretch_spin.setRange(1.0, 22.0)
+        self.prestretch_spin.setValue(12.0)
+        self.prestretch_spin.setSingleStep(1.0)
         self.prestretch_spin.setSuffix(" %")
-        self.catenary_chk = QtWidgets.QCheckBox("Catenary Boundary Rope")
+        self.prestretch_spin.setToolTip(
+            "Perimeter ratchet tension stretch driving knitted fabric into its ~18-22% stitch lock-up zone"
+        )
+        self.catenary_chk = QtWidgets.QCheckBox("Catenary Edge Rope")
         opts_row.addWidget(self.prestretch_spin)
         opts_row.addWidget(self.catenary_chk)
-        f1.addRow("Stretch:", opts_row)
+        f1.addRow("Ratchet:", opts_row)
 
         self.show_calc_mesh_chk = QtWidgets.QCheckBox("Show Calculation Mesh (FEA / Form-Finding)")
         self.show_calc_mesh_chk.setChecked(False)
         self.show_calc_mesh_chk.toggled.connect(self._on_toggle_calc_mesh)
         f1.addRow("Surface:", self.show_calc_mesh_chk)
 
-        tabs.addTab(t1, "1. Shape && Style")
+        self.tabs.addTab(t1, "1. Shape")
 
         # TAB 2: Poles & Stretch Rigging Hardware
         t2 = QtWidgets.QWidget()
@@ -430,26 +541,26 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         rig_form.setVerticalSpacing(5)
         self.pole_sys_combo = QtWidgets.QComboBox()
         self.pole_sys_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.pole_sys_combo.setMinimumContentsLength(22)
+        self.pole_sys_combo.setMinimumContentsLength(14)
         for ps_id, ps_info in STRETCH_POLE_SYSTEMS.items():
             self.pole_sys_combo.addItem(ps_info["name"], ps_id)
         rig_form.addRow("Pole Set:", self.pole_sys_combo)
 
         self.anchor_sys_combo = QtWidgets.QComboBox()
         self.anchor_sys_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.anchor_sys_combo.setMinimumContentsLength(22)
+        self.anchor_sys_combo.setMinimumContentsLength(14)
         for as_id, as_info in STRETCH_ANCHOR_SYSTEMS.items():
             self.anchor_sys_combo.addItem(as_info["name"], as_id)
         rig_form.addRow("Anchors:", self.anchor_sys_combo)
 
         self.guy_sys_combo = QtWidgets.QComboBox()
         self.guy_sys_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.guy_sys_combo.setMinimumContentsLength(22)
+        self.guy_sys_combo.setMinimumContentsLength(14)
         for gs_id, gs_info in STRETCH_GUY_SYSTEMS.items():
             self.guy_sys_combo.addItem(gs_info["name"], gs_id)
         rig_form.addRow("Guy Lines:", self.guy_sys_combo)
 
-        self.storm_chk = QtWidgets.QCheckBox("Include Over-Canopy Storm Belt Set (18 m Ratchet)")
+        self.storm_chk = QtWidgets.QCheckBox("Include Over-Canopy Storm Belt Set (18 m)")
         rig_form.addRow("Storm Kit:", self.storm_chk)
         l2.addLayout(rig_form)
 
@@ -459,9 +570,11 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         pe_v.setSpacing(4)
         pe_r1 = QtWidgets.QHBoxLayout()
         self.p_role_combo = QtWidgets.QComboBox()
+        self.p_role_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.p_role_combo.setMinimumContentsLength(14)
         self.p_role_combo.addItem("King Pole (250 mm Alu Mushroom)", "king")
         self.p_role_combo.addItem("Queen Pole (150 mm Rubber Dome)", "queen")
-        btn_apply_pole = QtWidgets.QPushButton("Apply Pole Edit")
+        btn_apply_pole = QtWidgets.QPushButton("Apply Edit")
         btn_apply_pole.clicked.connect(self._apply_selected_pole_edit)
         pe_r1.addWidget(self.p_role_combo, 1)
         pe_r1.addWidget(btn_apply_pole)
@@ -471,18 +584,18 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.p_x_spin = QtWidgets.QDoubleSpinBox()
         self.p_x_spin.setRange(-20.0, 20.0)
         self.p_x_spin.setSingleStep(0.25)
-        self.p_x_spin.setPrefix("X: ")
-        self.p_x_spin.setSuffix(" m")
+        self.p_x_spin.setPrefix("X:")
+        self.p_x_spin.setSuffix("m")
         self.p_y_spin = QtWidgets.QDoubleSpinBox()
         self.p_y_spin.setRange(-20.0, 20.0)
         self.p_y_spin.setSingleStep(0.25)
-        self.p_y_spin.setPrefix("Y: ")
-        self.p_y_spin.setSuffix(" m")
+        self.p_y_spin.setPrefix("Y:")
+        self.p_y_spin.setSuffix("m")
         self.p_h_spin = QtWidgets.QDoubleSpinBox()
         self.p_h_spin.setRange(2.4, 6.2)
         self.p_h_spin.setSingleStep(0.1)
-        self.p_h_spin.setPrefix("H: ")
-        self.p_h_spin.setSuffix(" m")
+        self.p_h_spin.setPrefix("H:")
+        self.p_h_spin.setSuffix("m")
         pe_r2.addWidget(self.p_x_spin)
         pe_r2.addWidget(self.p_y_spin)
         pe_r2.addWidget(self.p_h_spin)
@@ -491,7 +604,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         # Stretch Rigging BOM Table
         self.bom_table = QtWidgets.QTableWidget(0, 4)
-        self.bom_table.setHorizontalHeaderLabels(["Rigging Component", "Qty", "WLL (kN)", "Mass (kg)"])
+        self.bom_table.setHorizontalHeaderLabels(["Rigging Component", "Qty", "WLL", "kg"])
         bh = self.bom_table.horizontalHeader()
         bh.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         bh.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
@@ -501,25 +614,32 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.bom_table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.bom_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         l2.addWidget(self.bom_table, 1)
-        tabs.addTab(t2, "2. Rigging Kit")
+        self.tabs.addTab(t2, "2. Rigging")
 
-        # TAB 3: Adjusted Stretch Checks & Engineering Handoff
+        # TAB 3: Pole Overflow / Slip, Wind Gust & Rain Ponding Checks
         t3 = QtWidgets.QWidget()
         l3 = QtWidgets.QVBoxLayout(t3)
         l3.setSpacing(6)
 
         self.pole_table = QtWidgets.QTableWidget(0, 5)
-        self.pole_table.setHorizontalHeaderLabels(["Pole", "Role", "Height", "Load / FoS", "Modular Pack"])
+        self.pole_table.setHorizontalHeaderLabels(["Pole", "Dist/Edge", "Ovfl/Slip", "Load/Gust", "Status"])
         ph = self.pole_table.horizontalHeader()
         ph.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         ph.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
-        ph.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
+        ph.setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
         ph.setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
-        ph.setSectionResizeMode(4, QtWidgets.QHeaderView.Stretch)
+        ph.setSectionResizeMode(4, QtWidgets.QHeaderView.ResizeToContents)
         self.pole_table.verticalHeader().setVisible(False)
         self.pole_table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.pole_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         l3.addWidget(self.pole_table, 1)
+
+        self.physics_summary_lbl = QtWidgets.QLabel()
+        self.physics_summary_lbl.setWordWrap(True)
+        self.physics_summary_lbl.setStyleSheet(
+            "background:#0f172a;color:#e2e8f0;padding:7px 9px;border-radius:6px;font-size:10.8px;"
+        )
+        l3.addWidget(self.physics_summary_lbl)
 
         handoff_box = QtWidgets.QGroupBox("Wind / FEA && Normative Compliance (EU / CZ / ES)")
         hl = QtWidgets.QHBoxLayout(handoff_box)
@@ -533,14 +653,125 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         hl.addWidget(btn_fea)
         hl.addWidget(btn_rep)
         l3.addWidget(handoff_box)
-        tabs.addTab(t3, "3. Pole Checks")
+        self.tabs.addTab(t3, "3. Poles && Wind")
 
-        split.addWidget(tabs, 6)
+        # TAB 4: Non-Flat Site Terrain, Obstacles, Rigging Sequence & Physics Controls
+        t4 = QtWidgets.QWidget()
+        l4 = QtWidgets.QVBoxLayout(t4)
+        l4.setSpacing(6)
+
+        seq_box = QtWidgets.QGroupBox("3-Stage Rigging Sequence")
+        seq_f = QtWidgets.QFormLayout(seq_box)
+        seq_f.setVerticalSpacing(4)
+        self.stage_combo = QtWidgets.QComboBox()
+        self.stage_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.stage_combo.setMinimumContentsLength(14)
+        self.stage_combo.addItem("Stage 1: Staked on Ground (Flat Layout)", 1)
+        self.stage_combo.addItem("Stage 2: Poles Lifted (Soft Shaping)", 2)
+        self.stage_combo.addItem("Stage 3: Ratchet Tensioned (Knit Lock-Up)", 3)
+        self.stage_combo.currentIndexChanged.connect(self._on_side_override_changed)
+        seq_f.addRow("Stage:", self.stage_combo)
+        l4.addWidget(seq_box)
+
+        ter_box = QtWidgets.QGroupBox("Non-Flat Site Terrain (Hillside / Terrace / Rough)")
+        ter_f = QtWidgets.QFormLayout(ter_box)
+        ter_f.setVerticalSpacing(4)
+        self.terrain_mode_combo = QtWidgets.QComboBox()
+        self.terrain_mode_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.terrain_mode_combo.setMinimumContentsLength(14)
+        for tkey, tlbl in SITE_TERRAIN_MODES.items():
+            self.terrain_mode_combo.addItem(tlbl, tkey)
+        self.terrain_mode_combo.currentIndexChanged.connect(self._on_terrain_mode_changed)
+        ter_f.addRow("Ground:", self.terrain_mode_combo)
+
+        sl_row = QtWidgets.QHBoxLayout()
+        self.slope_x_spin = QtWidgets.QDoubleSpinBox()
+        self.slope_x_spin.setRange(-20.0, 20.0)
+        self.slope_x_spin.setSingleStep(1.0)
+        self.slope_x_spin.setPrefix("X: ")
+        self.slope_x_spin.setSuffix("%")
+        self.slope_y_spin = QtWidgets.QDoubleSpinBox()
+        self.slope_y_spin.setRange(-20.0, 20.0)
+        self.slope_y_spin.setSingleStep(1.0)
+        self.slope_y_spin.setPrefix("Y: ")
+        self.slope_y_spin.setSuffix("%")
+        sl_row.addWidget(self.slope_x_spin)
+        sl_row.addWidget(self.slope_y_spin)
+        ter_f.addRow("Slope:", sl_row)
+
+        rg_row = QtWidgets.QHBoxLayout()
+        self.step_h_spin = QtWidgets.QDoubleSpinBox()
+        self.step_h_spin.setRange(-2.0, 2.0)
+        self.step_h_spin.setSingleStep(0.2)
+        self.step_h_spin.setPrefix("Step: ")
+        self.step_h_spin.setSuffix("m")
+        self.rough_spin = QtWidgets.QDoubleSpinBox()
+        self.rough_spin.setRange(0.0, 1.2)
+        self.rough_spin.setSingleStep(0.1)
+        self.rough_spin.setPrefix("Rough: ")
+        self.rough_spin.setSuffix("m")
+        rg_row.addWidget(self.step_h_spin)
+        rg_row.addWidget(self.rough_spin)
+        ter_f.addRow("Profile:", rg_row)
+        l4.addWidget(ter_box)
+
+        obs_box = QtWidgets.QGroupBox("Site Obstacles (Trees, Walls && Boulders)")
+        obs_v = QtWidgets.QVBoxLayout(obs_box)
+        obs_v.setSpacing(4)
+        obs_btns = QtWidgets.QHBoxLayout()
+        btn_tree = QtWidgets.QPushButton("+ Tree")
+        btn_tree.clicked.connect(lambda: self._add_quick_obstacle("tree"))
+        btn_wall = QtWidgets.QPushButton("+ Wall")
+        btn_wall.clicked.connect(lambda: self._add_quick_obstacle("wall"))
+        btn_rock = QtWidgets.QPushButton("+ Boulder")
+        btn_rock.clicked.connect(lambda: self._add_quick_obstacle("boulder"))
+        btn_clr_obs = QtWidgets.QPushButton("Clear")
+        btn_clr_obs.clicked.connect(self._clear_obstacles)
+        obs_btns.addWidget(btn_tree)
+        obs_btns.addWidget(btn_wall)
+        obs_btns.addWidget(btn_rock)
+        obs_btns.addWidget(btn_clr_obs)
+        obs_v.addLayout(obs_btns)
+        self.obs_list = QtWidgets.QListWidget()
+        self.obs_list.setMaximumHeight(68)
+        obs_v.addWidget(self.obs_list)
+        l4.addWidget(obs_box)
+
+        phys_box = QtWidgets.QGroupBox("Wind Gust, Pole Lean && Ponding Checks")
+        phys_v = QtWidgets.QVBoxLayout(phys_box)
+        phys_v.setSpacing(4)
+        g_row = QtWidgets.QHBoxLayout()
+        g_row.addWidget(QtWidgets.QLabel("Gust:"))
+        self.gust_spin = QtWidgets.QDoubleSpinBox()
+        self.gust_spin.setRange(40.0, 130.0)
+        self.gust_spin.setSingleStep(5.0)
+        self.gust_spin.setValue(80.0)
+        self.gust_spin.setSuffix(" km/h")
+        g_row.addWidget(self.gust_spin)
+        self.sim_slip_chk = QtWidgets.QCheckBox("Simulate Pole Lean/Slip")
+        self.sim_slip_chk.setChecked(True)
+        g_row.addWidget(self.sim_slip_chk)
+        phys_v.addLayout(g_row)
+
+        chk_row = QtWidgets.QHBoxLayout()
+        self.gust_chk = QtWidgets.QCheckBox("Wind Gust Unload")
+        self.gust_chk.setChecked(True)
+        self.pond_chk = QtWidgets.QCheckBox("Rain Ponding FSI")
+        self.pond_chk.setChecked(True)
+        chk_row.addWidget(self.gust_chk)
+        chk_row.addWidget(self.pond_chk)
+        phys_v.addLayout(chk_row)
+        l4.addWidget(phys_box)
+        l4.addStretch(1)
+
+        self.tabs.addTab(t4, "4. Site && Physics")
+
+        split.addWidget(self.tabs, 6)
         root.addLayout(split, 1)
 
         # ---- BOTTOM ACTION BAR ----
         foot = QtWidgets.QHBoxLayout()
-        self.solve_btn = QtWidgets.QPushButton("Solve Adjusted Stretch Form-Finding && Build 3D Rig")
+        self.solve_btn = QtWidgets.QPushButton("Solve Knitted Stretch Physics && Build 3D Rig")
         self.solve_btn.setStyleSheet("font-weight:bold;padding:8px;")
         self.solve_btn.clicked.connect(lambda: self._solve_and_update_3d(fit_view=True))
         btns = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
@@ -564,6 +795,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             (self.pole_sys_combo, c.pole_system),
             (self.anchor_sys_combo, c.anchor_system),
             (self.guy_sys_combo, c.guy_system),
+            (self.stage_combo, int(c.rigging_stage)),
+            (self.terrain_mode_combo, c.terrain.mode if c.terrain else "flat"),
         ):
             idx = combo.findData(val)
             if idx >= 0:
@@ -574,12 +807,35 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.prestretch_spin.setValue(c.pre_stretch_pct)
         self.catenary_chk.setChecked(c.catenary_boundary_rope)
         self.storm_chk.setChecked(c.include_storm_belts)
+        if c.terrain is not None:
+            self.slope_x_spin.setValue(c.terrain.slope_x_pct)
+            self.slope_y_spin.setValue(c.terrain.slope_y_pct)
+            self.step_h_spin.setValue(c.terrain.step_height_m)
+            self.rough_spin.setValue(c.terrain.roughness_m)
+        self.gust_spin.setValue(c.wind_gust_kmh)
+        self.sim_slip_chk.setChecked(c.simulate_pole_slip)
+        self.gust_chk.setChecked(c.run_wind_gust_check)
+        self.pond_chk.setChecked(c.run_ponding_check)
         for sname, cb in self.side_combos.items():
             idx = cb.findData(c.side_modes.get(sname, "up"))
             if idx >= 0:
                 cb.setCurrentIndex(idx)
         self._sync_selected_pole_fields()
+        self._sync_obstacle_list()
         self._updating = False
+
+    def _sync_obstacle_list(self):
+        self.obs_list.clear()
+        for ob in (self._config.obstacles or []):
+            if ob.kind == "tree":
+                txt = f"{ob.obs_id} (Tree) @ ({ob.x_m:.1f}, {ob.y_m:.1f})m — H={ob.height_m:.1f}m, R={ob.width_m:.1f}m"
+            elif ob.kind == "wall":
+                txt = f"{ob.obs_id} (Wall) @ ({ob.x_m:.1f}, {ob.y_m:.1f})m — L={2*ob.radius_m:.1f}m, H={ob.height_m:.1f}m"
+            else:
+                txt = f"{ob.obs_id} (Rock) @ ({ob.x_m:.1f}, {ob.y_m:.1f})m — R={ob.radius_m:.1f}m, H={ob.height_m:.1f}m"
+            self.obs_list.addItem(txt)
+        if not self._config.obstacles:
+            self.obs_list.addItem("(No site obstacles — use + Tree / + Wall / + Boulder above)")
 
     def _sync_selected_pole_fields(self):
         if not self._config.poles:
@@ -607,6 +863,19 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.pre_stretch_pct = float(self.prestretch_spin.value())
         c.catenary_boundary_rope = self.catenary_chk.isChecked()
         c.include_storm_belts = self.storm_chk.isChecked()
+        c.rigging_stage = int(self.stage_combo.currentData() or 3)
+        c.terrain = SiteTerrainConfig(
+            mode=str(self.terrain_mode_combo.currentData() or "flat"),
+            slope_x_pct=float(self.slope_x_spin.value()),
+            slope_y_pct=float(self.slope_y_spin.value()),
+            step_height_m=float(self.step_h_spin.value()),
+            step_x_m=0.0,
+            roughness_m=float(self.rough_spin.value()),
+        )
+        c.wind_gust_kmh = float(self.gust_spin.value())
+        c.simulate_pole_slip = self.sim_slip_chk.isChecked()
+        c.run_wind_gust_check = self.gust_chk.isChecked()
+        c.run_ponding_check = self.pond_chk.isChecked()
         for sname, cb in self.side_combos.items():
             c.side_modes[sname] = str(cb.currentData())
 
@@ -614,6 +883,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         if self._updating:
             return
         pid = str(self.preset_combo.currentData())
+        old_terrain = self._config.terrain
+        old_obs = list(self._config.obstacles)
         self._config = create_stretch_preset_config(
             preset_id=pid,
             rigging_style=str(self.style_combo.currentData() or "corners_down"),
@@ -622,6 +893,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             fabric_id=str(self.fabric_combo.currentData() or "stretch_v3_720"),
             fabric_color=str(self.color_combo.currentData() or "chino_sand"),
         )
+        self._config.terrain = old_terrain
+        self._config.obstacles = old_obs
         self._selected_pole_idx = 0
         self._sync_ui_from_config()
         self._solve_and_update_3d(fit_view=True)
@@ -641,10 +914,85 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self._updating = False
         self._solve_and_update_3d(fit_view=False)
 
+    def _on_terrain_mode_changed(self):
+        if self._updating:
+            return
+        tmode = str(self.terrain_mode_combo.currentData() or "flat")
+        self._updating = True
+        if tmode == "sloped_hill" and abs(self.slope_x_spin.value()) < 0.5 and abs(self.slope_y_spin.value()) < 0.5:
+            self.slope_x_spin.setValue(9.0)
+            self.slope_y_spin.setValue(4.0)
+        elif tmode == "terraced_patio" and abs(self.step_h_spin.value()) < 0.1:
+            self.step_h_spin.setValue(0.8)
+            self.slope_x_spin.setValue(2.0)
+        elif tmode == "rough_ground" and self.rough_spin.value() < 0.05:
+            self.slope_x_spin.setValue(7.0)
+            self.rough_spin.setValue(0.45)
+        elif tmode == "flat":
+            self.slope_x_spin.setValue(0.0)
+            self.slope_y_spin.setValue(0.0)
+            self.step_h_spin.setValue(0.0)
+            self.rough_spin.setValue(0.0)
+        self._updating = False
+        self._solve_and_update_3d(fit_view=True)
+
+    def _add_quick_obstacle(self, kind: str):
+        n = len(self._config.obstacles) + 1
+        hw = 0.5 * self._config.width_m
+        hl = 0.5 * self._config.length_m
+        if kind == "tree":
+            ob = SiteObstacleSpec(
+                obs_id=f"Tree{n}",
+                kind="tree",
+                x_m=round(-0.48 * hw if n % 2 else 0.55 * hw, 1),
+                y_m=round(0.48 * hl, 1),
+                radius_m=0.32,
+                height_m=5.8,
+                width_m=2.0,
+                crown_base_z_m=2.7,
+            )
+        elif kind == "wall":
+            ob = SiteObstacleSpec(
+                obs_id=f"Wall{n}",
+                kind="wall",
+                x_m=round(0.32 * hw, 1),
+                y_m=round(-0.34 * hl, 1),
+                radius_m=2.8,
+                height_m=2.2,
+                width_m=0.35,
+                wall_axis="x",
+            )
+        else:
+            ob = SiteObstacleSpec(
+                obs_id=f"Rock{n}",
+                kind="boulder",
+                x_m=round(-0.30 * hw, 1),
+                y_m=round(-0.28 * hl, 1),
+                radius_m=1.1,
+                height_m=0.75,
+            )
+        self._config.obstacles.append(ob)
+        self._sync_obstacle_list()
+        self._solve_and_update_3d(fit_view=False)
+
+    def _clear_obstacles(self):
+        self._config.obstacles.clear()
+        self._sync_obstacle_list()
+        self._solve_and_update_3d(fit_view=False)
+
     def _on_side_override_changed(self):
         if self._updating:
             return
         self._solve_and_update_3d(fit_view=False)
+
+    def _on_view_mode_changed(self):
+        if self._updating:
+            return
+        if self._study is not None and self._last_res is not None:
+            mode = str(self.view_mode_combo.currentData() or "fabric")
+            _apply_stretch_viewport_colors(self._study, self._last_res, color_mode=mode)
+        else:
+            self._solve_and_update_3d(fit_view=False)
 
     def _on_canvas_pole_selected(self, idx: int):
         self._selected_pole_idx = idx
@@ -653,7 +1001,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
     def _on_canvas_pole_added(self, wx: float, wy: float):
         n_q = sum(1 for p in self._config.poles if p.role == "queen") + 1
         self._config.poles.append(
-            StretchPoleSpec(f"Q{n_q}", "queen", wx, wy, 3.6, "rubber_dome_150", "rubber_foot")
+            StretchPoleSpec(f"Q{n_q}", "queen", wx, wy, 3.5, "rubber_dome_150", "rubber_foot")
         )
         self._selected_pole_idx = len(self._config.poles) - 1
         self.add_mode_btn.setChecked(False)
@@ -686,10 +1034,9 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         if self._updating or self._study is None:
             return
         set_calculation_mesh_visibility(self._study, checked)
-        if self._last_res is not None and str(self.view_mode_combo.currentData() or "fabric") == "stretch_strain":
-            from tensile_core.stretch_tent import _apply_stretch_viewport_colors
-
-            _apply_stretch_viewport_colors(self._study, self._last_res, color_mode="stretch_strain")
+        if self._last_res is not None:
+            mode = str(self.view_mode_combo.currentData() or "fabric")
+            _apply_stretch_viewport_colors(self._study, self._last_res, color_mode=mode)
 
     def _solve_and_update_3d(self, fit_view: bool = False):
         self._pull_config_from_ui()
@@ -719,23 +1066,44 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.status_lbl.setText(f"Stretch Form-Finding Error: {exc}")
 
     def _populate_metrics(self, res: StretchFormFindingResult, rig):
+        import html as _html
+
         st_col = "#4ade80" if res.stretch_ok else "#fb7185"
-        dr_col = "#fb7185" if res.ff_result.ponding_warning else "#4ade80"
-        dr_txt = "PONDING RISK" if res.ff_result.ponding_warning else "Drainage OK"
-        pk = res.modular_pole_pack
-        pack_str = (
-            f"3m×{pk.get('3.0m', 0)} / 2m×{pk.get('2.0m', 0)} / 1.5m×{pk.get('1.5m', 0)} + {pk.get('connectors', 0)} conn"
-            if self._config.pole_system == "alu_6005_t6"
-            else f"{len(res.pole_checks)} timber poles"
-        )
+        kz = res.knit_zone_summary or {}
+        locked_pct = kz.get("locked_pct", 0.0)
+        slack_pct = kz.get("slack_pct", 0.0)
+
+        slip_col = "#fb7185" if res.any_pole_slip_risk else "#4ade80"
+        slip_txt = "⚠ POLE SLIP / UNLOAD" if res.any_pole_slip_risk else "All Poles LOCKED"
+
+        if res.wind_gust is not None:
+            wg = res.wind_gust
+            wg_col = "#4ade80" if wg.safe else "#fb7185"
+            wg_txt = f"{wg.wind_speed_kmh:.0f}km/h: {wg.max_gust_deflection_mm:.0f}mm ({'OK' if wg.safe else 'UNLOAD!'})"
+        else:
+            wg_col = "#94a3b8"
+            wg_txt = "Off"
+
+        if res.ponding is not None:
+            pr = res.ponding
+            dr_col = "#4ade80" if pr.safe else "#fb7185"
+            dr_txt = f"{pr.pond_volume_liters:.0f}L ({'Drain OK' if pr.safe else 'PONDING!'})"
+        else:
+            dr_col = "#4ade80"
+            dr_txt = "Drain OK"
+
+        stage_lbl = {1: "Stage 1: Staked", 2: "Stage 2: Poles Up", 3: "Stage 3: Ratchet Locked"}.get(res.rigging_stage, "Stage 3")
         self.kpi_card.setText(
-            f"<b style='color:#38bdf8'>{STRETCH_PRESETS.get(self._config.preset_id, {}).get('name', 'Stretch Tent')}</b><br>"
-            f"Peak Stretch=<b style='color:{st_col}'>{res.peak_stretch_pct:.1f}%</b> (lim {res.elastic_limit_pct:.0f}%) | "
-            f"<b style='color:{dr_col}'>{dr_txt}</b><br>"
-            f"Max Pole=<b>{res.max_pole_load_kn:.1f} kN</b> | Peg Pull-Out=<b>{res.max_peg_pullout_kgf:.0f} kgf</b><br>"
-            f"Usable=<b>{res.usable_area_m2:.0f} m²</b> ({res.seated_dinner_pax} din / {res.cocktail_pax} cockt) | "
-            f"Rig=<b>{rig.total_system_mass_kg:.0f} kg</b><br>"
-            f"<span style='color:#94a3b8'>Pole Pack: {pack_str}</span>"
+            f"<b style='color:#38bdf8'>{_html.escape(STRETCH_PRESETS.get(self._config.preset_id, {}).get('name', 'Stretch Tent'))}</b> "
+            f"<span style='color:#94a3b8'>[{stage_lbl}]</span><br>"
+            f"Knit Lock-Up: <b style='color:#facc15'>{locked_pct:.0f}% Locked</b> / "
+            f"<span style='color:#60a5fa'>{slack_pct:.0f}% Slack</span> | "
+            f"Peak=<b style='color:{st_col}'>{res.peak_stretch_pct:.1f}%</b><br>"
+            f"Stability: <b style='color:{slip_col}'>{slip_txt}</b> | "
+            f"Rain: <b style='color:{dr_col}'>{dr_txt}</b><br>"
+            f"Wind Gust: <b style='color:{wg_col}'>{wg_txt}</b> | "
+            f"Peg Pull=<b>{res.max_peg_pullout_kgf:.0f} kgf</b><br>"
+            f"<span style='color:#94a3b8'>Usable {res.usable_area_m2:.0f} m² ({res.seated_dinner_pax} din / {res.cocktail_pax} cockt) | Rig {rig.total_system_mass_kg:.0f} kg</span>"
         )
 
         # Populate Rigging BOM table
@@ -753,18 +1121,59 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.bom_table.setItem(r, 3, m_it)
         self.bom_table.resizeRowsToContents()
 
-        # Populate Pole Structural Check table
+        # Populate Pole Overflow / Slip / Wind Gust Check table
         self.pole_table.setRowCount(len(res.pole_checks))
+        status_colors = {
+            "LOCKED": "#4ade80",
+            "ANCHORED": "#94a3b8",
+            "MARGINAL": "#f59e0b",
+            "SLIP RISK": "#fb7185",
+            "UNLOAD RISK": "#fb7185",
+        }
         for r, pc in enumerate(res.pole_checks):
-            self.pole_table.setItem(r, 0, QtWidgets.QTableWidgetItem(pc.pole_id))
-            self.pole_table.setItem(r, 1, QtWidgets.QTableWidgetItem(pc.role.capitalize()))
-            self.pole_table.setItem(r, 2, QtWidgets.QTableWidgetItem(f"{pc.height_m:.2f} m"))
-            lf_it = QtWidgets.QTableWidgetItem(f"{pc.axial_load_kn:.1f} kN (FoS {pc.buckling_fos:.1f})")
-            lf_it.setForeground(QtGui.QColor("#4ade80" if pc.ok else "#fb7185"))
-            self.pole_table.setItem(r, 3, lf_it)
-            sec_txt = " + ".join(f"{s:g}m" for s in pc.modular_sections)
-            self.pole_table.setItem(r, 4, QtWidgets.QTableWidgetItem(sec_txt))
+            self.pole_table.setItem(r, 0, QtWidgets.QTableWidgetItem(f"{pc.pole_id} ({pc.height_m:.1f}m)"))
+            if pc.role in ("king", "queen"):
+                dist_txt = (
+                    f"{pc.nearest_pole_dist_m:.1f}/{pc.nearest_edge_dist_m:.1f}m"
+                    if pc.nearest_pole_dist_m < 50.0
+                    else f"—/{pc.nearest_edge_dist_m:.1f}m"
+                )
+                ov_txt = f"{pc.min_overflow_deg:.0f}° / {pc.slip_ratio:.2f}×" + (
+                    f" ({pc.predicted_lean_deg:.0f}°)" if pc.predicted_lean_deg > 0.5 else ""
+                )
+                lg_txt = f"{pc.axial_load_kn:.1f}/{pc.wind_gust_load_kn:.1f}kN"
+            else:
+                dist_txt = "Perim."
+                ov_txt = "Pinned Lug"
+                lg_txt = f"{pc.axial_load_kn:.1f}kN (FoS {pc.buckling_fos:.0f})"
+            self.pole_table.setItem(r, 1, QtWidgets.QTableWidgetItem(dist_txt))
+            self.pole_table.setItem(r, 2, QtWidgets.QTableWidgetItem(ov_txt))
+            self.pole_table.setItem(r, 3, QtWidgets.QTableWidgetItem(lg_txt))
+            st_it = QtWidgets.QTableWidgetItem(pc.stability_status)
+            st_it.setForeground(QtGui.QColor(status_colors.get(pc.stability_status, "#e2e8f0")))
+            if pc.warning:
+                st_it.setToolTip(pc.warning)
+            self.pole_table.setItem(r, 4, st_it)
         self.pole_table.resizeRowsToContents()
+
+        # Populate live Wind Gust, Rain Ponding & Obstacle Clearance banner on Tab 3
+        lines = []
+        if res.wind_gust is not None:
+            lines.append(f"<b>Wind Gust:</b> {_html.escape(res.wind_gust.summary)}")
+        if res.ponding is not None:
+            lines.append(f"<b>Rain Ponding:</b> {_html.escape(res.ponding.summary)}")
+        if res.obstacle_warnings:
+            lines.append(
+                f"<span style='color:#fbbf24'><b>Site Alerts:</b> {_html.escape(' | '.join(res.obstacle_warnings))}</span>"
+            )
+        pole_warns = [f"{pc.pole_id}: {pc.warning}" for pc in res.pole_checks if pc.warning]
+        if pole_warns:
+            lines.append(
+                f"<span style='color:#fb7185'><b>Pole Alerts:</b> {_html.escape(' | '.join(pole_warns[:2]))}</span>"
+            )
+        if not lines:
+            lines.append("All knitted lock-up, pole overflow, wind gust, and drainage checks nominal.")
+        self.physics_summary_lbl.setText("<br>".join(lines))
 
     def _run_calculix_fea(self):
         if self._study is None:

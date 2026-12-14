@@ -29,6 +29,27 @@ from .form_finding import FormFindingResult, _compute_curvatures_and_ponding, _m
 from .materials import get_membrane_material, get_pole_material
 from .mesh_model import CableChain, GuyCable, PoleChain, TensileMesh
 from .rigging_library import RiggingAssemblyResult, RiggingBOMItem
+from .stretch_physics import (
+    KNITTED_FABRIC_MODELS,
+    SITE_TERRAIN_MODES,
+    KnittedFabricModel,
+    PoleStabilityAnalysis,
+    SiteObstacleSpec,
+    SiteTerrainConfig,
+    StretchPondingResult,
+    StretchWindGustResult,
+    analyze_pole_wrap_and_slip,
+    build_terrain_and_obstacles_3d,
+    check_obstacle_clearances,
+    classify_knit_lockup_zones,
+    compute_obstacle_contact_floor,
+    compute_water_ponding_depths_m,
+    eval_terrain_z,
+    eval_terrain_z_array,
+    evaluate_knitted_stress_resultants,
+    get_knitted_fabric_model,
+    recommended_max_pole_height_m,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -138,12 +159,12 @@ STRETCH_PRESETS: Dict[str, Dict[str, Any]] = {
         "width_m": 10.0,
         "length_m": 7.5,
         "eave_h_m": 2.3,
-        "king_h_m": 3.8,
+        "king_h_m": 3.5,
         "queen_h_m": 2.9,
         "lug_spacing_m": 0.5,
         "catenary_rope": False,
         "joined_units": 1,
-        "description": "Compact party & terrace stretch tent with 500 mm modular joining lugs.",
+        "description": "Compact party & terrace stretch tent with single center King pole (3.5 m peak).",
     },
     "modular_medium_10_5x15": {
         "name": "Modular Medium (10.5 × 15 m — 156 m²)",
@@ -151,12 +172,25 @@ STRETCH_PRESETS: Dict[str, Dict[str, Any]] = {
         "width_m": 15.0,
         "length_m": 10.5,
         "eave_h_m": 2.5,
-        "king_h_m": 4.7,
-        "queen_h_m": 3.5,
+        "king_h_m": 3.8,
+        "queen_h_m": 3.2,
         "lug_spacing_m": 0.5,
         "catenary_rope": False,
         "joined_units": 1,
-        "description": "Most popular wedding & event stretch tent (78 seated / 104 cocktail).",
+        "description": "Wedding & event stretch tent with two 5.0 m-spaced center King poles (3.8 m peaks).",
+    },
+    "classic_15x20": {
+        "name": "Classic Event (15 × 20 m — 300 m²)",
+        "shape": "rect",
+        "width_m": 20.0,
+        "length_m": 15.0,
+        "eave_h_m": 2.6,
+        "king_h_m": 5.0,
+        "queen_h_m": 3.8,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": False,
+        "joined_units": 1,
+        "description": "Flagship 15×20 m event stretch tent: 5.0 m center King peak, ≥ 5.0 m pole/border spacing.",
     },
     "modular_large_15x21": {
         "name": "Modular Large (15 × 21 m — 312 m²)",
@@ -164,12 +198,12 @@ STRETCH_PRESETS: Dict[str, Dict[str, Any]] = {
         "width_m": 21.0,
         "length_m": 15.0,
         "eave_h_m": 2.6,
-        "king_h_m": 5.3,
+        "king_h_m": 5.0,
         "queen_h_m": 3.8,
         "lug_spacing_m": 0.5,
         "catenary_rope": False,
         "joined_units": 1,
-        "description": "Large commercial event marquee (156 seated / 207 cocktail).",
+        "description": "Large commercial event marquee (156 seated / 207 cocktail, 5.0 m center King).",
     },
     "manta_110": {
         "name": "Manta Sculpted Canopy (11 × 13 m — 110 m²)",
@@ -177,38 +211,38 @@ STRETCH_PRESETS: Dict[str, Dict[str, Any]] = {
         "width_m": 13.0,
         "length_m": 11.0,
         "eave_h_m": 2.5,
-        "king_h_m": 4.6,
-        "queen_h_m": 3.5,
+        "king_h_m": 3.9,
+        "queen_h_m": 3.2,
         "lug_spacing_m": 5.0,
         "catenary_rope": True,
         "joined_units": 1,
-        "description": "Next-Gen organic manta silhouette with internal catenary boundary rope & sweeping arches.",
+        "description": "Organic manta silhouette with internal catenary boundary rope & sweeping arches.",
     },
     "octa_286": {
         "name": "Octa 8-Entrance Pavilion (19.6 × 19.6 m — 286 m²)",
         "shape": "octa",
         "width_m": 19.6,
         "length_m": 19.6,
-        "eave_h_m": 2.9,
-        "king_h_m": 5.5,
-        "queen_h_m": 3.9,
+        "eave_h_m": 2.8,
+        "king_h_m": 5.1,
+        "queen_h_m": 3.5,
         "lug_spacing_m": 5.0,
         "catenary_rope": True,
         "joined_units": 1,
-        "description": "Symmetrical 8-arch festival & trade-show pavilion with 8 open entrances & valleys.",
+        "description": "Symmetrical 8-arch festival pavilion (5.1 m King + 4 staggered Queens at ≥ 5 m spacing).",
     },
     "grand_f450": {
-        "name": "Grand Span F-450 Festival Canopy (22.5 × 20 m — 450 m²)",
+        "name": "Grand Span F-450 Festival Canopy (20 × 22.5 m — 450 m²)",
         "shape": "rect",
         "width_m": 22.5,
         "length_m": 20.0,
         "eave_h_m": 2.8,
-        "king_h_m": 5.5,
-        "queen_h_m": 4.0,
+        "king_h_m": 5.0,
+        "queen_h_m": 3.9,
         "lug_spacing_m": 5.0,
         "catenary_rope": True,
         "joined_units": 1,
-        "description": "Next-Gen large single-span festival canopy with 5 m tie-points & catenary rope.",
+        "description": "Large single-span festival canopy with 4 center Kings at ≥ 6.2 m spacing.",
     },
     "joined_twin_gutter": {
         "name": "Joined Twin Modular + Waterproof Gutter (2× 10.5×15 m — 312 m²)",
@@ -216,8 +250,8 @@ STRETCH_PRESETS: Dict[str, Dict[str, Any]] = {
         "width_m": 21.0,
         "length_m": 15.0,
         "eave_h_m": 2.5,
-        "king_h_m": 4.7,
-        "queen_h_m": 3.5,
+        "king_h_m": 3.9,
+        "queen_h_m": 3.3,
         "lug_spacing_m": 0.5,
         "catenary_rope": False,
         "joined_units": 2,
@@ -279,7 +313,7 @@ class StretchPoleSpec:
 
 @dataclass
 class StretchTentConfig:
-    """Complete parametric definition of a Freeform Stretch Tent & its rigging kit."""
+    """Complete parametric definition of a Freeform Stretch Tent, terrain/obstacles & rigging kit."""
 
     preset_id: str = "modular_medium_10_5x15"
     shape: str = "rect"  # "rect", "manta", "octa", "joined_twin"
@@ -299,9 +333,17 @@ class StretchTentConfig:
     catenary_boundary_rope: bool = False
     joined_units: int = 1
     include_storm_belts: bool = False
-    pre_stretch_pct: float = 4.5
-    guy_offset_m: float = 1.85
+    pre_stretch_pct: float = 12.0  # Perimeter ratchet stretch driving 4-way knit toward ~16-20% lock-up!
+    guy_offset_m: float = 2.2
     poles: List[StretchPoleSpec] = field(default_factory=list)
+    # Realistic semi-elastic knitted physics, rigging sequence & non-flat site options
+    terrain: SiteTerrainConfig = field(default_factory=SiteTerrainConfig)
+    obstacles: List[SiteObstacleSpec] = field(default_factory=list)
+    rigging_stage: int = 3  # 1 = Staked on ground, 2 = Poles Lifted, 3 = Ratchet Tensioned (Locked)
+    wind_gust_kmh: float = 80.0
+    simulate_pole_slip: bool = True
+    run_wind_gust_check: bool = True
+    run_ponding_check: bool = True
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -324,6 +366,13 @@ class StretchTentConfig:
             "pre_stretch_pct": round(float(self.pre_stretch_pct), 2),
             "guy_offset_m": round(float(self.guy_offset_m), 2),
             "poles": [p.to_dict() for p in self.poles],
+            "terrain": self.terrain.to_dict(),
+            "obstacles": [o.to_dict() for o in self.obstacles],
+            "rigging_stage": int(self.rigging_stage),
+            "wind_gust_kmh": round(float(self.wind_gust_kmh), 1),
+            "simulate_pole_slip": bool(self.simulate_pole_slip),
+            "run_wind_gust_check": bool(self.run_wind_gust_check),
+            "run_ponding_check": bool(self.run_ponding_check),
         }
 
     @classmethod
@@ -345,15 +394,22 @@ class StretchTentConfig:
             catenary_boundary_rope=bool(d.get("catenary_boundary_rope", False)),
             joined_units=int(d.get("joined_units", 1)),
             include_storm_belts=bool(d.get("include_storm_belts", False)),
-            pre_stretch_pct=float(d.get("pre_stretch_pct", 4.5)),
-            guy_offset_m=float(d.get("guy_offset_m", 1.85)),
+            pre_stretch_pct=float(d.get("pre_stretch_pct", 12.0)),
+            guy_offset_m=float(d.get("guy_offset_m", 2.2)),
             poles=[StretchPoleSpec.from_dict(p) for p in d.get("poles", [])],
+            terrain=SiteTerrainConfig.from_dict(d.get("terrain")),
+            obstacles=[SiteObstacleSpec.from_dict(o) for o in d.get("obstacles", [])],
+            rigging_stage=int(d.get("rigging_stage", 3)),
+            wind_gust_kmh=float(d.get("wind_gust_kmh", 80.0)),
+            simulate_pole_slip=bool(d.get("simulate_pole_slip", True)),
+            run_wind_gust_check=bool(d.get("run_wind_gust_check", True)),
+            run_ponding_check=bool(d.get("run_ponding_check", True)),
         )
 
 
 @dataclass
 class StretchPoleLoadCheck:
-    """Computed vertical push-up load & Euler buckling check on one stretch tent pole."""
+    """Computed axial load, Euler buckling, 360° overflow wrap, cap friction slip & wind-gust unload check."""
 
     pole_id: str
     role: str
@@ -361,8 +417,22 @@ class StretchPoleLoadCheck:
     axial_load_kn: float
     euler_buckling_kn: float
     buckling_fos: float
-    ok: bool
+    ok: bool  # Structural Euler buckling safety (FoS >= 2.0)
     modular_sections: List[float] = field(default_factory=list)
+    # Realistic stretch-tent frictional pole stability & field spacing fields
+    nearest_pole_dist_m: float = 99.0
+    nearest_edge_dist_m: float = 5.0
+    max_recommended_height_m: float = 3.5
+    min_overflow_deg: float = 18.0
+    lateral_force_kn: float = 0.0
+    slip_ratio: float = 0.0
+    predicted_lean_deg: float = 0.0
+    slip_vec_xy_m: Tuple[float, float] = (0.0, 0.0)
+    wind_gust_load_kn: float = 1.5
+    stability_status: str = "LOCKED"  # "LOCKED", "MARGINAL", "SLIP RISK", "UNLOAD RISK"
+    stability_ok: bool = True
+    warning: str = ""
+    terrain_base_z_m: float = 0.0
 
 
 @dataclass
@@ -379,7 +449,7 @@ class StretchAnchorLoadCheck:
 
 @dataclass
 class StretchFormFindingResult:
-    """Outputs of the Adjusted Elastomeric Large-Strain Stretch Tent Form-Finder."""
+    """Outputs of the Semi-Elastic Knitted Stretch Tent Form-Finder, Pole Slip, Wind Gust & Ponding Engine."""
 
     config: StretchTentConfig
     mesh: TensileMesh
@@ -402,6 +472,15 @@ class StretchFormFindingResult:
     fabric_mass_kg: float = 0.0
     modular_pole_pack: Dict[str, int] = field(default_factory=dict)
     diagnostics: str = ""
+    # Knitted lock-up, frictional pole stability, wind gust & coupled rain ponding results
+    tri_knit_zones: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int32))
+    knit_zone_summary: Dict[str, float] = field(default_factory=dict)
+    pole_stability: Dict[str, PoleStabilityAnalysis] = field(default_factory=dict)
+    wind_gust: Optional[StretchWindGustResult] = None
+    ponding: Optional[StretchPondingResult] = None
+    obstacle_warnings: List[str] = field(default_factory=list)
+    any_pole_slip_risk: bool = False
+    rigging_stage: int = 3
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +516,7 @@ def create_stretch_preset_config(
     fabric_id: str = "stretch_v3_720",
     fabric_color: str = "chino_sand",
 ) -> StretchTentConfig:
-    """Create a complete StretchTentConfig with authentic internal King/Queen pole layout."""
+    """Create a StretchTentConfig honoring real-world rigging spacing (>= 5.0 m) & height-to-border ratios."""
     spec = STRETCH_PRESETS.get(preset_id, STRETCH_PRESETS["modular_medium_10_5x15"])
     _, smodes = STRETCH_RIGGING_STYLES.get(rigging_style, STRETCH_RIGGING_STYLES["corners_down"])
     w = float(spec["width_m"])
@@ -450,11 +529,11 @@ def create_stretch_preset_config(
     poles: List[StretchPoleSpec] = []
 
     if shape == "octa":
-        # Iconic 8-entrance symmetrical pavilion: 1 tall central King + 4 inner Queen poles
+        # 19.6 x 19.6 m Octa Pavilion: 1 tall central King (5.1 m) + 4 outer staggered Queens at r=5.0 m (>= 5 m apart!)
         poles.append(
             StretchPoleSpec("K1", "king", 0.0, 0.0, king_h, "alu_mushroom_250", "universal_slider")
         )
-        r_q = 0.25 * w
+        r_q = max(5.0, 0.26 * w)
         for k in range(4):
             ang = math.radians(45.0 + 90.0 * k)
             poles.append(
@@ -469,72 +548,45 @@ def create_stretch_preset_config(
                 )
             )
     elif shape == "manta":
-        # Sweeping organic Manta canopy: 1 central King + 2 sculptural wing Queen poles
+        # 11 x 13 m Manta: 1 sculptural central King (>= 5.0 m from borders)
         poles.append(
-            StretchPoleSpec("K1", "king", 0.0, 0.4, king_h, "alu_mushroom_250", "universal_slider")
-        )
-        poles.append(
-            StretchPoleSpec("Q1", "queen", -0.26 * w, -0.05 * l, queen_h, "rubber_dome_150", "rubber_foot")
-        )
-        poles.append(
-            StretchPoleSpec("Q2", "queen", 0.26 * w, -0.05 * l, queen_h, "rubber_dome_150", "rubber_foot")
+            StretchPoleSpec("K1", "king", 0.0, 0.25, king_h, "alu_mushroom_250", "universal_slider")
         )
     elif shape == "joined_twin":
-        # Two 10.5 x 15 m tents joined along X=0 valley (gutter runs along X=0, Y in [-L/2, L/2])
-        # Left unit centered at X = -W/4, Right unit centered at X = +W/4
+        # Two 10.5 x 15 m tents joined along X=0 valley: 2 Kings per unit, >= 5.0 m apart & >= 5.0 m from borders!
         for side_idx, sx in enumerate((-0.25 * w, 0.25 * w), start=1):
             poles.append(
-                StretchPoleSpec(f"K{side_idx}A", "king", sx, -0.20 * l, king_h, "alu_mushroom_250", "universal_slider")
+                StretchPoleSpec(f"K{side_idx}A", "king", sx, -2.6, king_h, "alu_mushroom_250", "universal_slider")
             )
             poles.append(
-                StretchPoleSpec(f"K{side_idx}B", "king", sx, 0.20 * l, king_h, "alu_mushroom_250", "universal_slider")
+                StretchPoleSpec(f"K{side_idx}B", "king", sx, 2.6, king_h, "alu_mushroom_250", "universal_slider")
             )
     else:
-        # Rectangular Modular (Small / Medium / Large / Grand F-450)
-        if w <= 11.0:
-            # 1 King + 2 flanking Queens
+        # Rectangular Modular / Classic 15x20 / Large / Grand F-450
+        # Enforce real field rule: center poles >= 5.0 m from each other and >= 5.0 m from outer borders!
+        if w <= 11.5:
+            # 7.5 x 10 m -> 1 central King pole (3.5 m peak)
             poles.append(StretchPoleSpec("K1", "king", 0.0, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
-            poles.append(StretchPoleSpec("Q1", "queen", -0.27 * w, 0.0, queen_h, "rubber_dome_150", "rubber_foot"))
-            poles.append(StretchPoleSpec("Q2", "queen", 0.27 * w, 0.0, queen_h, "rubber_dome_150", "rubber_foot"))
         elif w <= 17.5:
-            # 2 Kings along ridge + 4 inset shoulder Queens
-            poles.append(StretchPoleSpec("K1", "king", -0.20 * w, 0.0, min(king_h, 4.5), "alu_mushroom_250", "universal_slider"))
-            poles.append(StretchPoleSpec("K2", "king", 0.20 * w, 0.0, min(king_h, 4.5), "alu_mushroom_250", "universal_slider"))
-            qh = min(queen_h, 3.25)
-            for idx, (qx, qy) in enumerate(
-                [(-0.25 * w, -0.20 * l), (0.25 * w, -0.20 * l), (-0.25 * w, 0.20 * l), (0.25 * w, 0.20 * l)],
-                start=1,
-            ):
-                poles.append(StretchPoleSpec(f"Q{idx}", "queen", qx, qy, qh, "rubber_dome_150", "rubber_foot"))
+            # 10.5 x 15 m -> 2 center Kings spaced 5.0 m apart (5.0 m from E/W border, 5.25 m from N/S border!)
+            dx_k = max(2.55, 0.17 * w)
+            poles.append(StretchPoleSpec("K1", "king", -dx_k, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+            poles.append(StretchPoleSpec("K2", "king", dx_k, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+        elif l < 18.0:
+            # 15 x 20 m or 15 x 21 m -> twin 5.0 m center King peaks spaced 5.6-6.2 m apart
+            # (>= 5.6 m pole-to-pole, >= 7.2 m from E/W border, 7.5 m from N/S border -> classic twin-peak silhouette!)
+            dx_k = max(2.8, min(3.1, 0.145 * w))
+            poles.append(StretchPoleSpec("K1", "king", -dx_k, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+            poles.append(StretchPoleSpec("K2", "king", dx_k, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
         else:
-            # Large / F-450: 3 or 4 Kings + 6 inset shoulder Queens
-            n_k = 4 if l >= 18.0 else 3
-            if n_k == 3:
-                for idx, kx in enumerate((-0.24 * w, 0.0, 0.24 * w), start=1):
-                    poles.append(
-                        StretchPoleSpec(f"K{idx}", "king", kx, 0.0, min(king_h, 5.0), "alu_mushroom_250", "universal_slider")
-                    )
-            else:
-                for idx, (kx, ky) in enumerate(
-                    [(-0.20 * w, -0.16 * l), (0.20 * w, -0.16 * l), (-0.20 * w, 0.16 * l), (0.20 * w, 0.16 * l)],
-                    start=1,
-                ):
-                    poles.append(
-                        StretchPoleSpec(f"K{idx}", "king", kx, ky, min(king_h, 5.2), "alu_mushroom_250", "universal_slider")
-                    )
-            qh = min(queen_h, 3.45)
-            for idx, (qx, qy) in enumerate(
-                [
-                    (-0.27 * w, -0.21 * l),
-                    (0.0, -0.24 * l),
-                    (0.27 * w, -0.21 * l),
-                    (-0.27 * w, 0.21 * l),
-                    (0.0, 0.24 * l),
-                    (0.27 * w, 0.21 * l),
-                ],
+            # 20 x 22.5 m Grand F-450 -> 4 center Kings in 2x2 grid (all >= 6.2 m from borders & >= 7.0 m apart!)
+            for idx, (kx, ky) in enumerate(
+                [(-5.0, -3.6), (5.0, -3.6), (-5.0, 3.6), (5.0, 3.6)],
                 start=1,
             ):
-                poles.append(StretchPoleSpec(f"Q{idx}", "queen", qx, qy, qh, "rubber_dome_150", "rubber_foot"))
+                poles.append(
+                    StretchPoleSpec(f"K{idx}", "king", kx, ky, king_h, "alu_mushroom_250", "universal_slider")
+                )
 
     return StretchTentConfig(
         preset_id=preset_id,
@@ -551,7 +603,7 @@ def create_stretch_preset_config(
         lug_spacing_m=float(spec["lug_spacing_m"]),
         catenary_boundary_rope=bool(spec["catenary_rope"]),
         joined_units=int(spec["joined_units"]),
-        pre_stretch_pct=3.5,
+        pre_stretch_pct=11.0,
         poles=poles,
     )
 
@@ -823,150 +875,71 @@ def _build_flat_stretch_sheet(
 
 
 # ---------------------------------------------------------------------------
-# Adjusted Elastomeric Large-Strain Stretch Tent Form-Finding Solver
+# Semi-Elastic Knitted Stretch Tent Physics Solver (J-Curve + Friction + Wind + Ponding)
 # ---------------------------------------------------------------------------
 
-def solve_stretch_form_finding(
-    config: StretchTentConfig,
-    max_iterations: int = 380,
-) -> StretchFormFindingResult:
-    """Adjusted large-strain elastomeric membrane form-finding with unilateral spherical mushroom-dome contact.
+def _run_knitted_dr_loop(
+    nodes_init: np.ndarray,
+    ref_xy: np.ndarray,
+    triangles: np.ndarray,
+    dN0_dx: np.ndarray,
+    dN0_dy: np.ndarray,
+    dN1_dx: np.ndarray,
+    dN1_dy: np.ndarray,
+    dN2_dx: np.ndarray,
+    dN2_dy: np.ndarray,
+    area0: np.ndarray,
+    grad_sq_sum: np.ndarray,
+    fixed_map: Dict[int, np.ndarray],
+    fixed_mask: np.ndarray,
+    b_edges_a: np.ndarray,
+    b_edges_b: np.ndarray,
+    b_rest: np.ndarray,
+    edge_rope_t0: float,
+    edge_rope_ea: float,
+    gutter_nodes: List[int],
+    gutter_z_target: float,
+    nodal_ext_f: np.ndarray,
+    pole_contact_data: List[Tuple[Any, float, float, float, float]],
+    obs_floor_z: np.ndarray,
+    fabric_model: KnittedFabricModel,
+    prestress_scale: float = 1.0,
+    max_iterations: int = 340,
+    tol: float = 0.02,
+) -> Tuple[np.ndarray, np.ndarray, Dict[str, np.ndarray], float, int]:
+    """Core vectorized Dynamic Relaxation solver for J-shaped knitted stretch fabrics.
 
-    Physics differences vs conventional architectural PVC FDM/DR:
-      1. Starts from unstressed flat reference sheet X0 with 2-way/4-way elastomeric modulus (E_w, E_f).
-      2. Enforces smooth unilateral spherical mushroom-dome contact (R=250mm King / R=150mm Queen)
-         underneath the membrane instead of single-vertex pin singularities!
-      3. Evaluates true finite biaxial stretch strain (%) relative to flat rest sheet, tension-only
-         wrinkling relief, real pole axial compression + buckling FoS, and guy peg pull-out forces (kgf).
+    Features:
+      - Exact C1 J-shaped loop-locking constitutive model (soft up to ~18-22%, then 15-25x stiffer).
+      - Adaptive Gershgorin nodal mass so 25x lock-up stiffness jumps stay unconditionally stable.
+      - Unilateral frictional mushroom-cap contact: allows tangential membrane slip across the cap
+        whenever lateral shear exceeds Coulomb friction mu_cap * N, and accumulates 3D cap force F_xyz.
+      - Unilateral terrain & obstacle draping floor (walls, boulders, low trees/hedges).
     """
-    mat = get_membrane_material(config.fabric_id)
-    ref_xy, triangles, boundary_loop, gutter_nodes, side_poles, boundary_anchors = _build_flat_stretch_sheet(config)
-
-    n_nodes = len(ref_xy)
-    n_tris = len(triangles)
-    eave_h = float(config.eave_height_m)
-
-    # Apply pre-stretch expansion to outer anchored lug positions (stretch tents are staked outward ~4-5%!)
-    pre_scale = 1.0 + 0.01 * max(0.0, min(12.0, float(config.pre_stretch_pct)))
-
-    # Initial 3D coordinates: smooth analytic pre-lift over all poles + perimeter profile
-    nodes = np.zeros((n_nodes, 3), dtype=np.float64)
-    nodes[:, :2] = ref_xy * pre_scale
-
-    # Base elevation interpolated smoothly from perimeter anchor heights
-    anchor_xy = np.array([ref_xy[i] * pre_scale for i, _, _ in boundary_anchors], dtype=np.float64)
-    anchor_z = np.array([z for _, _, z in boundary_anchors], dtype=np.float64)
-    for i in range(n_nodes):
-        d2 = np.sum((anchor_xy - nodes[i, :2]) ** 2, axis=1) + 0.25
-        w_idw = 1.0 / d2
-        nodes[i, 2] = float(np.sum(w_idw * anchor_z) / np.sum(w_idw))
-
-    # Add smooth Gaussian dome pre-lift over internal King & Queen push-up poles
-    internal_poles = [p for p in config.poles if p.role in ("king", "queen")]
-    for p in internal_poles:
-        r2 = (nodes[:, 0] - p.x_m) ** 2 + (nodes[:, 1] - p.y_m) ** 2
-        sig2 = max(3.0, (0.28 * min(config.width_m, config.length_m)) ** 2)
-        bell = np.exp(-r2 / sig2)
-        target_z = nodes[:, 2] + bell * np.maximum(0.0, p.height_m - nodes[:, 2])
-        nodes[:, 2] = np.maximum(nodes[:, 2], target_z)
-
-    # Gutter valley nodes on twin joined tents stay smoothly pulled down to eave drainage trough!
-    gutter_set = set(gutter_nodes)
-    if gutter_nodes:
-        for gi in gutter_nodes:
-            nodes[gi, 2] = min(nodes[gi, 2], max(2.1, eave_h - 0.12))
-
-    # Pin perimeter anchor nodes at exact target (x, y, z), applying smooth continuous 3D
-    # foreshortening pull-in proportional to vertical drop below eave height so adjacent anchors
-    # never introduce discontinuous corner shear!
-    fixed_map: Dict[int, np.ndarray] = {}
-    anchor_labels: Dict[int, str] = {}
-    for ni, sname, z_val in boundary_anchors:
-        xy0 = ref_xy[ni]
-        drop_frac = max(0.0, min(1.0, (eave_h - z_val) / max(eave_h, 1.0)))
-        pull_scale = pre_scale - 0.085 * drop_frac
-        nodes[ni, 0] = xy0[0] * pull_scale
-        nodes[ni, 1] = xy0[1] * pull_scale
-        nodes[ni, 2] = z_val
-        fixed_map[ni] = nodes[ni].copy()
-        anchor_labels[ni] = f"Lug_{sname}_{ni}"
-
-    # Precompute reference flat-sheet triangle shape derivatives (Constant Strain Triangle basis in flat XY!)
+    n_nodes = len(nodes_init)
     i0 = triangles[:, 0]
     i1 = triangles[:, 1]
     i2 = triangles[:, 2]
-    p0_0 = ref_xy[i0]
-    p1_0 = ref_xy[i1]
-    p2_0 = ref_xy[i2]
-    e1_0 = p1_0 - p0_0  # (M, 2)
-    e2_0 = p2_0 - p0_0  # (M, 2)
-    det_j = e1_0[:, 0] * e2_0[:, 1] - e1_0[:, 1] * e2_0[:, 0]
-    area0 = np.maximum(0.5 * np.abs(det_j), 1.0e-8)
-    inv_2a = 1.0 / np.where(np.abs(det_j) > 1.0e-10, det_j, 1.0e-10)
 
-    # Shape function gradients dN_a/dX, dN_a/dY in unstressed flat sheet (warp=X, weft=Y)
-    dN0_dx = (p1_0[:, 1] - p2_0[:, 1]) * inv_2a
-    dN0_dy = (p2_0[:, 0] - p1_0[:, 0]) * inv_2a
-    dN1_dx = (p2_0[:, 1] - p0_0[:, 1]) * inv_2a
-    dN1_dy = (p0_0[:, 0] - p2_0[:, 0]) * inv_2a
-    dN2_dx = (p0_0[:, 1] - p1_0[:, 1]) * inv_2a
-    dN2_dy = (p1_0[:, 0] - p0_0[:, 0]) * inv_2a
-
-    # Elastomeric stretch properties (kN/m)
-    e_w = float(mat.e_warp_kn_m)
-    e_f = float(mat.e_weft_kn_m)
-    g_wf = float(mat.g_wf_kn_m)
-    nu = float(mat.nu_wf)
-    n0_w = float(mat.default_prestress_warp_kn_m)
-    n0_f = float(mat.default_prestress_weft_kn_m)
-    # Self-weight vertical load per node (kN)
-    g_kn_m2 = (mat.weight_g_m2 / 1000.0) * 9.81 / 1000.0
-    nodal_self_wt = np.zeros(n_nodes, dtype=np.float64)
-    np.add.at(nodal_self_wt, i0, area0 * g_kn_m2 / 3.0)
-    np.add.at(nodal_self_wt, i1, area0 * g_kn_m2 / 3.0)
-    np.add.at(nodal_self_wt, i2, area0 * g_kn_m2 / 3.0)
-
-    # Boundary catenary edge pairs (tensioned internal boundary rope or reinforced 500 mm hem webbing!)
-    b_edges_a = np.array(boundary_loop, dtype=np.int32)
-    b_edges_b = np.array(boundary_loop[1:] + boundary_loop[:1], dtype=np.int32)
-    b_rest = np.linalg.norm(ref_xy[b_edges_b] - ref_xy[b_edges_a], axis=1)
-    edge_rope_t0 = 4.2 if config.catenary_boundary_rope else 1.6  # kN baseline perimeter hem/rope tension
-    edge_rope_ea = 48.0 if config.catenary_boundary_rope else 18.0  # kN axial stiffness
-
-    # Lumped nodal stiffness / fictitious mass for unconditional DR stability
-    k_nodal = np.full(n_nodes, 2.0, dtype=np.float64)
-    tri_k = (e_w + e_f + 4.0 * n0_w) * 1.4
-    np.add.at(k_nodal, i0, tri_k)
-    np.add.at(k_nodal, i1, tri_k)
-    np.add.at(k_nodal, i2, tri_k)
-    np.add.at(k_nodal, b_edges_a, edge_rope_ea / np.maximum(b_rest, 0.2))
-    np.add.at(k_nodal, b_edges_b, edge_rope_ea / np.maximum(b_rest, 0.2))
-    mass = np.maximum(k_nodal * 0.52, 5.0)
-
-    fixed_mask = np.zeros(n_nodes, dtype=bool)
-    for fi in fixed_map:
-        fixed_mask[fi] = True
-
+    nodes = nodes_init.copy()
     vel = np.zeros_like(nodes)
-    dt = 0.22
+    dt = 0.18
     prev_ke = 0.0
-    pole_reactions = {p.pole_id: 0.0 for p in internal_poles}
-    tri_stretch_pct = np.zeros(n_tris, dtype=np.float64)
+    tri_stretch_pct = np.zeros(len(triangles), dtype=np.float64)
+    cap_forces_xyz: Dict[str, np.ndarray] = {p.pole_id: np.zeros(3, dtype=np.float64) for p, *_ in pole_contact_data}
     residual_ratio = 1.0
     iters_done = 0
 
-    # Precompute mushroom-dome smooth contact envelope parameters for each internal pole!
-    # Effective contact cap radius is slightly wider than physical mushroom rim to model smooth
-    # fabric wrap over the curved elastomer cap without sharp mesh kinking.
-    pole_contact_data = []
-    for p in internal_poles:
-        r_phys = p.dome_radius_m
-        r_contact = max(0.36, r_phys * 3.1)  # 0.39 m for 250mm King, 0.36 m for 150mm Queen
-        pole_contact_data.append((p, r_phys, r_contact))
+    edge_k_base = edge_rope_ea / np.maximum(b_rest, 0.15)
+    k_edge_nodal = np.full(n_nodes, 2.0, dtype=np.float64)
+    np.add.at(k_edge_nodal, b_edges_a, edge_k_base)
+    np.add.at(k_edge_nodal, b_edges_b, edge_k_base)
+
+    # Initial nodal mass estimate
+    mass = np.full(n_nodes, 8.0, dtype=np.float64)
 
     for it in range(1, max_iterations + 1):
         iters_done = it
-        # 1. Deformation gradient F = [Fx, Fy] (M, 3) per triangle
         x0 = nodes[i0]
         x1 = nodes[i1]
         x2 = nodes[i2]
@@ -982,25 +955,30 @@ def solve_stretch_form_finding(
         eps_f = lam_f - 1.0
         gam_wf = c12 / np.maximum(lam_w * lam_f, 1.0e-8)
 
-        # Principal biaxial stretch (%) for stretch-recovery verification
+        # Principal biaxial stretch (%)
         tr = c11 + c22
         disc = np.sqrt(np.maximum((c11 - c22) ** 2 + 4.0 * c12 * c12, 0.0))
         lam_max = np.sqrt(np.maximum(0.5 * (tr + disc), 1.0e-8))
         tri_stretch_pct = np.maximum(0.0, (lam_max - 1.0) * 100.0)
 
-        # Anisotropic 2-way/4-way elastomeric tension-only stress resultants (kN/m)
-        ew_pos = np.maximum(eps_w, 0.0)
-        ef_pos = np.maximum(eps_f, 0.0)
-        s_ww = np.maximum(n0_w, n0_w + e_w * ew_pos + nu * e_f * ef_pos) / np.maximum(lam_w, 0.5)
-        s_ff = np.maximum(n0_f, n0_f + e_f * ef_pos + nu * e_w * ew_pos) / np.maximum(lam_f, 0.5)
-        s_wf = (g_wf * gam_wf) / np.maximum(0.5 * (lam_w + lam_f), 0.5)
+        # Nonlinear J-shaped knitted loop-locking stress resultants (kN/m)
+        s_ww, s_ff, s_wf, e_tan_eff, _ = evaluate_knitted_stress_resultants(
+            eps_w, eps_f, gam_wf, lam_w, lam_f, fabric_model, prestress_scale=prestress_scale
+        )
 
-        # First Piola-Kirchhoff stress traction columns P_x = s_ww*fx + s_wf*fy, P_y = s_wf*fx + s_ff*fy
+        # Adaptive Gershgorin fictitious mass update (1.65x stability margin across 25x knit lock-up!)
+        if it == 1 or (it % 10 == 0):
+            k_nodal = k_edge_nodal.copy()
+            k_tri = np.maximum(0.8, area0 * grad_sq_sum * (e_tan_eff + 3.0) * 1.05)
+            np.add.at(k_nodal, i0, k_tri)
+            np.add.at(k_nodal, i1, k_tri)
+            np.add.at(k_nodal, i2, k_tri)
+            mass = np.maximum(k_nodal * (dt * dt * 1.65), 0.30)
+
         px = s_ww[:, None] * fx + s_wf[:, None] * fy
         py = s_wf[:, None] * fx + s_ff[:, None] * fy
 
-        # Nodal internal forces: f_a = -area0 * (dN_a/dx * P_x + dN_a/dy * P_y)
-        f_tot = np.zeros_like(nodes)
+        f_tot = nodal_ext_f.copy()
         f0 = -area0[:, None] * (dN0_dx[:, None] * px + dN0_dy[:, None] * py)
         f1 = -area0[:, None] * (dN1_dx[:, None] * px + dN1_dy[:, None] * py)
         f2 = -area0[:, None] * (dN2_dx[:, None] * px + dN2_dy[:, None] * py)
@@ -1008,120 +986,524 @@ def solve_stretch_form_finding(
         np.add.at(f_tot, i1, f1)
         np.add.at(f_tot, i2, f2)
 
-        # Self-weight downward (-Z)
-        f_tot[:, 2] -= nodal_self_wt
-
         # Perimeter catenary boundary rope / reinforced lug hem tension
         eb_vec = nodes[b_edges_b] - nodes[b_edges_a]
         eb_len = np.linalg.norm(eb_vec, axis=1)
         eb_eps = np.maximum(0.0, (eb_len - b_rest) / np.maximum(b_rest, 0.05))
-        t_edge = edge_rope_t0 + edge_rope_ea * eb_eps
+        t_edge = edge_rope_t0 * prestress_scale + edge_rope_ea * eb_eps
         f_edge = eb_vec * (t_edge / np.maximum(eb_len, 1.0e-6))[:, None]
         np.add.at(f_tot, b_edges_a, f_edge)
         np.add.at(f_tot, b_edges_b, -f_edge)
 
-        # Joined twin tent central waterproof gutter valley pull-down cable (holds valley line smoothly)
+        # Joined twin central waterproof gutter trough hold-down
         if gutter_nodes:
             gut_arr = np.asarray(gutter_nodes, dtype=np.int32)
-            gut_z_target = max(2.1, eave_h - 0.12)
-            dz_g = nodes[gut_arr, 2] - gut_z_target
+            dz_g = nodes[gut_arr, 2] - gutter_z_target
             f_tot[gut_arr, 2] -= np.maximum(0.0, dz_g) * 18.0
-            # Keep gutter aligned along X = 0
             f_tot[gut_arr, 0] -= nodes[gut_arr, 0] * 12.0
 
-        # Zero force on pinned perimeter anchors
         f_tot[fixed_mask] = 0.0
 
-        # Dynamic Relaxation explicit velocity-Verlet + viscous/kinetic damping
-        acc = f_tot / mass[:, None]
-        vel = 0.90 * vel + acc * dt
-        vel[fixed_mask] = 0.0
-        nodes = nodes + vel * dt
-
-        # Unilateral Smooth Spherical Mushroom-Dome Contact Projection for EVERY internal pole!
-        # Accumulates exact downward membrane reaction force on each King/Queen pole!
-        cur_pole_fz = {p.pole_id: 0.0 for p in internal_poles}
+        # Frictional Mushroom-Cap Tangential Coulomb Resistance BEFORE position update!
+        # Accumulates exact 3D cap reaction force vector F_cap = (Fx, Fy, Fz) on each center pole!
+        cur_cap_f: Dict[str, np.ndarray] = {p.pole_id: np.zeros(3, dtype=np.float64) for p, *_ in pole_contact_data}
         f_unbal = f_tot.copy()
-        for p, r_phys, r_contact in pole_contact_data:
+        for p, r_phys, r_contact, z_cap_top, mu_cap in pole_contact_data:
             dx = nodes[:, 0] - p.x_m
             dy = nodes[:, 1] - p.y_m
-            r = np.sqrt(dx * dx + dy * dy)
+            r = np.hypot(dx, dy)
             in_cap = (r < r_contact) & (~fixed_mask)
             if not np.any(in_cap):
                 free_idx = np.where(~fixed_mask)[0]
                 if len(free_idx):
-                    nearest = free_idx[int(np.argmin(r[free_idx]))]
-                    in_cap[nearest] = True
+                    in_cap[free_idx[int(np.argmin(r[free_idx]))]] = True
             r_in = r[in_cap]
-            z_dome = p.height_m - (0.14 if p.role == "king" else 0.11) * (r_in / max(r_contact, 0.1)) ** 2
+            u_dome = np.minimum(1.0, r_in / max(r_contact, 0.1))
+            z_dome = z_cap_top - (0.14 if p.role == "king" else 0.11) * (u_dome * u_dome)
+            touching = nodes[in_cap, 2] <= z_dome + 0.015
+            if np.any(touching):
+                idx_t = np.where(in_cap)[0][touching]
+                # Downward normal force transmitted by fabric onto mushroom cap
+                fz_down = np.maximum(0.0, -f_tot[idx_t, 2])
+                # Tangential membrane force at cap nodes; Coulomb friction resists up to mu_cap * N,
+                # anything above mu_cap * N lets the fabric SLIDE over the slick mushroom cap!
+                f_xy = f_tot[idx_t, :2]
+                f_xy_mag = np.linalg.norm(f_xy, axis=1)
+                f_fric_lim = mu_cap * fz_down
+                # Cap reaction exerted BY membrane ON pole = (tangential friction + downward normal)
+                resist_frac = np.where(f_xy_mag > 1e-9, np.minimum(1.0, f_fric_lim / np.maximum(f_xy_mag, 1e-9)), 0.0)
+                f_fric_vec = f_xy * resist_frac[:, None]
+                # Subtract friction opposing sliding from fabric nodal force
+                f_tot[idx_t, :2] -= f_fric_vec
+                f_unbal[idx_t, :2] = f_tot[idx_t, :2]
+                f_unbal[idx_t, 2] = np.maximum(0.0, f_tot[idx_t, 2])
+                # Record total 3D force acting ON the pole cap from the membrane (including full unbalanced lateral pull!)
+                cur_cap_f[p.pole_id] = np.array(
+                    [float(np.sum(f_xy[:, 0])), float(np.sum(f_xy[:, 1])), -float(np.sum(fz_down))],
+                    dtype=np.float64,
+                )
+
+        # Explicit Velocity-Verlet + viscous & kinetic damping
+        acc = f_tot / mass[:, None]
+        vel = 0.93 * vel + acc * dt
+        vel[fixed_mask] = 0.0
+        nodes = nodes + vel * dt
+
+        # Unilateral Smooth Spherical Mushroom-Dome Vertical Projection
+        for p, r_phys, r_contact, z_cap_top, mu_cap in pole_contact_data:
+            dx = nodes[:, 0] - p.x_m
+            dy = nodes[:, 1] - p.y_m
+            r = np.hypot(dx, dy)
+            in_cap = (r < r_contact) & (~fixed_mask)
+            if not np.any(in_cap):
+                free_idx = np.where(~fixed_mask)[0]
+                if len(free_idx):
+                    in_cap[free_idx[int(np.argmin(r[free_idx]))]] = True
+            r_in = r[in_cap]
+            u_dome = np.minimum(1.0, r_in / max(r_contact, 0.1))
+            z_dome = z_cap_top - (0.14 if p.role == "king" else 0.11) * (u_dome * u_dome)
             penetrating = nodes[in_cap, 2] < z_dome
             if np.any(penetrating):
                 idx_pen = np.where(in_cap)[0][penetrating]
-                z_tgt = z_dome[penetrating]
-                nodes[idx_pen, 2] = z_tgt
+                nodes[idx_pen, 2] = z_dome[penetrating]
                 vel[idx_pen, 2] = np.maximum(0.0, vel[idx_pen, 2])
-                cur_pole_fz[p.pole_id] = float(np.sum(np.maximum(0.0, -f_tot[idx_pen, 2])))
-                # Downward pull on dome contact patch is balanced by the pole normal reaction!
-                f_unbal[idx_pen, 2] = np.maximum(0.0, f_unbal[idx_pen, 2])
-        pole_reactions = cur_pole_fz
 
-        # Keep pinned anchors exact
+        # Unilateral Terrain + Wall/Obstacle Draping Contact Floor
+        below_floor = (~fixed_mask) & (nodes[:, 2] < obs_floor_z)
+        if np.any(below_floor):
+            nodes[below_floor, 2] = obs_floor_z[below_floor]
+            vel[below_floor, 2] = np.maximum(0.0, vel[below_floor, 2])
+            f_unbal[below_floor, 2] = np.maximum(0.0, f_unbal[below_floor, 2])
+
+        cap_forces_xyz = cur_cap_f
+
+        # Keep pinned perimeter anchors exact
         for fi, xyz in fixed_map.items():
             nodes[fi] = xyz
 
         ke = 0.5 * float(np.sum(mass * np.sum(vel * vel, axis=1)))
         if ke < prev_ke and it > 25:
-            vel *= 0.25  # Gentle kinetic damping reset
+            vel *= 0.25
         prev_ke = ke
 
-        # Convergence check on unbalanced nodal residual
         free_res = np.linalg.norm(f_unbal[~fixed_mask], axis=1)
-        f_scale = max(float(np.mean(area0)) * max(n0_w, 1.0), 0.5)
+        f_scale = max(float(np.mean(area0)) * max(fabric_model.prestress_min_kn_m * 3.0, 1.0), 0.5)
         residual_ratio = float(np.mean(free_res) / f_scale) if len(free_res) else 0.0
-        if it > 100 and residual_ratio < 0.02:
+        if it > 90 and residual_ratio < tol:
             break
 
-    # Build canonical TensileMesh with full pole chains, perimeter edge cables & guy ropes!
+    return nodes, tri_stretch_pct, cap_forces_xyz, residual_ratio, iters_done
+
+
+def solve_stretch_form_finding(
+    config: StretchTentConfig,
+    max_iterations: int = 340,
+) -> StretchFormFindingResult:
+    """Realistic semi-elastic 4-way/2-way knitted stretch-tent form-finding & stability simulator.
+
+    Models:
+      1. Nonlinear J-shaped knitted loop-locking fabric (~18-22% compliant shaping -> 15-25x stiff lock-up).
+      2. 3-stage rigging sequence (Stage 1 Staked -> Stage 2 Poles Lifted -> Stage 3 Ratchet Locked).
+      3. Frictional mushroom-cap sliding contact, 360° overflow wrap-angle, field spacing rules (>= 5 m)
+         & height-to-border rules (~3.5 m @ 5 m -> 5.0 m @ 7.5 m), and pole lean/slip prediction.
+      4. Non-flat site terrain (sloped, terraced, rough ground) & 3D obstacle draping (trees, walls, boulders).
+      5. Nonlinear wind-gust pole-unload ("pole drop") check & coupled priority-flood rain ponding FSI check.
+    """
+    mat = get_membrane_material(config.fabric_id)
+    fmodel = get_knitted_fabric_model(config.fabric_id)
+    terrain = config.terrain
+    obstacles = config.obstacles or []
+    stage = max(1, min(3, int(getattr(config, "rigging_stage", 3))))
+
+    ref_xy, triangles, boundary_loop, gutter_nodes, side_poles, boundary_anchors = _build_flat_stretch_sheet(config)
+
+    n_nodes = len(ref_xy)
+    n_tris = len(triangles)
+    eave_h = float(config.eave_height_m)
+
+    # 3-Stage Rigging Sequence scaling:
+    #   Stage 1 (Staked): poles not raised yet, sheet draped over ground/obstacles with light layout tension
+    #   Stage 2 (Poles Lifted): poles at full height, perimeter straps snugged (~45% ratchet) -> soft shaping zone
+    #   Stage 3 (Ratchet Locked): full perimeter ratchet stretch pulling knitted fabric into ~15-21% wind-stable lock-up
+    pole_lift_scale = 0.0 if stage == 1 else 1.0
+    ratchet_frac = 0.18 if stage == 1 else (0.45 if stage == 2 else 1.0)
+    eff_pre_stretch_pct = float(config.pre_stretch_pct) * ratchet_frac
+    pre_scale = 1.0 + 0.01 * max(0.0, min(22.0, eff_pre_stretch_pct))
+
+    # Initial 3D coordinates over terrain
+    nodes = np.zeros((n_nodes, 3), dtype=np.float64)
+    nodes[:, :2] = ref_xy * pre_scale
+    obs_floor_z, _ = compute_obstacle_contact_floor(nodes[:, :2], terrain, obstacles)
+
+    # Anchor elevations ride directly on real 3D ground terrain z_ground(x, y)!
+    anchor_xy_list = []
+    anchor_z_list = []
+    fixed_map: Dict[int, np.ndarray] = {}
+    anchor_labels: Dict[int, str] = {}
+    for ni, sname, z_rel in boundary_anchors:
+        xy0 = ref_xy[ni]
+        eff_z_rel = 0.15 if stage == 1 else z_rel
+        drop_frac = max(0.0, min(1.0, (eave_h - eff_z_rel) / max(eave_h, 1.0)))
+        pull_scale = pre_scale - 0.065 * drop_frac
+        ax = xy0[0] * pull_scale
+        ay = xy0[1] * pull_scale
+        zg_anc = eval_terrain_z(ax, ay, terrain, obstacles)
+        az = zg_anc + eff_z_rel
+        nodes[ni, 0] = ax
+        nodes[ni, 1] = ay
+        nodes[ni, 2] = az
+        fixed_map[ni] = nodes[ni].copy()
+        anchor_labels[ni] = f"Lug_{sname}_{ni}"
+        anchor_xy_list.append([ax, ay])
+        anchor_z_list.append(az)
+
+    anchor_xy = np.asarray(anchor_xy_list, dtype=np.float64)
+    anchor_z = np.asarray(anchor_z_list, dtype=np.float64)
+    for i in range(n_nodes):
+        if i in fixed_map:
+            continue
+        d2 = np.sum((anchor_xy - nodes[i, :2]) ** 2, axis=1) + 0.25
+        w_idw = 1.0 / d2
+        nodes[i, 2] = max(obs_floor_z[i], float(np.sum(w_idw * anchor_z) / np.sum(w_idw)))
+
+    # Smooth dome pre-lift over internal King & Queen push-up poles (standing on terrain z_ground!)
+    internal_poles = [p for p in config.poles if p.role in ("king", "queen")]
+    pole_contact_data: List[Tuple[Any, float, float, float, float]] = []
+    for p in internal_poles:
+        zg_p = eval_terrain_z(p.x_m, p.y_m, terrain, obstacles)
+        z_cap_top = zg_p + float(p.height_m) * pole_lift_scale
+        if stage > 1:
+            r2 = (nodes[:, 0] - p.x_m) ** 2 + (nodes[:, 1] - p.y_m) ** 2
+            sig2 = max(3.5, (0.28 * min(config.width_m, config.length_m)) ** 2)
+            bell = np.exp(-r2 / sig2)
+            target_z = nodes[:, 2] + bell * np.maximum(0.0, z_cap_top - nodes[:, 2])
+            nodes[:, 2] = np.maximum(nodes[:, 2], target_z)
+            r_phys = p.dome_radius_m
+            r_contact = max(0.38, r_phys * 3.1)
+            mu_cap = fmodel.cap_friction_alu if p.top_cap == "alu_mushroom_250" else fmodel.cap_friction_rubber
+            pole_contact_data.append((p, r_phys, r_contact, z_cap_top, mu_cap))
+
+    # Gutter valley nodes on twin joined tents stay cleanly aligned over terrain
+    gut_z_target = max(2.1, eave_h - 0.12) + (eval_terrain_z(0.0, 0.0, terrain, obstacles) if gutter_nodes else 0.0)
+    if gutter_nodes and stage > 1:
+        for gi in gutter_nodes:
+            nodes[gi, 2] = min(nodes[gi, 2], gut_z_target)
+
+    # Precompute Constant Strain Triangle basis in flat unstressed sheet XY
+    i0 = triangles[:, 0]
+    i1 = triangles[:, 1]
+    i2 = triangles[:, 2]
+    p0_0 = ref_xy[i0]
+    p1_0 = ref_xy[i1]
+    p2_0 = ref_xy[i2]
+    e1_0 = p1_0 - p0_0
+    e2_0 = p2_0 - p0_0
+    det_j = e1_0[:, 0] * e2_0[:, 1] - e1_0[:, 1] * e2_0[:, 0]
+    area0 = np.maximum(0.5 * np.abs(det_j), 1.0e-8)
+    inv_2a = 1.0 / np.where(np.abs(det_j) > 1.0e-10, det_j, 1.0e-10)
+
+    dN0_dx = (p1_0[:, 1] - p2_0[:, 1]) * inv_2a
+    dN0_dy = (p2_0[:, 0] - p1_0[:, 0]) * inv_2a
+    dN1_dx = (p2_0[:, 1] - p0_0[:, 1]) * inv_2a
+    dN1_dy = (p0_0[:, 0] - p2_0[:, 0]) * inv_2a
+    dN2_dx = (p0_0[:, 1] - p1_0[:, 1]) * inv_2a
+    dN2_dy = (p1_0[:, 0] - p0_0[:, 0]) * inv_2a
+    grad_sq_sum = dN0_dx**2 + dN0_dy**2 + dN1_dx**2 + dN1_dy**2 + dN2_dx**2 + dN2_dy**2
+
+    # Self-weight nodal load (-Z, kN)
+    g_kn_m2 = (mat.weight_g_m2 / 1000.0) * 9.81 / 1000.0
+    nodal_self_wt_f = np.zeros((n_nodes, 3), dtype=np.float64)
+    np.add.at(nodal_self_wt_f[:, 2], i0, -area0 * g_kn_m2 / 3.0)
+    np.add.at(nodal_self_wt_f[:, 2], i1, -area0 * g_kn_m2 / 3.0)
+    np.add.at(nodal_self_wt_f[:, 2], i2, -area0 * g_kn_m2 / 3.0)
+
+    # Perimeter catenary rope / reinforced hem parameters
+    b_edges_a = np.array(boundary_loop, dtype=np.int32)
+    b_edges_b = np.array(boundary_loop[1:] + boundary_loop[:1], dtype=np.int32)
+    b_rest = np.linalg.norm(ref_xy[b_edges_b] - ref_xy[b_edges_a], axis=1)
+    edge_rope_t0 = 3.8 if config.catenary_boundary_rope else 1.4
+    edge_rope_ea = 44.0 if config.catenary_boundary_rope else 16.0
+
+    fixed_mask = np.zeros(n_nodes, dtype=bool)
+    for fi in fixed_map:
+        fixed_mask[fi] = True
+
+    # 1. Solve Nonlinear J-Shaped Knitted Equilibrium!
+    nodes, tri_stretch_pct, cap_forces_xyz, residual_ratio, iters_done = _run_knitted_dr_loop(
+        nodes_init=nodes,
+        ref_xy=ref_xy,
+        triangles=triangles,
+        dN0_dx=dN0_dx,
+        dN0_dy=dN0_dy,
+        dN1_dx=dN1_dx,
+        dN1_dy=dN1_dy,
+        dN2_dx=dN2_dx,
+        dN2_dy=dN2_dy,
+        area0=area0,
+        grad_sq_sum=grad_sq_sum,
+        fixed_map=fixed_map,
+        fixed_mask=fixed_mask,
+        b_edges_a=b_edges_a,
+        b_edges_b=b_edges_b,
+        b_rest=b_rest,
+        edge_rope_t0=edge_rope_t0,
+        edge_rope_ea=edge_rope_ea,
+        gutter_nodes=gutter_nodes if stage > 1 else [],
+        gutter_z_target=gut_z_target,
+        nodal_ext_f=nodal_self_wt_f,
+        pole_contact_data=pole_contact_data,
+        obs_floor_z=obs_floor_z,
+        fabric_model=fmodel,
+        prestress_scale=max(0.25, ratchet_frac),
+        max_iterations=max_iterations,
+        tol=0.02,
+    )
+
+    # 2. Knit Lock-Up Regime Classification (Slack / Shaping / Locked Wind-Stable / Over-Stretched)
+    tri_knit_zones, knit_summary = classify_knit_lockup_zones(tri_stretch_pct, fmodel)
+
+    # 3. 360° Azimuthal Fabric Overflow Wrap-Angle, >= 5 m Spacing Rules & Cap Slip/Lean Analysis!
+    pole_stability = (
+        analyze_pole_wrap_and_slip(internal_poles, nodes, boundary_loop, cap_forces_xyz, terrain, obstacles, fmodel)
+        if stage > 1
+        else {}
+    )
+    obstacle_warnings = check_obstacle_clearances(nodes, terrain, obstacles)
+
+    # 4. Nonlinear Wind Gust + Pole-Unload ("Pole Drop") Check!
+    wind_gust_res: Optional[StretchWindGustResult] = None
+    if config.run_wind_gust_check and stage > 1 and float(config.wind_gust_kmh) > 5.0:
+        v_ms = float(config.wind_gust_kmh) / 3.6
+        q_pa = 0.5 * 1.225 * v_ms * v_ms
+        # Net uplift suction (-0.55*q) + horizontal crosswind drag (+0.18*q) in kN/m^2
+        p_uplift_kn_m2 = 0.55 * q_pa / 1000.0
+        p_drag_kn_m2 = 0.18 * q_pa / 1000.0
+        f_wind = nodal_self_wt_f.copy()
+        # Distribute pressure over triangle areas along current outward normals
+        v0 = nodes[i0]
+        v1 = nodes[i1]
+        v2 = nodes[i2]
+        nvec = np.cross(v1 - v0, v2 - v0)
+        ta = 0.5 * np.linalg.norm(nvec, axis=1)
+        n_unit = nvec / np.maximum(2.0 * ta[:, None], 1.0e-8)
+        # Ensure normal points upward (+Z) so suction always lifts upward!
+        n_unit = np.where(n_unit[:, 2:3] < 0.0, -n_unit, n_unit)
+        tri_f_wind = (ta * p_uplift_kn_m2)[:, None] * n_unit
+        tri_f_wind[:, 0] += ta * p_drag_kn_m2
+        np.add.at(f_wind, i0, tri_f_wind / 3.0)
+        np.add.at(f_wind, i1, tri_f_wind / 3.0)
+        np.add.at(f_wind, i2, tri_f_wind / 3.0)
+
+        nodes_w, stretch_w, cap_f_w, _, _ = _run_knitted_dr_loop(
+            nodes_init=nodes,
+            ref_xy=ref_xy,
+            triangles=triangles,
+            dN0_dx=dN0_dx,
+            dN0_dy=dN0_dy,
+            dN1_dx=dN1_dx,
+            dN1_dy=dN1_dy,
+            dN2_dx=dN2_dx,
+            dN2_dy=dN2_dy,
+            area0=area0,
+            grad_sq_sum=grad_sq_sum,
+            fixed_map=fixed_map,
+            fixed_mask=fixed_mask,
+            b_edges_a=b_edges_a,
+            b_edges_b=b_edges_b,
+            b_rest=b_rest,
+            edge_rope_t0=edge_rope_t0,
+            edge_rope_ea=edge_rope_ea,
+            gutter_nodes=gutter_nodes,
+            gutter_z_target=gut_z_target,
+            nodal_ext_f=f_wind,
+            pole_contact_data=pole_contact_data,
+            obs_floor_z=obs_floor_z,
+            fabric_model=fmodel,
+            prestress_scale=max(0.25, ratchet_frac),
+            max_iterations=110,
+            tol=0.03,
+        )
+        max_defl_mm = float(np.max(np.linalg.norm(nodes_w - nodes, axis=1))) * 1000.0
+        gust_pole_loads: Dict[str, float] = {}
+        unload_risks: List[str] = []
+        for p in internal_poles:
+            nz_static = max(0.1, float(-cap_forces_xyz.get(p.pole_id, np.zeros(3))[2]))
+            nz_gust = max(0.0, float(-cap_f_w.get(p.pole_id, np.zeros(3))[2]))
+            gust_pole_loads[p.pole_id] = round(nz_gust, 2)
+            if nz_gust < 0.35 or (nz_static > 0.6 and nz_gust < 0.22 * nz_static):
+                unload_risks.append(f"{p.pole_id} unloads to {nz_gust:.2f} kN under {config.wind_gust_kmh:.0f} km/h gust")
+        g_peak = float(np.percentile(stretch_w, 98.5)) if len(stretch_w) else 0.0
+        g_safe = (len(unload_risks) == 0) and (max_defl_mm < 420.0)
+        wind_gust_res = StretchWindGustResult(
+            wind_speed_kmh=float(config.wind_gust_kmh),
+            gust_pressure_pa=round(q_pa, 1),
+            max_gust_deflection_mm=round(max_defl_mm, 1),
+            pole_gust_loads_kn=gust_pole_loads,
+            pole_unload_risks=unload_risks,
+            gust_peak_stretch_pct=round(g_peak, 1),
+            safe=g_safe,
+            summary=(
+                f"{config.wind_gust_kmh:.0f} km/h gust (q={q_pa:.0f} Pa): max lift {max_defl_mm:.0f} mm, "
+                + ("ALL POLES LOADED & STABLE" if g_safe else ("UNLOAD/FLUTTER RISK: " + "; ".join(unload_risks) if unload_risks else f"excess billow ({max_defl_mm:.0f} mm — tighten toward Knit Lock-Up!)"))
+            ),
+        )
+
+    # 5. Coupled Priority-Flood Rainwater Ponding Dynamic Sag Check!
+    ponding_res: Optional[StretchPondingResult] = None
+    if config.run_ponding_check and stage > 1:
+        b_set = set(boundary_loop)
+        # Apply an 18 mm cloudburst wet-sheet initiation load (0.18 kN/m^2):
+        # steeply pitched canopies shed it completely (0 L trapped), whereas flat/depressed
+        # bowls sag below their eave rim and trap a real hydrostatic water pocket!
+        f_wet = nodal_self_wt_f.copy()
+        tri_wet_kn = 0.18 * area0
+        np.add.at(f_wet[:, 2], i0, -tri_wet_kn / 3.0)
+        np.add.at(f_wet[:, 2], i1, -tri_wet_kn / 3.0)
+        np.add.at(f_wet[:, 2], i2, -tri_wet_kn / 3.0)
+        nodes_wet, _, _, _, _ = _run_knitted_dr_loop(
+            nodes_init=nodes.copy(),
+            ref_xy=ref_xy,
+            triangles=triangles,
+            dN0_dx=dN0_dx,
+            dN0_dy=dN0_dy,
+            dN1_dx=dN1_dx,
+            dN1_dy=dN1_dy,
+            dN2_dx=dN2_dx,
+            dN2_dy=dN2_dy,
+            area0=area0,
+            grad_sq_sum=grad_sq_sum,
+            fixed_map=fixed_map,
+            fixed_mask=fixed_mask,
+            b_edges_a=b_edges_a,
+            b_edges_b=b_edges_b,
+            b_rest=b_rest,
+            edge_rope_t0=edge_rope_t0,
+            edge_rope_ea=edge_rope_ea,
+            gutter_nodes=gutter_nodes,
+            gutter_z_target=gut_z_target,
+            nodal_ext_f=f_wet,
+            pole_contact_data=pole_contact_data,
+            obs_floor_z=obs_floor_z,
+            fabric_model=fmodel,
+            prestress_scale=max(0.25, ratchet_frac),
+            max_iterations=110,
+            tol=0.02,
+        )
+        nodes_p = nodes_wet.copy()
+        node_h_m, tri_h_mm, vol_l, max_d_mm = compute_water_ponding_depths_m(nodes_p, triangles, b_set)
+        if vol_l > 5.0:
+            # Coupled FSI loop: hydrostatic water weight sags soft un-locked knit -> catches even more water!
+            for _fsi in range(3):
+                f_rain = nodal_self_wt_f.copy()
+                # Nodal water load (kN): rho_w * g * h_w * A_trib  (rho*g = 9.81 kN/m^3)
+                tri_water_kn = 9.81 * (tri_h_mm / 1000.0) * area0
+                np.add.at(f_rain[:, 2], i0, -tri_water_kn / 3.0)
+                np.add.at(f_rain[:, 2], i1, -tri_water_kn / 3.0)
+                np.add.at(f_rain[:, 2], i2, -tri_water_kn / 3.0)
+                nodes_p, _, _, _, _ = _run_knitted_dr_loop(
+                    nodes_init=nodes_p,
+                    ref_xy=ref_xy,
+                    triangles=triangles,
+                    dN0_dx=dN0_dx,
+                    dN0_dy=dN0_dy,
+                    dN1_dx=dN1_dx,
+                    dN1_dy=dN1_dy,
+                    dN2_dx=dN2_dx,
+                    dN2_dy=dN2_dy,
+                    area0=area0,
+                    grad_sq_sum=grad_sq_sum,
+                    fixed_map=fixed_map,
+                    fixed_mask=fixed_mask,
+                    b_edges_a=b_edges_a,
+                    b_edges_b=b_edges_b,
+                    b_rest=b_rest,
+                    edge_rope_t0=edge_rope_t0,
+                    edge_rope_ea=edge_rope_ea,
+                    gutter_nodes=gutter_nodes,
+                    gutter_z_target=gut_z_target,
+                    nodal_ext_f=f_rain,
+                    pole_contact_data=pole_contact_data,
+                    obs_floor_z=obs_floor_z,
+                    fabric_model=fmodel,
+                    prestress_scale=max(0.25, ratchet_frac),
+                    max_iterations=90,
+                    tol=0.02,
+                )
+                node_h_m, tri_h_mm, vol_l, max_d_mm = compute_water_ponding_depths_m(nodes_p, triangles, b_set)
+        sag_inc_mm = (
+            float(np.max(np.maximum(0.0, nodes[:, 2] - nodes_p[:, 2]))) * 1000.0
+            if vol_l > 5.0
+            else 0.0
+        )
+        p_collapse = (vol_l > 120.0) or (max_d_mm > 55.0)
+        p_safe = (vol_l < 25.0) and (max_d_mm < 22.0)
+        ponding_res = StretchPondingResult(
+            pond_volume_liters=round(vol_l, 1),
+            pond_mass_kg=round(vol_l, 1),
+            max_pond_depth_mm=round(max_d_mm, 1),
+            sag_increase_mm=round(sag_inc_mm, 1),
+            tri_pond_depth_mm=tri_h_mm,
+            collapse_risk=p_collapse,
+            safe=p_safe,
+            summary=(
+                "Drainage clean — 0 L water trapped"
+                if vol_l < 1.0
+                else f"Ponding pocket: {vol_l:.0f} L ({vol_l:.0f} kg), max depth {max_d_mm:.0f} mm (+{sag_inc_mm:.0f} mm knit sag)"
+            ),
+        )
+
+    # 6. Build Canonical TensileMesh + Terrain-Following Poles, Cables & Ground Anchors
     psys = STRETCH_POLE_SYSTEMS.get(config.pole_system, STRETCH_POLE_SYSTEMS["alu_6005_t6"])
     gsys = STRETCH_GUY_SYSTEMS.get(config.guy_system, STRETCH_GUY_SYSTEMS["webbing_ratchet_4t"])
     king_pid = str(psys["king_pole_id"])
     side_pid = str(psys["side_pole_id"])
     guy_cid = str(gsys["cable_id"])
 
-    mesh_poles: List[PoleChain] = []
-    for p in internal_poles:
-        mesh_poles.append(
-            PoleChain(
-                name=f"StretchPole_{p.pole_id}",
-                extra_coords_m=[(p.x_m, p.y_m, 0.0), (p.x_m, p.y_m, p.height_m)],
-                role="mast",
-                pole_id=king_pid if p.role == "king" else side_pid,
-                is_rigid_support=True,
-            )
-        )
+    n0_w = float(mat.default_prestress_warp_kn_m)
+    n0_f = float(mat.default_prestress_weft_kn_m)
 
-    # Perimeter side poles (tilted outward 7.5 deg at the base? In stretch tents, tops lean OUT or feet lean IN
-    # slightly so guy rope stays crisp — standard rig has pole base slightly inward ~0.22 m or upright!)
+    mesh_poles: List[PoleChain] = []
+    if stage > 1:
+        for p in internal_poles:
+            zg_p = eval_terrain_z(p.x_m, p.y_m, terrain, obstacles)
+            ps = pole_stability.get(p.pole_id)
+            dx_slip, dy_slip = (0.0, 0.0)
+            if config.simulate_pole_slip and ps is not None and ps.status == "SLIP RISK":
+                dx_slip, dy_slip = ps.slip_vec_xy_m
+            dz_top = math.sqrt(max(0.25, p.height_m**2 - dx_slip**2 - dy_slip**2))
+            mesh_poles.append(
+                PoleChain(
+                    name=f"StretchPole_{p.pole_id}",
+                    extra_coords_m=[(p.x_m, p.y_m, zg_p), (p.x_m + dx_slip, p.y_m + dy_slip, zg_p + dz_top)],
+                    role="mast",
+                    pole_id=king_pid if p.role == "king" else side_pid,
+                    is_rigid_support=True,
+                )
+            )
+
     cx_all = float(np.mean(nodes[:, 0]))
     cy_all = float(np.mean(nodes[:, 1]))
-    for sp in side_poles:
-        v_out = np.array([sp.x_m - cx_all, sp.y_m - cy_all], dtype=np.float64)
-        vn = float(np.linalg.norm(v_out))
-        u_out = v_out / vn if vn > 1e-6 else np.array([1.0, 0.0])
-        lean_m = sp.height_m * math.tan(math.radians(sp.tilt_out_deg)) * 0.45
-        bx = sp.x_m - u_out[0] * lean_m
-        by = sp.y_m - u_out[1] * lean_m
-        mesh_poles.append(
-            PoleChain(
-                name=f"SidePole_{sp.pole_id}",
-                extra_coords_m=[(bx, by, 0.0), (sp.x_m, sp.y_m, sp.height_m)],
-                role="mast",
-                pole_id=side_pid,
-                is_rigid_support=True,
+    if stage > 1:
+        for sp in side_poles:
+            # Find matching anchor elevation on terrain
+            zg_sp = eval_terrain_z(sp.x_m, sp.y_m, terrain, obstacles)
+            v_out = np.array([sp.x_m - cx_all, sp.y_m - cy_all], dtype=np.float64)
+            vn = float(np.linalg.norm(v_out))
+            u_out = v_out / vn if vn > 1e-6 else np.array([1.0, 0.0])
+            lean_m = sp.height_m * math.tan(math.radians(sp.tilt_out_deg)) * 0.45
+            bx = sp.x_m - u_out[0] * lean_m
+            by = sp.y_m - u_out[1] * lean_m
+            zg_b = eval_terrain_z(bx, by, terrain, obstacles)
+            mesh_poles.append(
+                PoleChain(
+                    name=f"SidePole_{sp.pole_id}",
+                    extra_coords_m=[(bx, by, zg_b), (sp.x_m, sp.y_m, zg_sp + sp.height_m)],
+                    role="mast",
+                    pole_id=side_pid,
+                    is_rigid_support=True,
+                )
             )
-        )
 
-    # Edge boundary rope / hem chain
     edge_cables = [
         CableChain(
             name="StretchPerimeterHem",
@@ -1133,26 +1515,26 @@ def solve_stretch_form_finding(
         )
     ]
 
-    # Guy ropes from EVERY anchored perimeter lug out to ground pegs/ballast!
+    # Guy ropes from EVERY anchored perimeter lug out to terrain-following ground pegs/ballast!
     guy_cables: List[GuyCable] = []
     anchor_checks: List[StretchAnchorLoadCheck] = []
     max_pullout_kgf = 0.0
     guy_out = float(config.guy_offset_m)
+    mean_lock_mult = 1.0 + 0.65 * (knit_summary.get("locked_pct", 0.0) / 100.0) + 1.4 * (knit_summary.get("overstretch_pct", 0.0) / 100.0)
     for idx_a, (ni, sname, z_val) in enumerate(boundary_anchors, start=1):
         pt = nodes[ni]
         v_out = np.array([pt[0] - cx_all, pt[1] - cy_all], dtype=np.float64)
         vn = float(np.linalg.norm(v_out))
         u_out = v_out / vn if vn > 1e-6 else np.array([1.0, 0.0])
-        # Higher pole -> guy rope runs further out (~0.75 * H or guy_offset_m) for optimal ~45° stake angle!
-        dist_out = max(0.55, guy_out if z_val > 1.0 else 0.65)
-        g_xyz = (float(pt[0] + u_out[0] * dist_out), float(pt[1] + u_out[1] * dist_out), 0.0)
-        # Estimate characteristic + gust guy-rope tension from boundary tension + tributary wind area
+        dist_out = max(0.65, guy_out if z_val > 1.0 else 0.75)
+        gx = float(pt[0] + u_out[0] * dist_out)
+        gy = float(pt[1] + u_out[1] * dist_out)
+        gz = eval_terrain_z(gx, gy, terrain, obstacles)
+        g_xyz = (gx, gy, gz)
         t_trib_m = max(1.5, (2.0 * (config.width_m + config.length_m)) / max(len(boundary_anchors), 4))
-        # Characteristic prestress + service wind tension (kN)
-        t_guy_kn = max(1.2, 0.55 * (n0_w + n0_f) * t_trib_m + 0.12 * z_val * t_trib_m)
+        t_guy_kn = max(1.0, (0.48 * (n0_w + n0_f) * t_trib_m + 0.12 * z_val * t_trib_m) * ratchet_frac * mean_lock_mult)
         if z_val <= 0.4:
-            t_guy_kn *= 0.85  # Low pinned corner has lower guy angle uplift
-        # Pull-out force on ground peg (kgf): 1 kN = 101.97 kgf
+            t_guy_kn *= 0.85
         pullout_kgf = t_guy_kn * 101.97
         max_pullout_kgf = max(max_pullout_kgf, pullout_kgf)
         guy_cables.append(
@@ -1174,6 +1556,8 @@ def solve_stretch_form_finding(
                 recommend_two_peg_plate=pullout_kgf > 320.0,
             )
         )
+    if wind_gust_res is not None:
+        wind_gust_res.gust_max_anchor_kgf = round(max_pullout_kgf * 1.45, 0)
 
     if config.shape == "octa":
         surface_grid: Dict[str, Any] = {
@@ -1214,30 +1598,42 @@ def solve_stretch_form_finding(
         },
     )
 
-    # Curvature & Rainwater Ponding Diagnostics
     areas_3d, _ = mesh.triangle_areas_and_normals()
     surf_area = float(np.sum(areas_3d))
     k_g, k_h, anti_frac, ponding_nodes = _compute_curvatures_and_ponding(mesh)
     c_lens, c_sags = _measure_cable_geometry(mesh)
 
-    # Pole Structural Compression & Euler Buckling Verification + Modular Section Breakdown
+    # 7. Pole Structural Compression, Euler Buckling, 360° Overflow, Cap Slip & Wind Unload Summary
     pole_checks: List[StretchPoleLoadCheck] = []
     modular_pack: Dict[str, int] = {"3.0m": 0, "2.0m": 0, "1.5m": 0, "connectors": 0}
     max_pole_load = 0.0
+    any_slip_risk = False
     all_poles_list = list(internal_poles) + list(side_poles)
     for p in all_poles_list:
         pmat = get_pole_material(king_pid if p.role == "king" else side_pid)
-        # Euler buckling N_cr = pi^2 * E * I / L^2  (E in GPa -> 1e6 kN/m^2, I in mm^4 -> 1e-12 m^4)
         e_kn_m2 = pmat.e_gpa * 1.0e6
         i_m4 = pmat.inertia_mm4 * 1.0e-12
         n_cr_kn = (math.pi**2 * e_kn_m2 * i_m4) / max(p.height_m**2, 0.25)
+        zg_p = eval_terrain_z(p.x_m, p.y_m, terrain, obstacles)
         if p.role in ("king", "queen"):
-            # Contact reaction from stretch membrane + 1.5× ULS gust/rain envelope allowance
-            base_fz = max(1.8 if p.role == "king" else 1.1, pole_reactions.get(p.pole_id, 2.2))
-            axial_kn = base_fz * 1.65
+            f_cap = cap_forces_xyz.get(p.pole_id, np.zeros(3))
+            base_fz = max(0.8 if stage > 1 else 0.1, float(-f_cap[2]))
+            axial_kn = base_fz * 1.55
+            ps = pole_stability.get(p.pole_id)
+            g_load = wind_gust_res.pole_gust_loads_kn.get(p.pole_id, base_fz) if wind_gust_res else base_fz
+            st_status = ps.status if ps else "LOCKED"
+            st_warn = ps.warning if ps else ""
+            if wind_gust_res and any(u.startswith(p.pole_id + " ") for u in wind_gust_res.pole_unload_risks):
+                st_status = "UNLOAD RISK"
+                st_warn = (st_warn + "; " if st_warn else "") + f"Wind gust unloads cap to {g_load:.2f} kN"
+            if st_status in ("SLIP RISK", "UNLOAD RISK"):
+                any_slip_risk = True
         else:
-            # Perimeter side pole resists vertical component of guy rope (~0.70 * T_guy)
-            axial_kn = max(1.0, 0.72 * (max_pullout_kgf / 101.97))
+            axial_kn = max(0.9, 0.72 * (max_pullout_kgf / 101.97))
+            ps = None
+            g_load = axial_kn * 0.8
+            st_status = "ANCHORED"
+            st_warn = ""
         max_pole_load = max(max_pole_load, axial_kn)
         fos = n_cr_kn / max(axial_kn, 0.1)
         secs = decompose_modular_pole_sections(p.height_m) if config.pole_system == "alu_6005_t6" else [round(p.height_m, 2)]
@@ -1256,17 +1652,27 @@ def solve_stretch_form_finding(
                 buckling_fos=fos,
                 ok=fos >= 2.0,
                 modular_sections=secs,
+                nearest_pole_dist_m=ps.nearest_pole_dist_m if ps else 99.0,
+                nearest_edge_dist_m=ps.nearest_edge_dist_m if ps else 0.0,
+                max_recommended_height_m=ps.max_recommended_height_m if ps else p.height_m,
+                min_overflow_deg=ps.min_overflow_deg if ps else 25.0,
+                lateral_force_kn=ps.lateral_force_kn if ps else 0.0,
+                slip_ratio=ps.slip_ratio if ps else 0.0,
+                predicted_lean_deg=ps.predicted_lean_deg if ps else 0.0,
+                slip_vec_xy_m=ps.slip_vec_xy_m if ps else (0.0, 0.0),
+                wind_gust_load_kn=g_load,
+                stability_status=st_status,
+                stability_ok=(st_status in ("LOCKED", "ANCHORED")),
+                warning=st_warn,
+                terrain_base_z_m=round(zg_p, 2),
             )
         )
 
-    # Stretch Recovery Check (Elastomeric V3 720g recovers cleanly up to 25% strain; M2Pro up to 18%)
-    elastic_limit = 18.0 if config.fabric_id == "stretch_m2pro_730" else 25.0
+    elastic_limit = fmodel.overstretch_strain * 100.0
     peak_stretch = float(np.percentile(tri_stretch_pct, 98.5)) if len(tri_stretch_pct) else 0.0
     mean_stretch = float(np.mean(tri_stretch_pct)) if len(tri_stretch_pct) else 0.0
     stretch_ok = peak_stretch <= elastic_limit
 
-    # Usable Floor Area & Event Capacity (matching real stretch tent capacity tables!)
-    # Sides down reduce usable edge strip by ~1.1 m per pinned-down side
     down_sides = sum(1 for m in config.side_modes.values() if m == "down")
     usable_factor = max(0.68, 0.94 - 0.065 * down_sides)
     plan_area = float(np.sum(area0))
@@ -1275,12 +1681,23 @@ def solve_stretch_form_finding(
     cocktail = int(round(usable_area / 1.5))
     cinema = int(round(usable_area / 1.5))
 
-    # Required site plot size including guy-rope footprint!
     xs_all = [g.anchor_xyz_m[0] for g in guy_cables] + list(nodes[:, 0])
     ys_all = [g.anchor_xyz_m[1] for g in guy_cables] + list(nodes[:, 1])
     plot_w = float(max(xs_all) - min(xs_all))
     plot_l = float(max(ys_all) - min(ys_all))
     fabric_mass_kg = surf_area * (mat.weight_g_m2 / 1000.0)
+
+    has_pond_warn = (ponding_res is not None and not ponding_res.safe) or (
+        len(ponding_nodes) > max(6, int(0.08 * n_nodes))
+    )
+    stage_names = {1: "Stage 1 (Staked)", 2: "Stage 2 (Poles Up)", 3: "Stage 3 (Ratchet Locked)"}
+    slip_tag = " | ⚠ POLE SLIP RISK!" if any_slip_risk else " | Poles Locked"
+    diag = (
+        f"Knitted {fmodel.knit_type.upper()} DR [{stage_names[stage]}, {iters_done} iters]: "
+        f"mean {mean_stretch:.1f}% / peak {peak_stretch:.1f}% (lock ~{fmodel.lock_strain_warp*100:.0f}%), "
+        f"Locked {knit_summary.get('locked_pct', 0):.0f}% / Slack {knit_summary.get('slack_pct', 0):.0f}%"
+        f"{slip_tag}"
+    )
 
     ff_result = FormFindingResult(
         mesh=mesh,
@@ -1295,12 +1712,8 @@ def solve_stretch_form_finding(
         mean_curvature=k_h,
         anticlastic_fraction=anti_frac,
         ponding_node_indices=ponding_nodes,
-        ponding_warning=len(ponding_nodes) > max(4, int(0.05 * n_nodes)),
-        diagnostics=(
-            f"Stretch DR ({iters_done} iters): peak stretch {peak_stretch:.1f}% "
-            f"(limit {elastic_limit:.0f}%), max pole {max_pole_load:.1f} kN, "
-            f"max peg pull-out {max_pullout_kgf:.0f} kgf"
-        ),
+        ponding_warning=has_pond_warn,
+        diagnostics=diag,
     )
 
     return StretchFormFindingResult(
@@ -1324,7 +1737,15 @@ def solve_stretch_form_finding(
         cinema_pax=cinema,
         fabric_mass_kg=fabric_mass_kg,
         modular_pole_pack=modular_pack,
-        diagnostics=ff_result.diagnostics,
+        diagnostics=diag,
+        tri_knit_zones=tri_knit_zones,
+        knit_zone_summary=knit_summary,
+        pole_stability=pole_stability,
+        wind_gust=wind_gust_res,
+        ponding=ponding_res,
+        obstacle_warnings=obstacle_warnings,
+        any_pole_slip_risk=any_slip_risk,
+        rigging_stage=stage,
     )
 
 
@@ -1463,12 +1884,33 @@ def _build_concrete_ballast_shape(ground_m: Tuple[float, float, float]):
     return Part.makeCompound([blk, eye])
 
 
+def _build_3d_slip_arrow(start_m: np.ndarray, dir_xy_m: Tuple[float, float]):
+    """Build a crisp 3D crimson warning arrow showing mushroom-cap slip direction."""
+    import FreeCAD
+    import Part
+
+    dx, dy = float(dir_xy_m[0]), float(dir_xy_m[1])
+    mag = math.hypot(dx, dy)
+    if mag < 0.05:
+        return None
+    ux, uy = dx / mag, dy / mag
+    shaft_len_m = min(1.35, max(0.65, mag * 1.4))
+    p0 = start_m + np.array([0.0, 0.0, 0.16])
+    p1 = p0 + np.array([ux * shaft_len_m, uy * shaft_len_m, 0.0])
+    shaft = _make_aligned_cylinder(p0, p1, radius_mm=34.0)
+    # Cone tip
+    v1 = FreeCAD.Vector(float(p1[0]) * 1000.0, float(p1[1]) * 1000.0, float(p1[2]) * 1000.0)
+    cone_dir = FreeCAD.Vector(ux, uy, 0.0)
+    cone = Part.makeCone(95.0, 4.0, 260.0, v1, cone_dir)
+    return Part.makeCompound([shaft, cone]) if shaft is not None else cone
+
+
 def _apply_stretch_viewport_colors(
     study,
     stretch_res: StretchFormFindingResult,
-    color_mode: str = "fabric",  # "fabric" or "stretch_strain"
+    color_mode: str = "fabric",  # "fabric", "knit_lockup", "stretch_strain", "rain_ponding"
 ) -> None:
-    """Color the 3D stretch membrane either in smooth authentic fabric shade or biaxial stretch % heatmap."""
+    """Color the 3D stretch membrane in smooth fabric shade, Knit Lock-Up zones, strain %, or rain ponding."""
     import FreeCAD
 
     if not FreeCAD.GuiUp or study is None:
@@ -1481,26 +1923,57 @@ def _apply_stretch_viewport_colors(
     show_mesh = bool(getattr(study, "ShowCalculationMesh", False))
     use_smooth = bool(getattr(study, "SmoothNurbsSurface", True)) and surf_obj is not None and surf_obj.ViewObject is not None
 
-    if color_mode == "stretch_strain":
+    if color_mode == "knit_lockup" and len(stretch_res.tri_knit_zones) == len(shell_obj.Shape.Faces):
+        # 0=Slack/Flutter (Blue), 1=Soft Shaping (Green), 2=Knit-Locked Wind-Stable (Gold), 3=Over-Stretched (Red)
+        palette = {
+            0: (0.20, 0.54, 0.94, 1.0),
+            1: (0.18, 0.78, 0.52, 1.0),
+            2: (0.96, 0.75, 0.14, 1.0),
+            3: (0.92, 0.18, 0.18, 1.0),
+        }
+        face_colors = [palette.get(int(z), palette[1]) for z in stretch_res.tri_knit_zones]
+        if surf_obj is not None and surf_obj.ViewObject is not None:
+            surf_obj.ViewObject.Visibility = False
+        shell_obj.ViewObject.Visibility = True
+        shell_obj.ViewObject.DisplayMode = "Flat Lines" if show_mesh else "Shaded"
+        shell_obj.ViewObject.DiffuseColor = face_colors
+        shell_obj.ViewObject.Transparency = 0
+    elif color_mode == "rain_ponding" and stretch_res.ponding is not None and len(stretch_res.ponding.tri_pond_depth_mm) == len(shell_obj.Shape.Faces):
+        _, base_rgb = STRETCH_FABRIC_COLORS.get(stretch_res.config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
+        face_colors = []
+        for d_mm in stretch_res.ponding.tri_pond_depth_mm:
+            if float(d_mm) < 2.0:
+                face_colors.append((base_rgb[0], base_rgb[1], base_rgb[2], 1.0))
+            else:
+                u = min(1.0, float(d_mm) / 45.0)
+                face_colors.append((0.08 * (1.0 - u), 0.74 - 0.36 * u, 0.96, 1.0))
+        if surf_obj is not None and surf_obj.ViewObject is not None:
+            surf_obj.ViewObject.Visibility = False
+        shell_obj.ViewObject.Visibility = True
+        shell_obj.ViewObject.DisplayMode = "Flat Lines" if show_mesh else "Shaded"
+        shell_obj.ViewObject.DiffuseColor = face_colors
+        shell_obj.ViewObject.Transparency = 0
+    elif color_mode == "stretch_strain":
         lim = max(10.0, min(float(stretch_res.elastic_limit_pct), max(float(stretch_res.peak_stretch_pct) * 1.05, 10.0)))
         face_colors = []
         for eps in stretch_res.tri_stretch_pct:
             u = min(1.0, max(0.0, float(eps) / lim))
             if u < 0.35:
                 t = u / 0.35
-                face_colors.append((0.12, 0.48 + 0.38 * t, 0.92 - 0.28 * t, 0.0))
+                face_colors.append((0.12, 0.48 + 0.38 * t, 0.92 - 0.28 * t, 1.0))
             elif u < 0.72:
                 t = (u - 0.35) / 0.37
-                face_colors.append((0.16 + 0.78 * t, 0.86 - 0.08 * t, 0.42 - 0.32 * t, 0.0))
+                face_colors.append((0.16 + 0.78 * t, 0.86 - 0.08 * t, 0.42 - 0.32 * t, 1.0))
             else:
                 t = (u - 0.72) / 0.28
-                face_colors.append((0.96, 0.78 - 0.62 * t, 0.12, 0.0))
+                face_colors.append((0.96, 0.78 - 0.62 * t, 0.12, 1.0))
         if len(face_colors) == len(shell_obj.Shape.Faces):
             if surf_obj is not None and surf_obj.ViewObject is not None:
                 surf_obj.ViewObject.Visibility = False
             shell_obj.ViewObject.Visibility = True
             shell_obj.ViewObject.DisplayMode = "Flat Lines" if show_mesh else "Shaded"
             shell_obj.ViewObject.DiffuseColor = face_colors
+            shell_obj.ViewObject.Transparency = 0
     else:
         _, rgb = STRETCH_FABRIC_COLORS.get(stretch_res.config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
         transp = 12 if stretch_res.config.fabric_color == "white_translucent" else 0
@@ -1529,14 +2002,18 @@ def build_stretch_tent_scene(
     color_mode: str = "fabric",
     show_calculation_mesh: Optional[bool] = None,
 ) -> Tuple[Any, StretchFormFindingResult, RiggingAssemblyResult]:
-    """Build complete 3D FreeCAD stretch tent study + ALL authentic webpage rigging hardware + BOM."""
+    """Build complete 3D FreeCAD stretch tent study, terrain/obstacles, rigging hardware, slip vectors & BOM."""
     import FreeCAD
     import Part
 
     if stretch_res is None:
         stretch_res = solve_stretch_form_finding(config)
 
-    # Remove stale architectural CAD hardware from prior studies so only authentic stretch rigging renders
+    terrain = config.terrain
+    obstacles = config.obstacles or []
+    stage = max(1, min(3, int(getattr(config, "rigging_stage", 3))))
+
+    # Remove stale architectural CAD hardware & terrain from prior studies
     for stale in (
         f"{study_name}_MastsAndPoles",
         f"{study_name}_Cables",
@@ -1544,6 +2021,7 @@ def build_stretch_tent_scene(
         f"{study_name}_AnchorPlates",
         "TensileRiggingAssembly",
         "StretchRiggingAssembly",
+        "StretchSiteTerrain",
     ):
         old = doc.getObject(stale)
         if old is not None:
@@ -1567,14 +2045,17 @@ def build_stretch_tent_scene(
         show_calculation_mesh=show_calculation_mesh,
     )
 
-    # Persist StretchConfigJSON on the study for round-trip editing
     if not hasattr(study, "StretchConfigJSON"):
         study.addProperty("App::PropertyString", "StretchConfigJSON", "Tensile", "Stretch tent parametric config JSON")
     study.StretchConfigJSON = json.dumps(config.to_dict())
 
     _apply_stretch_viewport_colors(study, stretch_res, color_mode=color_mode)
 
-    # Create clean StretchRiggingAssembly group containing ALL real 3D rigging components!
+    # Optional 3D Site Terrain & Obstacles (Sloped Hillside, Rough Ground, Trees, Walls, Boulders)
+    build_terrain_and_obstacles_3d(
+        doc, terrain, obstacles, config.width_m, config.length_m, guy_offset_m=config.guy_offset_m
+    )
+
     grp = doc.addObject("App::DocumentObjectGroup", "StretchRiggingAssembly")
     grp.Label = f"Stretch Tent Rigging ({STRETCH_POLE_SYSTEMS[config.pole_system]['name'].split('(')[0].strip()})"
 
@@ -1586,6 +2067,8 @@ def build_stretch_tent_scene(
     is_alu = config.pole_system == "alu_6005_t6"
 
     pole_shapes = []
+    slip_pole_shapes = []
+    slip_arrow_shapes = []
     connector_shapes = []
     alu_mush_shapes = []
     rub_dome_shapes = []
@@ -1600,67 +2083,91 @@ def build_stretch_tent_scene(
     side_pole_dicts = stretch_res.mesh.params.get("side_poles", [])
     side_poles = [StretchPoleSpec.from_dict(d) for d in side_pole_dicts]
 
-    # 1. Internal King & Queen Push-Up Poles + Mushroom Tops + Universal Slider Base / Rubber Feet
+    # 1. Internal King & Queen Push-Up Poles (terrain-following + simulated pole lean & slip arrows!)
     king_count = 0
     queen_count = 0
     total_pole_len_m = 0.0
     connector_count = 0
-    for p in internal_poles:
-        p0 = np.array([p.x_m, p.y_m, 0.0])
-        p1 = np.array([p.x_m, p.y_m, p.height_m])
-        total_pole_len_m += p.height_m
-        if is_sq:
-            sh = _make_aligned_square_pole(p0, p1, side_mm=100.0)
-        else:
-            r_mm = 38.0 if (p.role == "king" or not is_alu) else 32.0
-            sh = _make_aligned_cylinder(p0, p1, radius_mm=r_mm)
-        if sh is not None:
-            pole_shapes.append(sh)
+    if stage > 1:
+        for p in internal_poles:
+            zg = eval_terrain_z(p.x_m, p.y_m, terrain, obstacles)
+            ps = stretch_res.pole_stability.get(p.pole_id)
+            is_slipping = config.simulate_pole_slip and (ps is not None) and (ps.status == "SLIP RISK")
+            dx_s, dy_s = ps.slip_vec_xy_m if is_slipping else (0.0, 0.0)
+            dz_top = math.sqrt(max(0.25, p.height_m**2 - dx_s**2 - dy_s**2))
+            # Seat visual mushroom cap cleanly underneath the smooth NURBS fabric surface
+            z_vis_top = zg + max(0.5, dz_top - 0.16)
+            p0 = np.array([p.x_m, p.y_m, zg])
+            p1 = np.array([p.x_m + dx_s, p.y_m + dy_s, z_vis_top])
+            p1_arrow = np.array([p.x_m + dx_s, p.y_m + dy_s, zg + dz_top + 0.06])
+            total_pole_len_m += p.height_m
+            if is_sq:
+                sh = _make_aligned_square_pole(p0, p1, side_mm=100.0)
+            else:
+                r_mm = 38.0 if (p.role == "king" or not is_alu) else 32.0
+                sh = _make_aligned_cylinder(p0, p1, radius_mm=r_mm)
+            if sh is not None:
+                if is_slipping:
+                    slip_pole_shapes.append(sh)
+                    arr = _build_3d_slip_arrow(p1_arrow, (dx_s, dy_s))
+                    if arr is not None:
+                        slip_arrow_shapes.append(arr)
+                else:
+                    pole_shapes.append(sh)
 
-        # Modular O-ring pole connector rings at 1.5 / 2.0 / 3.0 m joints (Aluminum 6005-T6!)
-        if is_alu:
-            secs = decompose_modular_pole_sections(p.height_m)
-            z_acc = 0.0
-            for s in secs[:-1]:
-                z_acc += s
-                if 0.3 < z_acc < p.height_m - 0.3:
-                    connector_count += 1
-                    r_c = 42.0 if p.role == "king" else 36.0
-                    connector_shapes.append(
-                        Part.makeCylinder(r_c, 90.0, FreeCAD.Vector(p.x_m * 1000.0, p.y_m * 1000.0, z_acc * 1000.0 - 45.0))
-                    )
+            # Modular O-ring pole connector rings along shaft axis
+            if is_alu:
+                secs = decompose_modular_pole_sections(p.height_m)
+                z_acc = 0.0
+                axis_u = (p1 - p0) / max(float(np.linalg.norm(p1 - p0)), 1e-6)
+                for s in secs[:-1]:
+                    z_acc += s
+                    if 0.3 < z_acc < p.height_m - 0.3:
+                        connector_count += 1
+                        r_c = 42.0 if p.role == "king" else 36.0
+                        c_pt0 = p0 + axis_u * (z_acc - 0.045)
+                        c_pt1 = p0 + axis_u * (z_acc + 0.045)
+                        csh = _make_aligned_cylinder(c_pt0, c_pt1, radius_mm=r_c)
+                        if csh is not None:
+                            connector_shapes.append(csh)
 
-        if p.role == "king":
-            king_count += 1
-            alu_mush_shapes.append(_build_mushroom_top_shape((p.x_m, p.y_m, p.height_m), diam_mm=250.0))
-            base_plate_shapes.append(_build_universal_base_and_slider_shape((p.x_m, p.y_m, 0.0), is_swivel=False))
-        else:
-            queen_count += 1
-            rub_dome_shapes.append(_build_mushroom_top_shape((p.x_m, p.y_m, p.height_m), diam_mm=150.0))
-            rub_foot_shapes.append(_build_rubber_pole_foot_shape((p.x_m, p.y_m, 0.0), diam_mm=110.0))
+            top_tup = (float(p1[0]), float(p1[1]), float(p1[2]))
+            if p.role == "king":
+                king_count += 1
+                alu_mush_shapes.append(_build_mushroom_top_shape(top_tup, diam_mm=250.0))
+                base_plate_shapes.append(_build_universal_base_and_slider_shape((p.x_m, p.y_m, zg), is_swivel=False))
+            else:
+                queen_count += 1
+                rub_dome_shapes.append(_build_mushroom_top_shape(top_tup, diam_mm=150.0))
+                rub_foot_shapes.append(_build_rubber_pole_foot_shape((p.x_m, p.y_m, zg), diam_mm=110.0))
 
-    # 2. Perimeter Side Poles + Black PVC End Caps + Stainless Apex Pins & Bow Shackles + Swivel Base Cups
+    # 2. Perimeter Side Poles (terrain-following!)
     cx_all = float(np.mean(stretch_res.mesh.nodes[:, 0]))
     cy_all = float(np.mean(stretch_res.mesh.nodes[:, 1]))
-    for sp in side_poles:
-        v_out = np.array([sp.x_m - cx_all, sp.y_m - cy_all], dtype=np.float64)
-        vn = float(np.linalg.norm(v_out))
-        u_out = v_out / vn if vn > 1e-6 else np.array([1.0, 0.0])
-        lean_m = sp.height_m * math.tan(math.radians(sp.tilt_out_deg)) * 0.45
-        p0 = np.array([sp.x_m - u_out[0] * lean_m, sp.y_m - u_out[1] * lean_m, 0.0])
-        p1 = np.array([sp.x_m, sp.y_m, sp.height_m])
-        total_pole_len_m += float(np.linalg.norm(p1 - p0))
-        if is_sq:
-            sh = _make_aligned_square_pole(p0, p1, side_mm=100.0)
-        else:
-            r_mm = 25.4 if is_alu else 40.0
-            sh = _make_aligned_cylinder(p0, p1, radius_mm=r_mm)
-        if sh is not None:
-            pole_shapes.append(sh)
-        pvc_cap_shapes.append(_build_outer_cap_apex_pin_shape((sp.x_m, sp.y_m, sp.height_m)))
-        base_plate_shapes.append(_build_universal_base_and_slider_shape((float(p0[0]), float(p0[1]), 0.0), is_swivel=True))
+    if stage > 1:
+        for sp in side_poles:
+            zg_sp = eval_terrain_z(sp.x_m, sp.y_m, terrain, obstacles)
+            v_out = np.array([sp.x_m - cx_all, sp.y_m - cy_all], dtype=np.float64)
+            vn = float(np.linalg.norm(v_out))
+            u_out = v_out / vn if vn > 1e-6 else np.array([1.0, 0.0])
+            lean_m = sp.height_m * math.tan(math.radians(sp.tilt_out_deg)) * 0.45
+            bx = sp.x_m - u_out[0] * lean_m
+            by = sp.y_m - u_out[1] * lean_m
+            zg_b = eval_terrain_z(bx, by, terrain, obstacles)
+            p0 = np.array([bx, by, zg_b])
+            p1 = np.array([sp.x_m, sp.y_m, zg_sp + sp.height_m])
+            total_pole_len_m += float(np.linalg.norm(p1 - p0))
+            if is_sq:
+                sh = _make_aligned_square_pole(p0, p1, side_mm=100.0)
+            else:
+                r_mm = 25.4 if is_alu else 40.0
+                sh = _make_aligned_cylinder(p0, p1, radius_mm=r_mm)
+            if sh is not None:
+                pole_shapes.append(sh)
+            pvc_cap_shapes.append(_build_outer_cap_apex_pin_shape((sp.x_m, sp.y_m, zg_sp + sp.height_m)))
+            base_plate_shapes.append(_build_universal_base_and_slider_shape((float(p0[0]), float(p0[1]), zg_b), is_swivel=True))
 
-    # 3. Guy Ropes / 4-Ton Webbing Ratchet Straps + Ground Anchors (Y25 Rebar Pegs / Concrete / Sandbags)
+    # 3. Guy Ropes / 4-Ton Webbing Ratchet Straps + Ground Anchors (sitting on real terrain z_ground!)
     two_peg_count = 0
     for ac in stretch_res.anchor_checks:
         g_cyl = _make_aligned_cylinder(
@@ -1679,14 +2186,13 @@ def build_stretch_tent_scene(
                 two_peg_count += 1
             anchor_shapes.append(_build_rebar_peg_anchor_shape(ac.ground_xyz_m, two_peg_plate=ac.recommend_two_peg_plate))
 
-    # 4. Waterproof Joining Gutter (for joined_twin) & Laced Clear/Solid Sidewalls & Storm Belts
+    # 4. Waterproof Joining Gutter & Laced Clear/Solid Sidewalls
     gutter_nodes = stretch_res.mesh.params.get("gutter_nodes", [])
-    if gutter_nodes and len(gutter_nodes) >= 2:
+    if gutter_nodes and len(gutter_nodes) >= 2 and stage > 1:
         pts_g = [
             FreeCAD.Vector(float(stretch_res.mesh.nodes[i, 0]) * 1000.0, float(stretch_res.mesh.nodes[i, 1]) * 1000.0, float(stretch_res.mesh.nodes[i, 2]) * 1000.0 - 45.0)
             for i in gutter_nodes
         ]
-        # Continuous waterproof PVC gutter trough suspended along valley!
         for k in range(len(pts_g) - 1):
             p0g = np.array([pts_g[k].x, pts_g[k].y, pts_g[k].z]) / 1000.0
             p1g = np.array([pts_g[k + 1].x, pts_g[k + 1].y, pts_g[k + 1].z]) / 1000.0
@@ -1694,25 +2200,25 @@ def build_stretch_tent_scene(
             if seg is not None:
                 extra_shapes.append(seg)
 
-    # Clear/Solid Laced Sidewall Panels on any side set to "sidewall"!
     sidewall_faces = []
-    if any(m == "sidewall" for m in config.side_modes.values()):
+    if stage > 1 and any(m == "sidewall" for m in config.side_modes.values()):
         b_loop = stretch_res.mesh.edge_cables[0].node_indices if stretch_res.mesh.edge_cables else []
         for k in range(len(b_loop) - 1):
             a_pt = stretch_res.mesh.nodes[b_loop[k]]
             b_pt = stretch_res.mesh.nodes[b_loop[k + 1]]
-            if a_pt[2] < 0.6 and b_pt[2] < 0.6:
+            zga = eval_terrain_z(float(a_pt[0]), float(a_pt[1]), terrain, obstacles)
+            zgb = eval_terrain_z(float(b_pt[0]), float(b_pt[1]), terrain, obstacles)
+            if (a_pt[2] - zga) < 0.6 and (b_pt[2] - zgb) < 0.6:
                 continue
             va = FreeCAD.Vector(a_pt[0] * 1000.0, a_pt[1] * 1000.0, a_pt[2] * 1000.0)
             vb = FreeCAD.Vector(b_pt[0] * 1000.0, b_pt[1] * 1000.0, b_pt[2] * 1000.0)
-            vc = FreeCAD.Vector(b_pt[0] * 1000.0, b_pt[1] * 1000.0, 0.0)
-            vd = FreeCAD.Vector(a_pt[0] * 1000.0, a_pt[1] * 1000.0, 0.0)
+            vc = FreeCAD.Vector(b_pt[0] * 1000.0, b_pt[1] * 1000.0, zgb * 1000.0)
+            vd = FreeCAD.Vector(a_pt[0] * 1000.0, a_pt[1] * 1000.0, zga * 1000.0)
             try:
                 sidewall_faces.append(Part.Face(Part.makePolygon([va, vb, vc, vd, va])))
             except Exception:
                 pass
 
-    # Add grouped Part::Feature objects cleanly (fast rendering & crisp tree!)
     def _add_comp(name: str, label: str, shapes: List[Any], rgb: Tuple[float, float, float], transp: int = 0) -> int:
         if not shapes:
             return 0
@@ -1727,6 +2233,10 @@ def build_stretch_tent_scene(
 
     created = 0
     created += _add_comp("Stretch_Poles", f"Stretch Poles ({len(pole_shapes)}x)", pole_shapes, pole_rgb)
+    if slip_pole_shapes:
+        created += _add_comp("Stretch_SlippingPoles", f"Unstable / Slipping Poles ({len(slip_pole_shapes)}x)", slip_pole_shapes, (0.94, 0.22, 0.18))
+    if slip_arrow_shapes:
+        created += _add_comp("Stretch_PoleSlipVectors", "Pole Cap Slip Direction Vectors", slip_arrow_shapes, (0.98, 0.16, 0.16))
     created += _add_comp("Stretch_Connectors", f"Pole O-Ring Connectors ({len(connector_shapes)}x)", connector_shapes, (0.35, 0.38, 0.42))
     created += _add_comp("Stretch_AluMushroomTops", f"250mm Aluminum Mushroom Tops ({len(alu_mush_shapes)}x)", alu_mush_shapes, (0.86, 0.88, 0.90))
     created += _add_comp("Stretch_RubberDomeTops", f"150mm White Rubber Pole Tops ({len(rub_dome_shapes)}x)", rub_dome_shapes, (0.94, 0.94, 0.92))

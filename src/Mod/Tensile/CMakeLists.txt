@@ -20,6 +20,7 @@ SET(Tensile_Core_SRCS
     tensile_core/wind_normatives.py
     tensile_core/rigging_library.py
     tensile_core/compliance_report.py
+    tensile_core/stretch_physics.py
     tensile_core/stretch_tent.py
 )
 
@@ -38,6 +39,7 @@ SET(Tensile_Test_SRCS
     tensile_test/test_tensile_patterning.py
     tensile_test/test_wind_rigging_compliance.py
     tensile_test/test_stretch_tent.py
+    tensile_test/test_stretch_knitted_physics.py
     tensile_test/test_parametric_surface.py
 )
 
