@@ -52,7 +52,7 @@ flowchart LR
 | Curated Ribbon Tab | What Lives Here |
 | --- | --- |
 | **Features / Sketch / Reference** | Parametric solid modeling, Instant3D drag handles, Smart Extrude, 3D Sketch & Tube Sweep, Sheet Metal bending/unfolding, ISO Fasteners, Fillet/Chamfer Safety Net, Shaded Contours, Gap Diagnostics. |
-| **Assembly** | Smart Mate Connector Triad (`Shift`-to-Lock), Width/Center Mate, Hardware Replicate, `Ctrl+Drag` duplicate, Interactive Exploded View scrubber, DOF indicators & Interference Detection. |
+| **Assembly** | Smart Mate Connector Triad (`Shift`-to-Lock), **Bolted Joint (Hole Series + VDI 2230)**, Width/Center Mate, Hardware Replicate, `Ctrl+Drag` duplicate, Interactive Exploded View scrubber, DOF indicators & Interference Detection. |
 | **FEM / Fluids / Topology** | Guided CalculiX + Gmsh structural & assembly contact studies, Closed-cavity & Open wind-tunnel OpenFOAM CFD with 3D streamlines, and semantic Reverse Topology Optimization for compliant piezo mechanisms. |
 | **Drawing** | View Layout palette, automatic **True 3D Isometric/Oblique dimensions**, deduplicated Hole Callouts (`4X Ø9.0 THRU`), BOM + Auto-Balloons on Magnetic Lines, and 1-click multi-format Export Pack. |
 | **Tensile** | Live parametric **Smooth NURBS** membrane canopies (with hidden toggleable calculation mesh), FDM+DR form-finding, CalculiX `*NLGEOM` + OpenFOAM wind coupling, EU/CZ/ES wind/snow compliance, Modular Truss Stage Simulator, 1:1 CNC nesting, and **Freeform Stretch Tent Studio**. |
@@ -197,6 +197,20 @@ Designed for clean 1280×800+ desktop viewports without losing access to any Fre
       <br><br>
       <strong><code>Ctrl+Drag</code> Duplicate &amp; Exploded View Scrubber</strong><br>
       Hold <code>Ctrl</code> while dragging any component to clone a linked <code>App::Link</code> instance in one undoable move. Scrub Exploded Views smoothly from <code>0%–100%</code> with <strong>Play / Pause</strong>, <strong>Collapse</strong>, and 1-click <strong>Send to Drawing</strong>, plus DOF badges (<code>(f)</code> / <code>(-)</code>) and Interference Detection.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/asm_bolted_connection_wizard.png" width="100%" alt="Smart Bolted Connection and VDI 2230 Joint Studio dialog with counterbored cutaway flange and BOM table">
+      <br><br>
+      <strong>Smart Bolted Connection &amp; VDI 2230 Joint Studio (<code>Assembly / Reference → Bolted Joint</code>)</strong><br>
+      Auto-sizes commercial ISO bolt lengths across multi-plate stacks and computes live <strong>VDI 2230 / ISO 898-1</strong> tightening torque (N·m), nominal &amp; residual clamp forces, thread engagement depth, and yield/separation/slip safety factors with CSV &amp; SVG+HTML engineering reports.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/asm_bolted_hole_series_cutaway.png" width="100%" alt="90-degree cutaway counterbored blind-tapped flange with cyan cosmetic threads alongside through-bolted hex-nut lap splice">
+      <br><br>
+      <strong>Multi-Part Hole-Series Machining (Counterbore, Blind Tap &amp; Through-Nut)</strong><br>
+      Ray-casts through plate stacks to cut synchronized ISO 273 clearance bores, counterbores, 90° countersinks, and blind-tapped drill holes with Drawing callouts (<code>8X M8x1.25 6H</code>) + 3D bolt/washer/nut stacks — with a live <strong>90° Cutaway</strong> inspection slice.
     </td>
   </tr>
   <tr>

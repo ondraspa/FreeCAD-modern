@@ -11,6 +11,15 @@ import FreeCAD
 import FreeCADGui
 from PySide import QtCore, QtGui, QtWidgets
 
+from .bolted_connection import (
+    BOLT_PROPERTY_CLASSES,
+    HOLE_SERIES_SPECS,
+    BoltedConnectionReport,
+    build_bolted_connection,
+    evaluate_bolted_joint_vdi2230,
+    export_bolted_joint_csv,
+    export_bolted_joint_html,
+)
 from .dfm_analyzer import (
     DfmAnalysisReport,
     analyze_solid_dfm,
@@ -1471,3 +1480,377 @@ class WeldmentFrameDialog(QtWidgets.QDialog):
             self.status_lbl.setText(f"Exported Printable Shop Cut-List HTML -> {path}")
 
 
+# ---------------------------------------------------------------------------
+# 27.1 Smart Bolted Connection, Hole-Series & VDI 2230 Joint Dialog
+# ---------------------------------------------------------------------------
+class BoltedConnectionDialog(QtWidgets.QDialog):
+    """Multi-part Hole-Series machining, auto-sized ISO hardware stack, and VDI 2230 joint verification."""
+
+    _JOINT_PRESETS = [
+        ("flange_blind_tapped", "Pipe Flange (Blind-Tapped)"),
+        ("lap_plates_through_nut", "Two-Plate Lap (Through + Nut)"),
+        ("selected_solids", "Selected Solids in Document"),
+    ]
+
+    _HEAD_TYPES = [
+        ("iso4762_shcs", "ISO 4762 SHCS"),
+        ("iso4017_hex_bolt", "ISO 4017 Hex Bolt"),
+        ("iso10642_fshcs", "ISO 10642 Countersunk"),
+    ]
+
+    _RECESS_MODES = [
+        ("counterbore", "Counterbore"),
+        ("flush", "Flush Surface"),
+        ("countersink", "90° Countersink"),
+    ]
+
+    _TERMINATIONS = [
+        ("blind_tapped", "Blind Tapped"),
+        ("through_nut", "Through + Hex Nut"),
+    ]
+
+    _FITS = [
+        ("medium", "Medium Fit"),
+        ("close", "Close Fit"),
+        ("loose", "Loose Fit"),
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(parent or FreeCADGui.getMainWindow())
+        self.setObjectName("ModernBoltedConnectionDialog")
+        self.setWindowTitle("Smart Bolted Connection & VDI 2230 Joint Studio")
+        self.setMinimumSize(540, 570)
+        self.resize(555, 590)
+        self.setStyleSheet(_groupbox_qss("ModernBoltedConnectionDialog"))
+        self._report: Optional[BoltedConnectionReport] = None
+        self._build_ui()
+        self._refresh_vdi_preview()
+
+    def _build_ui(self):
+        root = QtWidgets.QVBoxLayout(self)
+        root.setSpacing(6)
+        root.setContentsMargins(10, 8, 10, 8)
+
+        hdr = QtWidgets.QLabel(
+            "<b>Smart Bolted Connection &amp; Hole-Series Generator</b> "
+            "<span style='color:#94a3b8'>— ISO 273 Clearance · Counterbore · Blind Tap · VDI 2230 Torque &amp; Slip</span>"
+        )
+        hdr.setWordWrap(True)
+        root.addWidget(hdr)
+
+        cfg_box = QtWidgets.QGroupBox("Joint Stack, Fastener Spec && Applied Loads")
+        cf = QtWidgets.QFormLayout(cfg_box)
+        cf.setVerticalSpacing(5)
+
+        self.joint_combo = QtWidgets.QComboBox()
+        for key, lbl in self._JOINT_PRESETS:
+            self.joint_combo.addItem(lbl, key)
+        self.joint_combo.currentIndexChanged.connect(self._on_joint_changed)
+        cf.addRow("Joint:", self.joint_combo)
+
+        bolt_row = QtWidgets.QHBoxLayout()
+        self.spec_combo = QtWidgets.QComboBox()
+        for sp in ("M4", "M5", "M6", "M8", "M10", "M12", "M16", "M20", "M24"):
+            self.spec_combo.addItem(sp, sp)
+        self.spec_combo.setCurrentText("M8")
+        self.spec_combo.currentIndexChanged.connect(self._refresh_vdi_preview)
+
+        self.head_combo = QtWidgets.QComboBox()
+        for hk, hlbl in self._HEAD_TYPES:
+            self.head_combo.addItem(hlbl, hk)
+        self.head_combo.currentIndexChanged.connect(self._on_head_changed)
+
+        self.grade_combo = QtWidgets.QComboBox()
+        for gk in BOLT_PROPERTY_CLASSES:
+            self.grade_combo.addItem(f"Class {gk}" if gk[0].isdigit() else gk, gk)
+        self.grade_combo.setCurrentIndex(1)  # Class 10.9 default
+        self.grade_combo.currentIndexChanged.connect(self._refresh_vdi_preview)
+
+        bolt_row.addWidget(self.spec_combo)
+        bolt_row.addWidget(self.head_combo, 1)
+        bolt_row.addWidget(self.grade_combo)
+        cf.addRow("Bolt:", bolt_row)
+
+        hole_row = QtWidgets.QHBoxLayout()
+        self.recess_combo = QtWidgets.QComboBox()
+        for rk, rlbl in self._RECESS_MODES:
+            self.recess_combo.addItem(rlbl, rk)
+        self.term_combo = QtWidgets.QComboBox()
+        for tk, tlbl in self._TERMINATIONS:
+            self.term_combo.addItem(tlbl, tk)
+        self.term_combo.currentIndexChanged.connect(self._refresh_vdi_preview)
+        self.fit_combo = QtWidgets.QComboBox()
+        for fk, flbl in self._FITS:
+            self.fit_combo.addItem(flbl, fk)
+
+        hole_row.addWidget(self.recess_combo, 1)
+        hole_row.addWidget(self.term_combo, 1)
+        hole_row.addWidget(self.fit_combo, 1)
+        cf.addRow("Holes:", hole_row)
+
+        pat_row = QtWidgets.QHBoxLayout()
+        self.count_spin = QtWidgets.QSpinBox()
+        self.count_spin.setRange(1, 32)
+        self.count_spin.setValue(8)
+        self.count_spin.setSuffix(" bolts")
+        self.count_spin.valueChanged.connect(self._refresh_vdi_preview)
+
+        self.pcd_spin = QtWidgets.QDoubleSpinBox()
+        self.pcd_spin.setRange(20.0, 2000.0)
+        self.pcd_spin.setValue(110.0)
+        self.pcd_spin.setSingleStep(5.0)
+        self.pcd_spin.setPrefix("PCD ")
+        self.pcd_spin.setSuffix(" mm")
+
+        self.pitch_y_spin = QtWidgets.QDoubleSpinBox()
+        self.pitch_y_spin.setRange(20.0, 2000.0)
+        self.pitch_y_spin.setValue(70.0)
+        self.pitch_y_spin.setSingleStep(5.0)
+        self.pitch_y_spin.setPrefix("Py ")
+        self.pitch_y_spin.setSuffix(" mm")
+        self.pitch_y_spin.setEnabled(False)
+
+        pat_row.addWidget(self.count_spin)
+        pat_row.addWidget(self.pcd_spin, 1)
+        pat_row.addWidget(self.pitch_y_spin, 1)
+        cf.addRow("Pattern:", pat_row)
+
+        load_row = QtWidgets.QHBoxLayout()
+        self.fa_spin = QtWidgets.QDoubleSpinBox()
+        self.fa_spin.setRange(0.0, 5000.0)
+        self.fa_spin.setValue(18.0)
+        self.fa_spin.setSingleStep(2.0)
+        self.fa_spin.setPrefix("FA ")
+        self.fa_spin.setSuffix(" kN")
+        self.fa_spin.valueChanged.connect(self._refresh_vdi_preview)
+
+        self.fq_spin = QtWidgets.QDoubleSpinBox()
+        self.fq_spin.setRange(0.0, 5000.0)
+        self.fq_spin.setValue(6.0)
+        self.fq_spin.setSingleStep(2.0)
+        self.fq_spin.setPrefix("FQ ")
+        self.fq_spin.setSuffix(" kN")
+        self.fq_spin.valueChanged.connect(self._refresh_vdi_preview)
+
+        self.washer_chk = QtWidgets.QCheckBox("Top Washer")
+        self.washer_chk.setChecked(True)
+        self.cutaway_chk = QtWidgets.QCheckBox("90° Cutaway")
+        self.cutaway_chk.setChecked(False)
+
+        load_row.addWidget(self.fa_spin, 1)
+        load_row.addWidget(self.fq_spin, 1)
+        load_row.addWidget(self.washer_chk)
+        load_row.addWidget(self.cutaway_chk)
+        cf.addRow("Loads:", load_row)
+        root.addWidget(cfg_box)
+
+        self.kpi_card = QtWidgets.QLabel("Calculating VDI 2230 preload and tightening torque...")
+        self.kpi_card.setWordWrap(True)
+        self.kpi_card.setStyleSheet(
+            "background:#0f172a;color:#f8fafc;padding:8px 10px;border-radius:6px;font-size:11.2px;"
+        )
+        root.addWidget(self.kpi_card)
+
+        self.bom_table = QtWidgets.QTableWidget(0, 5)
+        self.bom_table.setHorizontalHeaderLabels(["Item", "Component / Machining Callout", "Standard / Spec", "Qty", "Mass (g)"])
+        bh = self.bom_table.horizontalHeader()
+        bh.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        bh.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
+        bh.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
+        bh.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeToContents)
+        bh.setSectionResizeMode(4, QtWidgets.QHeaderView.ResizeToContents)
+        self.bom_table.verticalHeader().setVisible(False)
+        self.bom_table.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.bom_table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        self.bom_table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        root.addWidget(self.bom_table, 1)
+
+        btn_row = QtWidgets.QHBoxLayout()
+        self.build_btn = QtWidgets.QPushButton("Build Bolted Joint")
+        self.build_btn.setStyleSheet("font-weight:bold;padding:6px 12px;")
+        self.build_btn.clicked.connect(self._build_joint)
+        self.csv_btn = QtWidgets.QPushButton("Export CSV...")
+        self.csv_btn.clicked.connect(self._export_csv)
+        self.html_btn = QtWidgets.QPushButton("Joint HTML...")
+        self.html_btn.clicked.connect(self._export_html)
+        close_btn = QtWidgets.QPushButton("Close")
+        close_btn.clicked.connect(self.close)
+        btn_row.addWidget(self.build_btn, 1)
+        btn_row.addWidget(self.csv_btn)
+        btn_row.addWidget(self.html_btn)
+        btn_row.addWidget(close_btn)
+        root.addLayout(btn_row)
+
+        self.status_lbl = QtWidgets.QLabel(
+            "Tip: Enable '90° Cutaway' to slice clamped plates along two bolt axes and inspect counterbore & blind tap depth."
+        )
+        self.status_lbl.setWordWrap(True)
+        root.addWidget(self.status_lbl)
+
+    def _on_joint_changed(self):
+        preset = str(self.joint_combo.currentData())
+        is_lap = preset == "lap_plates_through_nut"
+        self.pitch_y_spin.setEnabled(is_lap)
+        self.pcd_spin.setPrefix("Px " if is_lap else "PCD ")
+        if is_lap:
+            self.head_combo.setCurrentIndex(1)  # ISO 4017 Hex Bolt
+            self.recess_combo.setCurrentIndex(1)  # Flush Surface
+            self.term_combo.setCurrentIndex(1)  # Through + Hex Nut
+            self.count_spin.setValue(4)
+            self.pcd_spin.setValue(80.0)
+        elif preset == "flange_blind_tapped":
+            self.head_combo.setCurrentIndex(0)  # ISO 4762 SHCS
+            self.recess_combo.setCurrentIndex(0)  # Counterbore
+            self.term_combo.setCurrentIndex(0)  # Blind Tapped
+            self.count_spin.setValue(8)
+            self.pcd_spin.setValue(110.0)
+        self._refresh_vdi_preview()
+
+    def _on_head_changed(self):
+        if str(self.head_combo.currentData()) == "iso10642_fshcs":
+            self.recess_combo.setCurrentIndex(2)  # 90° Countersink
+        self._refresh_vdi_preview()
+
+    def _refresh_vdi_preview(self):
+        spec = str(self.spec_combo.currentData() or "M8")
+        grade = str(self.grade_combo.currentData() or "10.9")
+        head = str(self.head_combo.currentData() or "iso4762_shcs")
+        n_bolts = int(self.count_spin.value())
+        d = float(HOLE_SERIES_SPECS.get(spec, HOLE_SERIES_SPECS["M8"])["close"])
+        est_eng = 1.5 * float(spec[1:]) if spec.startswith("M") else d
+        vdi = evaluate_bolted_joint_vdi2230(
+            spec=spec,
+            bolt_count=n_bolts,
+            grade=grade,
+            head_type=head,
+            thread_engagement_mm=est_eng,
+            axial_load_kn=float(self.fa_spin.value()),
+            shear_load_kn=float(self.fq_spin.value()),
+        )
+        self._update_kpi_label(vdi, headline=f"{n_bolts}× {spec} · Class {grade}")
+
+    def _update_kpi_label(self, vdi, headline: str):
+        import html as _html
+
+        col = {"PASS": "#4ade80", "WARN": "#facc15", "FAIL": "#f87171"}.get(vdi.status, "#f8fafc")
+        self.kpi_card.setText(
+            f"<b style='color:#38bdf8'>{_html.escape(headline)}</b> &nbsp;|&nbsp; "
+            f"VDI 2230: <b style='color:{col}'>{vdi.status}</b><br>"
+            f"Torque: <b style='color:#fbbf24'>{vdi.tightening_torque_nm:.1f} N·m</b> &nbsp;|&nbsp; "
+            f"Preload F<sub>M</sub>: <b>{vdi.preload_per_bolt_kn:.2f} kN</b> ({vdi.total_clamp_kn:.1f} kN tot) &nbsp;|&nbsp; "
+            f"Residual: <b>{vdi.residual_clamp_kn:.1f} kN</b><br>"
+            f"Safety: SF<sub>yield</sub>=<b>{vdi.sf_yield:.2f}</b> &bull; "
+            f"SF<sub>clamp</sub>=<b>{vdi.sf_clamp:.2f}</b> &bull; "
+            f"SF<sub>slip</sub>=<b>{vdi.sf_slip:.2f}</b> &nbsp;|&nbsp; "
+            f"Eng: <b>{vdi.thread_engagement_mm:.1f} mm</b>"
+        )
+
+    def _build_joint(self):
+        doc = FreeCAD.ActiveDocument
+        if doc is None:
+            doc = FreeCAD.newDocument("BoltedJointProject")
+        preset = str(self.joint_combo.currentData() or "flange_blind_tapped")
+        spec = str(self.spec_combo.currentData() or "M8")
+        grade = str(self.grade_combo.currentData() or "10.9")
+        head = str(self.head_combo.currentData() or "iso4762_shcs")
+        recess = str(self.recess_combo.currentData() or "counterbore")
+        term = str(self.term_combo.currentData() or "blind_tapped")
+        fit = str(self.fit_combo.currentData() or "medium")
+        pat_mode = "rect_array" if preset == "lap_plates_through_nut" else "bolt_circle"
+
+        sel_solids = None
+        if preset == "selected_solids":
+            sel_solids = [
+                s.Object
+                for s in FreeCADGui.Selection.getSelectionEx()
+                if getattr(s, "Object", None) is not None and getattr(s.Object, "Shape", None) is not None
+            ]
+
+        try:
+            grp, rep = build_bolted_connection(
+                doc,
+                preset=preset,
+                solids=sel_solids,
+                spec=spec,
+                grade=grade,
+                head_type=head,
+                head_recess=recess,
+                termination=term,
+                clearance_fit=fit,
+                pattern_mode=pat_mode,
+                bolt_count=int(self.count_spin.value()),
+                pcd_mm=float(self.pcd_spin.value()),
+                rect_nx=2,
+                rect_ny=2,
+                pitch_x_mm=float(self.pcd_spin.value()),
+                pitch_y_mm=float(self.pitch_y_spin.value()),
+                add_top_washer=self.washer_chk.isChecked(),
+                add_bottom_washer=True,
+                axial_load_kn=float(self.fa_spin.value()),
+                shear_load_kn=float(self.fq_spin.value()),
+                section_cutaway=self.cutaway_chk.isChecked(),
+            )
+            self._populate_report(rep)
+            try:
+                view = FreeCADGui.ActiveDocument.ActiveView
+                view.viewIsometric()
+                view.fitAll()
+            except Exception:
+                pass
+            self.status_lbl.setText(
+                f"Built {grp.Label} — Total grip {rep.total_grip_mm:.1f} mm, auto bolt length {rep.bolt_length_mm:g} mm ({rep.total_hardware_mass_g:.1f} g)."
+            )
+        except Exception as exc:
+            self.status_lbl.setText(f"Bolted Joint Error: {exc}")
+
+    def _populate_report(self, rep: BoltedConnectionReport):
+        self._report = rep
+        if rep.vdi_check is not None:
+            head_lbl = dict(self._HEAD_TYPES).get(rep.head_type, rep.head_type)
+            self._update_kpi_label(
+                rep.vdi_check,
+                headline=f"{rep.bolt_count}× {head_lbl} {rep.spec} × {rep.bolt_length_mm:g} mm · Class {rep.vdi_check.grade}",
+            )
+
+        rows_total = len(rep.bom_items) + len(rep.layers)
+        self.bom_table.setRowCount(rows_total)
+        r = 0
+        for item in rep.bom_items:
+            self.bom_table.setItem(r, 0, QtWidgets.QTableWidgetItem(f"#{item.item_no}"))
+            self.bom_table.setItem(r, 1, QtWidgets.QTableWidgetItem(item.part_label))
+            self.bom_table.setItem(r, 2, QtWidgets.QTableWidgetItem(item.standard))
+            q_it = QtWidgets.QTableWidgetItem(f"{item.quantity}×")
+            q_it.setForeground(QtGui.QColor("#38bdf8"))
+            self.bom_table.setItem(r, 3, q_it)
+            self.bom_table.setItem(r, 4, QtWidgets.QTableWidgetItem(f"{item.total_mass_g:.1f}"))
+            r += 1
+        for idx, layer in enumerate(rep.layers):
+            h_it = QtWidgets.QTableWidgetItem(f"H{idx + 1}")
+            h_it.setForeground(QtGui.QColor("#fbbf24"))
+            self.bom_table.setItem(r, 0, h_it)
+            self.bom_table.setItem(r, 1, QtWidgets.QTableWidgetItem(f"{layer.label}: {layer.hole_callout}"))
+            self.bom_table.setItem(r, 2, QtWidgets.QTableWidgetItem(f"t={layer.thickness_mm:.1f}mm"))
+            self.bom_table.setItem(r, 3, QtWidgets.QTableWidgetItem(f"{rep.bolt_count}×"))
+            self.bom_table.setItem(r, 4, QtWidgets.QTableWidgetItem("—"))
+            r += 1
+        self.bom_table.resizeRowsToContents()
+
+    def _export_csv(self):
+        if self._report is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export Bolted Joint BOM & Hole Schedule CSV", f"bolted_joint_{self._report.spec}.csv", "CSV Files (*.csv)"
+        )
+        if path:
+            export_bolted_joint_csv(self._report, path)
+            self.status_lbl.setText(f"Exported Bolted Joint CSV -> {path}")
+
+    def _export_html(self):
+        if self._report is None:
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export VDI 2230 Bolted Joint Engineering HTML", f"vdi2230_joint_{self._report.spec}.html", "HTML Report (*.html)"
+        )
+        if path:
+            export_bolted_joint_html(self._report, path)
+            self.status_lbl.setText(f"Exported VDI 2230 Joint HTML -> {path}")

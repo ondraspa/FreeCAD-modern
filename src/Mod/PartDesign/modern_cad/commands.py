@@ -40,6 +40,7 @@ class _ModernCadDialogCommand:
 def register_modern_cad_commands() -> None:
     """Register all Phase 16 & Phase 23 CAD accelerator and DFM commands idempotently."""
     from .ui_dialogs import (
+        BoltedConnectionDialog,
         DfmAnalyzerDialog,
         DirectEditDialog,
         MeshToCadDialog,
@@ -61,6 +62,7 @@ def register_modern_cad_commands() -> None:
         ("Part_TubeFrameSweep", "Modern_TubeSweep.svg", "Tube Sweep", "Sweep round, square, or rectangular hollow structural tubes along a 3D path", lambda: Sketch3DTubeDialog(1), False),
         ("PartDesign_SheetMetalTools", "Modern_SheetMetal.svg", "Sheet Metal", "Base flange, bent edge flanges, K-factor presets, and 1-click flat-pattern DXF", lambda: SheetMetalDialog(), False),
         ("Part_WeldmentFrame", "Modern_WeldmentFrame.svg", "Weldments", "Build structural steel & T-slot aluminum frames with 45° miters, corner gussets, baseplates & stock-bar Saw Cut-List", lambda: WeldmentFrameDialog(), False),
+        ("PartDesign_BoltedConnection", "Modern_BoltedConnection.svg", "Bolted Joint", "Generate multi-part clearance/counterbore/blind-tap Hole Series, auto-sized ISO bolt/washer/nut stacks, and VDI 2230 torque & slip safety checks", lambda: BoltedConnectionDialog(), False),
         ("PartDesign_ThreadTool", "Modern_ThreadTool.svg", "Threads", "Apply lightweight cosmetic threads (for Drawing callouts) or physical 3D-print helical threads", lambda: ThreadsFastenersDialog(1), False),
         ("PartDesign_FastenerLibrary", "Modern_Fasteners.svg", "Fasteners", "Insert built-in ISO/DIN/ANSI screws, bolts, nuts, washers, dowel pins & bearings", lambda: ThreadsFastenersDialog(0), False),
         ("Part_MeshToCadWizard", "Modern_MeshToCad.svg", "Mesh to CAD", "Convert STL/OBJ/3MF meshes into unified OCCT BREP solids & cross-section sketches", lambda: MeshToCadDialog(), False),

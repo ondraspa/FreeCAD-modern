@@ -423,4 +423,137 @@ class TestModernCadAccelerators(unittest.TestCase):
         first_member = grp.Group[0]
         self.assertGreater(len(first_member.Shape.Faces), 20)
 
+    def test_12_vdi2230_bolted_joint_torque_preload_and_safety_factors(self):
+        from modern_cad.bolted_connection import evaluate_bolted_joint_vdi2230
+
+        ok = evaluate_bolted_joint_vdi2230(
+            spec="M8",
+            bolt_count=8,
+            grade="8.8",
+            head_type="iso4762_shcs",
+            thread_engagement_mm=12.0,
+            axial_load_kn=10.0,
+            shear_load_kn=4.0,
+        )
+        self.assertAlmostEqual(ok.stress_area_mm2, 36.61, delta=0.2)
+        self.assertGreaterEqual(ok.preload_per_bolt_kn, 13.0)
+        self.assertLessEqual(ok.preload_per_bolt_kn, 17.0)
+        self.assertGreaterEqual(ok.tightening_torque_nm, 21.0)
+        self.assertLessEqual(ok.tightening_torque_nm, 27.0)
+        self.assertEqual(ok.status, "PASS")
+        self.assertGreater(ok.sf_yield, 1.15)
+        self.assertGreater(ok.sf_clamp, 1.5)
+        self.assertGreater(ok.sf_slip, 1.5)
+
+        fail = evaluate_bolted_joint_vdi2230(
+            spec="M8",
+            bolt_count=8,
+            grade="8.8",
+            head_type="iso4762_shcs",
+            thread_engagement_mm=12.0,
+            axial_load_kn=400.0,
+            shear_load_kn=4.0,
+        )
+        self.assertEqual(fail.status, "FAIL")
+        self.assertLess(fail.sf_clamp, 1.0)
+
+    def test_13_bolted_connection_flange_counterbore_blind_tap_hole_series(self):
+        from modern_cad.bolted_connection import build_bolted_connection
+
+        grp, rep = build_bolted_connection(
+            self.doc,
+            preset="flange_blind_tapped",
+            spec="M8",
+            grade="10.9",
+            head_type="iso4762_shcs",
+            head_recess="counterbore",
+            termination="blind_tapped",
+            bolt_count=8,
+            pcd_mm=110.0,
+            section_cutaway=True,
+        )
+        self.assertIsNotNone(grp)
+        self.assertEqual(len(rep.layers), 2)
+        self.assertIn(rep.bolt_length_mm, (25.0, 30.0))
+        self.assertIsNotNone(rep.vdi_check)
+        self.assertEqual(rep.vdi_check.status, "PASS")
+
+        plates = [o for o in grp.Group if "_Plate_" in o.Name]
+        bolts = [o for o in grp.Group if "_Bolt_" in o.Name]
+        washers = [o for o in grp.Group if "_TopWasher_" in o.Name]
+        cos_threads = [o for o in grp.Group if "_CosmeticThreads" in o.Name]
+
+        self.assertEqual(len(plates), 2)
+        self.assertEqual(len(bolts), 8)
+        self.assertEqual(len(washers), 8)
+        self.assertEqual(len(cos_threads), 1)
+        for o in plates + bolts + washers:
+            self.assertGreater(o.Shape.Volume, 10.0)
+
+        tapped_plate = plates[-1]
+        self.assertTrue(getattr(tapped_plate, "Threaded", False))
+        self.assertIn("8X M8x1.25 6H", getattr(tapped_plate, "CosmeticThreadCallout", ""))
+
+    def test_14_bolted_connection_selected_plates_through_nut_and_exports(self):
+        from modern_cad.bolted_connection import (
+            build_bolted_connection,
+            export_bolted_joint_csv,
+            export_bolted_joint_html,
+        )
+
+        bot_p = self.doc.addObject("Part::Feature", "LowerPlate")
+        bot_p.Shape = Part.makeBox(160.0, 100.0, 12.0, FreeCAD.Vector(-80.0, -50.0, 0.0))
+        top_p = self.doc.addObject("Part::Feature", "UpperPlate")
+        top_p.Shape = Part.makeBox(160.0, 100.0, 12.0, FreeCAD.Vector(-80.0, -50.0, 12.0))
+        self.doc.recompute()
+
+        grp, rep = build_bolted_connection(
+            self.doc,
+            preset="selected_solids",
+            solids=[top_p, bot_p],
+            spec="M10",
+            head_type="iso4017_hex_bolt",
+            head_recess="flush",
+            termination="through_nut",
+            pattern_mode="rect_array",
+            rect_nx=2,
+            rect_ny=2,
+            pitch_x_mm=100.0,
+            pitch_y_mm=56.0,
+            connection_name="LapJoint",
+        )
+        self.assertIsNotNone(grp)
+        self.assertEqual(rep.bolt_count, 4)
+        self.assertGreaterEqual(rep.bolt_length_mm, 35.0)
+        self.assertEqual(len(rep.layers), 2)
+
+        expected_vol = 160.0 * 100.0 * 12.0 - 4.0 * math.pi * (5.5 ** 2) * 12.0
+        plates = [o for o in grp.Group if "_Plate_" in o.Name]
+        self.assertEqual(len(plates), 2)
+        for p in plates:
+            self.assertAlmostEqual(p.Shape.Volume, expected_vol, delta=10.0)
+
+        bolts = [o for o in grp.Group if "_Bolt_" in o.Name]
+        top_w = [o for o in grp.Group if "_TopWasher_" in o.Name]
+        bot_w = [o for o in grp.Group if "_BotWasher_" in o.Name]
+        nuts = [o for o in grp.Group if "_HexNut_" in o.Name]
+        self.assertEqual(len(bolts), 4)
+        self.assertEqual(len(top_w), 4)
+        self.assertEqual(len(bot_w), 4)
+        self.assertEqual(len(nuts), 4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = os.path.join(tmp, "joint.csv")
+            html_path = os.path.join(tmp, "joint.html")
+            export_bolted_joint_csv(rep, csv_path)
+            export_bolted_joint_html(rep, html_path)
+            csv_txt = open(csv_path, "r", encoding="utf-8").read()
+            html_txt = open(html_path, "r", encoding="utf-8").read()
+            self.assertIn("ISO 4017", csv_txt)
+            self.assertIn("VDI 2230", csv_txt)
+            self.assertIn("<svg", html_txt)
+            self.assertIn("VDI 2230", html_txt)
+            self.assertIn("ISO 4017", html_txt)
+
+
 

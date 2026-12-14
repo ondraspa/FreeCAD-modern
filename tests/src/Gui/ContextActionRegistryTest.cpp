@@ -71,6 +71,13 @@ TEST_F(ContextActionRegistryTest, returnsDefaultShortcutBarAndFallsBackForUnknow
     ASSERT_FALSE(sketchCmds.empty());
     EXPECT_EQ(sketchCmds.back(), "Sketcher_LeaveSketch");
 
+    const auto asmCmds = reg.resolveShortcutBarCommands("Assembly");
+    ASSERT_EQ(asmCmds.size(), 15U);
+    EXPECT_NE(
+        std::find(asmCmds.begin(), asmCmds.end(), "PartDesign_BoltedConnection"),
+        asmCmds.end()
+    );
+
     const auto femCmds = reg.resolveShortcutBarCommands("FEM");
     ASSERT_FALSE(femCmds.empty());
     EXPECT_NE(std::find(femCmds.begin(), femCmds.end(), "FEM_ModernNewStudy"), femCmds.end());

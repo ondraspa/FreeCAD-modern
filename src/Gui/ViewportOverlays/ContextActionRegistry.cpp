@@ -279,6 +279,7 @@ void ContextActionRegistry::registerDefaultRules()
             "Assembly_WidthMate",
             "Assembly_Insert",
             "Assembly_Replicate",
+            "PartDesign_BoltedConnection",
             "Assembly_ToggleGrounded",
             "Assembly_ExplodeScrub",
             "Assembly_ViewMates",
@@ -289,7 +290,6 @@ void ContextActionRegistry::registerDefaultRules()
             "Std_ToggleClipPlane",
             "Std_Measure",
             "Drawing_MakeDrawingFromPart",
-            "Std_ViewFitAll",
         },
     });
 
