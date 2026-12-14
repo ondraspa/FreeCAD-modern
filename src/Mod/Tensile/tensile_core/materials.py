@@ -322,7 +322,7 @@ MEMBRANE_MATERIALS: List[MembraneMaterial] = [
     ),
     MembraneMaterial(
         id="stretch_v3_720",
-        name="Knitted 4-Way Semi-Elastic FR — Rental Grade (720 g/m2, ~20% Lock-Up)",
+        name="Freeform® F3 Pro — Knitted 4-Way Semi-Elastic FR (720 g/m², ~20% Lock-Up)",
         category="Knitted-Stretch",
         tensile_strength_warp_kn_m=36.0,
         tensile_strength_weft_kn_m=34.0,

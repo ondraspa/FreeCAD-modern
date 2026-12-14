@@ -443,6 +443,20 @@ flowchart LR
       Renders every authentic Freeform&reg; component in 3D: +160 mm protruding outer poles with Black PVC caps (<code>4AR00015</code>), horizontal Apex Pins (<code>4FS00007</code>) &amp; dual Bow Shackles (<code>4FS00155</code>), signature V-Shaped Twin-Peg Webbing Straps (<code>4FS00043</code>) with angled Y25 stakes &amp; Peg Covers (<code>PEGC0001</code>), Universal Slider (<code>4FS00250</code>), Swivel (<code>4FS00265</code>) &amp; 4-Peg Anchor Base Plates (<code>4FS00260</code>), Framed Clear PVC V3 Sidewalls + J-Pegs (<code>4FS00225</code>), curved half-pipe Joining Gutter V3, Pole Socks, Ground Sheet/Timber Deck, and a 1.78 m rigger scale figure.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_vbridle_720gsm_comparison.png" width="100%" alt="Side-by-side 3D comparison of Freeform F3 Pro 720 g/m2 stretch tent border hanging down 274 mm without V-Bridles vs stretched taut to 29 mm with 3-Leg Window V-Bridles 4FS00020">
+      <br><br>
+      <strong>Freeform&reg; F3 Pro 720 g/m&sup2; Fabric Weight &amp; V-Bridle Border Physics</strong><br>
+      Couples the real <strong>720 g/m&sup2;</strong> canopy self-weight (editable 450&ndash;1100 g/m&sup2;) plus the 3-ply reinforced border hem dead-load directly into the 3D Dynamic Relaxation equilibrium. Without outer 3-Leg Window V-Bridles (<code>4FS00020</code>), the heavy border visibly hangs down (~274 mm) between poles; engaging the flanking V-bridle legs stretches the border taut (~29 mm, &minus;89% droop) and cuts 80 km/h wind-gust flutter by 3&times;.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_f3pro_720gsm_workspace.png" width="100%" alt="Stretch tent workspace showing live 720 g/m2 fabric weight KPI, border droop readout, V-Bridles toggle, and [F3PRO_720] canopy mass in the Freeform rigging BOM">
+      <br><br>
+      <strong>Live Fabric Mass BOM, Border Droop KPI &amp; EN 13782 Dead-Load</strong><br>
+      Displays real-time fabric weight (<code>720 g/m&sup2;</code>, canopy + 3-ply hem mass in kg &amp; kN), live border eave droop status (<em>V-Bridle Taut</em> vs <em>Hanging Warning</em>), an explicit <code>[F3PRO_720]</code> canopy row in the Rigging BOM without mass double-counting, and transfers the true fabric self-weight into pole axial loads, peg pull-out checks, and the EN 13782 Tentbook <code>CO1</code> load combination.
+    </td>
+  </tr>
 </table>
 
 ---

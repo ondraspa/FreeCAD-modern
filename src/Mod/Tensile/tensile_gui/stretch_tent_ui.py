@@ -17,6 +17,7 @@ from PySide import QtCore, QtGui, QtWidgets
 
 from tensile_core.cad_builder import get_active_tensile_study, set_calculation_mesh_visibility
 from tensile_core.freeform_rigging_catalog import FREEFORM_POLE_SOCK_COLORS
+from tensile_core.materials import get_membrane_material
 from tensile_core.stretch_physics import (
     SITE_TERRAIN_MODES,
     SiteObstacleSpec,
@@ -647,7 +648,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         self.kpi_card = QtWidgets.QLabel()
         self.kpi_card.setWordWrap(True)
-        self.kpi_card.setMinimumHeight(118)
+        self.kpi_card.setMinimumHeight(130)
         self.kpi_card.setStyleSheet(
             "background:#0f172a;color:#f8fafc;padding:7px 9px;border-radius:6px;font-size:11px;"
         )
@@ -713,14 +714,29 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.side_combos[sname] = cb
         f1.addRow("Sides:", side_grid)
 
+        fab_row = QtWidgets.QHBoxLayout()
+        fab_row.setSpacing(4)
         self.fabric_combo = QtWidgets.QComboBox()
         self.fabric_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.fabric_combo.setMinimumContentsLength(14)
-        self.fabric_combo.addItem("Knitted 4-Way FR 720 g/m² (~20% Lock-Up)", "stretch_v3_720")
-        self.fabric_combo.addItem("Knitted 4-Way Heavy 730 g/m² (~18% Lock-Up)", "stretch_m2pro_730")
-        self.fabric_combo.addItem("Knitted 4-Way Light 560 g/m² (~22% Lock-Up)", "stretch_light_560")
+        self.fabric_combo.setMinimumContentsLength(12)
+        self.fabric_combo.addItem("Freeform® F3 Pro 4-Way FR (720 g/m²)", "stretch_v3_720")
+        self.fabric_combo.addItem("Knitted 4-Way Heavy 730 g/m² (~18%)", "stretch_m2pro_730")
+        self.fabric_combo.addItem("Knitted 4-Way Light 560 g/m² (~22%)", "stretch_light_560")
         self.fabric_combo.addItem("Knitted 2-Way Aniso 740 g/m² (14%/22%)", "stretch_2way_740")
-        f1.addRow("Fabric:", self.fabric_combo)
+        self.fabric_combo.currentIndexChanged.connect(self._on_fabric_changed)
+        self.fabric_gsm_spin = QtWidgets.QDoubleSpinBox()
+        self.fabric_gsm_spin.setRange(450.0, 1100.0)
+        self.fabric_gsm_spin.setDecimals(0)
+        self.fabric_gsm_spin.setSingleStep(10.0)
+        self.fabric_gsm_spin.setValue(720.0)
+        self.fabric_gsm_spin.setSuffix(" g/m²")
+        self.fabric_gsm_spin.setToolTip(
+            "Canopy fabric areal weight (standard Freeform® F3 Pro = 720 g/m²) used for self-weight gravity droop & pole dead loads"
+        )
+        self.fabric_gsm_spin.valueChanged.connect(self._on_side_override_changed)
+        fab_row.addWidget(self.fabric_combo, 1)
+        fab_row.addWidget(self.fabric_gsm_spin)
+        f1.addRow("Fabric:", fab_row)
 
         col_row = QtWidgets.QHBoxLayout()
         self.color_combo = QtWidgets.QComboBox()
@@ -750,6 +766,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             "Perimeter ratchet tension stretch driving knitted fabric into its ~18-22% stitch lock-up zone"
         )
         self.catenary_chk = QtWidgets.QCheckBox("Catenary Edge Rope")
+        self.catenary_chk.toggled.connect(self._on_side_override_changed)
         opts_row.addWidget(self.prestretch_spin)
         opts_row.addWidget(self.catenary_chk)
         f1.addRow("Ratchet:", opts_row)
@@ -816,10 +833,17 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.sidewall_style_combo.addItem("Solid Fabric V3", "solid_fabric")
         self.sidewall_style_combo.setToolTip("Drop-Down Side V3 Panel Style [SIDEWALL_V3_CLEAR] + 40 cm J-Pegs [4FS00225]")
         self.sidewall_style_combo.currentIndexChanged.connect(self._on_side_override_changed)
+        self.v_bridle_chk = QtWidgets.QCheckBox("V-Bridles")
+        self.v_bridle_chk.setChecked(True)
+        self.v_bridle_chk.setToolTip(
+            "3-Leg Window V-Bridles [4FS00020] on outer poles pulling the heavy 720 g/m² fabric border taut to stop eave hang/droop"
+        )
+        self.v_bridle_chk.toggled.connect(self._on_side_override_changed)
         self.storm_chk = QtWidgets.QCheckBox("Storm Belts")
         self.storm_chk.setToolTip("Include Over-Canopy 6000 daN Safety Storm Belt Set [FR101055]")
         self.storm_chk.toggled.connect(self._on_side_override_changed)
         wall_storm_row.addWidget(self.sidewall_style_combo, 1)
+        wall_storm_row.addWidget(self.v_bridle_chk)
         wall_storm_row.addWidget(self.storm_chk)
         rig_form.addRow("Walls:", wall_storm_row)
 
@@ -1189,8 +1213,12 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.w_spin.setValue(c.width_m)
         self.l_spin.setValue(c.length_m)
         self.eave_spin.setValue(c.eave_height_m)
+        mat_default_gsm = float(get_membrane_material(c.fabric_id).weight_g_m2)
+        eff_gsm_ui = float(c.fabric_weight_g_m2) if float(getattr(c, "fabric_weight_g_m2", 0.0)) > 1.0 else mat_default_gsm
+        self.fabric_gsm_spin.setValue(eff_gsm_ui)
         self.prestretch_spin.setValue(c.pre_stretch_pct)
         self.catenary_chk.setChecked(c.catenary_boundary_rope)
+        self.v_bridle_chk.setChecked(bool(getattr(c, "use_window_v_bridles", True)))
         self.storm_chk.setChecked(c.include_storm_belts)
         self.v_peg_chk.setChecked(bool(getattr(c, "use_v_peg_straps", True)))
         self.swivel_base_chk.setChecked(bool(getattr(c, "use_outer_swivel_bases", False)))
@@ -1251,6 +1279,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.eave_height_m = float(self.eave_spin.value())
         c.rigging_style = str(self.style_combo.currentData())
         c.fabric_id = str(self.fabric_combo.currentData())
+        c.fabric_weight_g_m2 = float(self.fabric_gsm_spin.value())
         c.fabric_color = str(self.color_combo.currentData())
         c.pole_system = str(self.pole_sys_combo.currentData())
         c.anchor_system = str(self.anchor_sys_combo.currentData())
@@ -1258,6 +1287,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.pole_sock_color = str(self.pole_sock_combo.currentData() or "none")
         c.include_groundsheet_deck = str(self.floor_deck_combo.currentData() or "none")
         c.sidewall_style = str(self.sidewall_style_combo.currentData() or "clear_pvc")
+        c.use_window_v_bridles = self.v_bridle_chk.isChecked()
         c.use_v_peg_straps = self.v_peg_chk.isChecked()
         c.use_outer_swivel_bases = self.swivel_base_chk.isChecked()
         c.include_peg_and_ratchet_covers = self.covers_chk.isChecked()
@@ -1280,6 +1310,16 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.run_ponding_check = self.pond_chk.isChecked()
         for sname, cb in self.side_combos.items():
             c.side_modes[sname] = str(cb.currentData())
+
+    def _on_fabric_changed(self):
+        if self._updating:
+            return
+        fid = str(self.fabric_combo.currentData() or "stretch_v3_720")
+        mat = get_membrane_material(fid)
+        self._updating = True
+        self.fabric_gsm_spin.setValue(float(mat.weight_g_m2))
+        self._updating = False
+        self._solve_and_update_3d(fit_view=False)
 
     def _on_preset_changed(self):
         if self._updating:
@@ -1562,10 +1602,34 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             dr_col = "#4ade80"
             dr_txt = "Drain OK"
 
+        eff_gsm = float(getattr(res, "fabric_weight_g_m2", 720.0) or 720.0)
+        eave_droop = float(getattr(res, "border_eave_droop_mm", 0.0) or 0.0)
+        raw_droop = float(getattr(res, "border_droop_no_bridle_mm", 0.0) or 0.0)
+        use_vb = bool(getattr(self._config, "use_window_v_bridles", True))
+        if self._config.catenary_boundary_rope:
+            droop_col = "#4ade80"
+            droop_txt = f"{eave_droop:.0f} mm (Catenary)"
+        elif use_vb:
+            droop_col = "#4ade80" if eave_droop < 65.0 else "#fbbf24"
+            saved_mm = max(0.0, raw_droop - eave_droop)
+            droop_txt = (
+                f"{eave_droop:.0f} mm (V-Bridle Taut, -{saved_mm:.0f}mm)"
+                if saved_mm > 35.0
+                else f"{eave_droop:.0f} mm (V-Bridle)"
+            )
+        elif eave_droop >= 85.0:
+            droop_col = "#fb7185"
+            droop_txt = f"{eave_droop:.0f} mm (⚠ Hang — Fit V-Bridles!)"
+        else:
+            droop_col = "#fbbf24"
+            droop_txt = f"{eave_droop:.0f} mm (No V-Bridle)"
+
         stage_lbl = {1: "Stage 1: Staked", 2: "Stage 2: Poles Up", 3: "Stage 3: Ratchet Locked"}.get(res.rigging_stage, "Stage 3")
         self.kpi_card.setText(
             f"<b style='color:#38bdf8'>{_html.escape(STRETCH_PRESETS.get(self._config.preset_id, {}).get('name', 'Stretch Tent'))}</b> "
             f"<span style='color:#94a3b8'>[{stage_lbl}]</span><br>"
+            f"Fabric: <b>{eff_gsm:.0f} g/m²</b> ({res.fabric_mass_kg:.0f} kg) | "
+            f"Border: <b style='color:{droop_col}'>{droop_txt}</b><br>"
             f"Knit Lock-Up: <b style='color:#facc15'>{locked_pct:.0f}% Locked</b> / "
             f"<span style='color:#60a5fa'>{slack_pct:.0f}% Slack</span> | "
             f"Peak=<b style='color:{st_col}'>{res.peak_stretch_pct:.1f}%</b><br>"
@@ -1631,8 +1695,19 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.pole_table.setItem(r, 4, st_it)
         self.pole_table.resizeRowsToContents()
 
-        # Populate live Wind Gust, Rain Ponding & Obstacle Clearance banner on Tab 3
+        # Populate live Wind Gust, Rain Ponding & Border Gravity Droop banner on Tab 3
         lines = []
+        if (not self._config.catenary_boundary_rope) and (not use_vb) and eave_droop >= 85.0:
+            lines.append(
+                f"<span style='color:#fb7185'><b>Border Gravity Hang ({eff_gsm:.0f} g/m²):</b> "
+                f"Open border drops {eave_droop:.0f} mm between outer poles without 3-Leg Window V-Bridles! "
+                f"Enable <b>V-Bridles</b> on Tab 2 to stretch hem taut.</span>"
+            )
+        elif (not self._config.catenary_boundary_rope) and use_vb and raw_droop > eave_droop + 30.0:
+            lines.append(
+                f"<b>Border Tensioning ({eff_gsm:.0f} g/m², {res.fabric_mass_kg:.0f} kg):</b> "
+                f"3-Leg Window V-Bridles [4FS00020] cut border hang from {raw_droop:.0f} mm down to {eave_droop:.0f} mm."
+            )
         if res.wind_gust is not None:
             lines.append(f"<b>Wind Gust:</b> {_html.escape(res.wind_gust.summary)}")
         if res.ponding is not None:

@@ -196,3 +196,56 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertTrue(any("[GUTTER_V3]" in item.name for item in rig_t.bom))
         self.assertTrue(any("[4FS00020" in item.name for item in rig_t.bom))
         self.assertTrue(any("[4FS00227]" in item.name for item in rig_t.bom))
+
+    def test_04_fabric_weight_720gsm_and_vbridle_border_droop_physics(self):
+        # 1. Standard Freeform F3 Pro 720 g/m² self-weight + V-Bridle OFF vs ON on 12x15m Flying Canopy
+        cfg_off = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
+        cfg_off.use_window_v_bridles = False
+        cfg_off.fabric_weight_g_m2 = 720.0
+        cfg_rt = StretchTentConfig.from_dict(cfg_off.to_dict())
+        self.assertFalse(cfg_rt.use_window_v_bridles)
+        self.assertAlmostEqual(cfg_rt.fabric_weight_g_m2, 720.0, places=2)
+
+        _, res_off, rig_off = build_stretch_tent_scene(self.doc, cfg_rt)
+        self.assertAlmostEqual(res_off.fabric_weight_g_m2, 720.0, places=1)
+        # Canopy area (~200+ m²) * 0.72 kg/m² + ~54 m 3-ply hem (~30 kg) -> > 165 kg
+        self.assertGreater(res_off.fabric_mass_kg, 165.0)
+        self.assertAlmostEqual(res_off.fabric_weight_kn, res_off.fabric_mass_kg * 9.81 / 1000.0, delta=0.05)
+        # Explicit F3 Pro 720 g/m² BOM item without double-counting total system mass
+        self.assertTrue(any("[F3PRO_720]" in item.name for item in rig_off.bom))
+        sum_bom_kg = sum(item.total_mass_kg for item in rig_off.bom)
+        self.assertAlmostEqual(rig_off.total_system_mass_kg, sum_bom_kg, delta=0.5)
+
+        # Without V-Bridles, the heavy 720 g/m² border visibly hangs down between outer poles!
+        self.assertGreater(res_off.border_eave_droop_mm, 120.0)
+        b_idx = res_off.mesh.edge_cables[0].node_indices
+        min_hem_z_off = float(res_off.mesh.nodes[b_idx, 2].min())
+        self.assertLess(min_hem_z_off, cfg_off.eave_height_m - 0.10)
+        self.assertIsNone(self.doc.getObject("Stretch_WindowBridles"))
+
+        # 2. Enable 3-Leg Window V-Bridles [4FS00020] -> pulls border taut, slashing gravity droop >= 65%!
+        cfg_on = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
+        cfg_on.use_window_v_bridles = True
+        cfg_on.fabric_weight_g_m2 = 720.0
+        _, res_on, rig_on = build_stretch_tent_scene(self.doc, cfg_on)
+        self.assertLess(res_on.border_eave_droop_mm, 55.0)
+        self.assertLess(res_on.border_eave_droop_mm, 0.35 * res_off.border_eave_droop_mm)
+        self.assertGreater(res_on.max_peg_pullout_kgf, res_off.max_peg_pullout_kgf)
+        self.assertIsNotNone(self.doc.getObject("Stretch_WindowBridles"))
+        self.assertTrue(any("[4FS00020" in item.name for item in rig_on.bom))
+
+        # 3. Fabric weight sensitivity: 900 g/m² hangs deeper and puts more dead-load on poles than 560 g/m²
+        cfg_light = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
+        cfg_light.use_window_v_bridles = False
+        cfg_light.fabric_weight_g_m2 = 560.0
+        res_light = solve_stretch_form_finding(cfg_light)
+
+        cfg_heavy = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
+        cfg_heavy.use_window_v_bridles = False
+        cfg_heavy.fabric_weight_g_m2 = 900.0
+        res_heavy = solve_stretch_form_finding(cfg_heavy)
+
+        self.assertGreater(res_heavy.fabric_mass_kg, res_light.fabric_mass_kg * 1.45)
+        self.assertGreater(res_heavy.border_eave_droop_mm, res_light.border_eave_droop_mm * 1.35)
+        self.assertGreater(res_heavy.max_pole_load_kn, res_light.max_pole_load_kn)
+

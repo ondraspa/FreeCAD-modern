@@ -505,11 +505,13 @@ class StretchTentConfig:
     # Authentic Freeform® Sketchfab hardware & finish options
     pole_sock_color: str = "none"  # "none", "black", "chino_sand", "white", "navy"
     use_v_peg_straps: bool = True  # Freeform 4FS00043 V-shaped twin-peg anchor straps
+    use_window_v_bridles: bool = True  # Freeform 4FS00020 3-leg V-bridle border stretchers preventing 720 g/m² eave hang
     use_outer_swivel_bases: bool = False  # 4FS00265 Swivel Base Cups + 4FS00242 Plates on outer poles
     include_peg_and_ratchet_covers: bool = True  # 4FS00074 Ratchet Covers, PEGC0001 Peg Covers, GL114800 Mushroom Covers
     include_groundsheet_deck: str = "none"  # "none", "groundsheet", "timber_deck"
     show_scale_figure: bool = True  # 1.78 m standing rigger reference figure
     sidewall_style: str = "clear_pvc"  # "clear_pvc" (framed Drop-Down Side V3) or "solid_fabric"
+    fabric_weight_g_m2: float = 0.0  # 0.0 = use active fabric GSM (720 g/m² for Freeform F3 Pro); or custom override
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -541,11 +543,13 @@ class StretchTentConfig:
             "run_ponding_check": bool(self.run_ponding_check),
             "pole_sock_color": str(self.pole_sock_color),
             "use_v_peg_straps": bool(self.use_v_peg_straps),
+            "use_window_v_bridles": bool(self.use_window_v_bridles),
             "use_outer_swivel_bases": bool(self.use_outer_swivel_bases),
             "include_peg_and_ratchet_covers": bool(self.include_peg_and_ratchet_covers),
             "include_groundsheet_deck": str(self.include_groundsheet_deck),
             "show_scale_figure": bool(self.show_scale_figure),
             "sidewall_style": str(self.sidewall_style),
+            "fabric_weight_g_m2": round(float(self.fabric_weight_g_m2), 1),
         }
 
     @classmethod
@@ -579,11 +583,13 @@ class StretchTentConfig:
             run_ponding_check=bool(d.get("run_ponding_check", True)),
             pole_sock_color=str(d.get("pole_sock_color", "none")),
             use_v_peg_straps=bool(d.get("use_v_peg_straps", True)),
+            use_window_v_bridles=bool(d.get("use_window_v_bridles", True)),
             use_outer_swivel_bases=bool(d.get("use_outer_swivel_bases", False)),
             include_peg_and_ratchet_covers=bool(d.get("include_peg_and_ratchet_covers", True)),
             include_groundsheet_deck=str(d.get("include_groundsheet_deck", "none")),
             show_scale_figure=bool(d.get("show_scale_figure", True)),
             sidewall_style=str(d.get("sidewall_style", "clear_pvc")),
+            fabric_weight_g_m2=float(d.get("fabric_weight_g_m2", 0.0)),
         )
 
 
@@ -657,6 +663,10 @@ class StretchFormFindingResult:
     cocktail_pax: int = 0
     cinema_pax: int = 0
     fabric_mass_kg: float = 0.0
+    fabric_weight_g_m2: float = 720.0
+    fabric_weight_kn: float = 0.0
+    border_eave_droop_mm: float = 0.0
+    border_droop_no_bridle_mm: float = 0.0
     modular_pole_pack: Dict[str, int] = field(default_factory=dict)
     diagnostics: str = ""
     # Knitted lock-up, frictional pole stability, wind gust & coupled rain ponding results
@@ -1368,8 +1378,217 @@ def _build_flat_stretch_sheet(
 
 
 # ---------------------------------------------------------------------------
-# Semi-Elastic Knitted Stretch Tent Physics Solver (J-Curve + Friction + Wind + Ponding)
+# Semi-Elastic Knitted Stretch Tent Physics Solver (J-Curve + Friction + V-Bridle Border Gravity + Wind + Ponding)
 # ---------------------------------------------------------------------------
+
+def _find_bridle_flank_nodes(
+    pole_node_idx: int,
+    offset_m: float,
+    nodes_xy: np.ndarray,
+    boundary_loop: List[int],
+    stop_node_set: set,
+) -> Tuple[Optional[int], Optional[int], List[int]]:
+    """Find actual left (-1) and right (+1) flanking boundary nodes clipped by a 3-leg Window V-Bridle
+    (~1.15 m along the hem from an outer pole) plus the boundary edge indices stretched by that bridle."""
+    if not boundary_loop or pole_node_idx not in boundary_loop:
+        return None, None, []
+    n_b = len(boundary_loop)
+    pos0 = boundary_loop.index(pole_node_idx)
+    flank_nodes: List[Optional[int]] = [None, None]
+    bridled_edge_pos: List[int] = []
+
+    for slot, direction in enumerate((-1, +1)):
+        acc = 0.0
+        cur_pos = pos0
+        best_nid: Optional[int] = None
+        for _step in range(max(1, n_b // 4)):
+            nxt_pos = (cur_pos + direction) % n_b
+            nxt_nid = boundary_loop[nxt_pos]
+            if nxt_nid in stop_node_set:
+                break
+            cur_nid = boundary_loop[cur_pos]
+            seg = float(np.linalg.norm(nodes_xy[nxt_nid] - nodes_xy[cur_nid]))
+            acc += seg
+            edge_i = cur_pos if direction > 0 else nxt_pos
+            bridled_edge_pos.append(edge_i)
+            best_nid = nxt_nid
+            cur_pos = nxt_pos
+            if acc >= offset_m:
+                break
+        flank_nodes[slot] = best_nid
+
+    return flank_nodes[0], flank_nodes[1], bridled_edge_pos
+
+
+def _apply_border_gravity_droop_equilibrium(
+    nodes: np.ndarray,
+    boundary_loop: List[int],
+    fixed_anchor_set: set,
+    v_bridle_node_set: set,
+    obs_floor_z: np.ndarray,
+    eff_gsm: float,
+    ratchet_frac: float,
+    has_catenary_rope: bool,
+    use_v_bridles: bool,
+    terrain: SiteTerrainConfig,
+    obstacles: List[SiteObstacleSpec],
+) -> Tuple[np.ndarray, float, float]:
+    """Compute and apply authentic heavy-fabric (e.g. 720 g/m² Freeform F3 Pro) hanging border gravity droop
+    along open elevated eave bays between outer poles.
+
+    Physical mechanism:
+      - A modular knitted border carries both fabric apron self-weight (gsm * g * ~1.75 m overhang strip)
+        and its heavy 3-layer folded reinforced hem + 500 mm webbing lugs (~0.55 kg/m at 720 g/m²).
+      - WITHOUT 3-leg Window V-Bridles (4FS00020) and without an internal steel catenary edge rope,
+        the un-stretched knitted border between outer poles (~3.5-4.5 m span) relaxes inward and hangs
+        visibly downward under gravity: delta = q_border * L_free^2 / (8 * T_hem) (~150-240 mm droop!).
+      - WITH 3-leg Window V-Bridles clipped to flanking 500 mm patches (~1.15 m either side of each
+        outer pole), the free unsupported span shrinks to ~1.5-1.8 m AND outward bridle tension locks
+        T_hem taut, cutting border droop by ~75-85% down to a crisp ~20-40 mm eave!
+    """
+    if len(boundary_loop) < 6:
+        return nodes, 0.0, 0.0
+
+    out = nodes.copy()
+    n_b = len(boundary_loop)
+    # Effective downward line weight (kN/m) of the heavy fabric overhang apron + 3-layer reinforced border hem
+    g_kn_m2 = (max(200.0, float(eff_gsm)) / 1000.0) * 9.81e-3
+    hem_kn_m = 0.0054 * (max(200.0, float(eff_gsm)) / 720.0)
+    q_border_kn_m = g_kn_m2 * 1.75 + hem_kn_m
+
+    anchor_positions = [k for k, ni in enumerate(boundary_loop) if ni in fixed_anchor_set]
+    if len(anchor_positions) < 2:
+        return out, 0.0, 0.0
+
+    # Precompute interior proximity weighting for smooth NURBS-friendly blending behind hanging open eaves
+    cx_m = float(np.mean(out[:, 0]))
+    cy_m = float(np.mean(out[:, 1]))
+    b_set = set(boundary_loop)
+    interior_idx = np.array([i for i in range(len(out)) if i not in b_set and i not in fixed_anchor_set], dtype=np.int32)
+
+    droop_b_z = np.zeros(len(out), dtype=np.float64)
+    droop_b_xy = np.zeros((len(out), 2), dtype=np.float64)
+    max_actual_droop_m = 0.0
+    max_no_bridle_droop_m = 0.0
+    hanging_pts_xy: List[np.ndarray] = []
+    hanging_dz_vals: List[float] = []
+
+    t_free_unbridled = max(0.08, 0.16 * max(0.45, float(ratchet_frac)))
+    t_bridled = max(0.35, 1.05 * max(0.35, float(ratchet_frac)))
+    t_catenary = max(0.85, 2.55 * max(0.35, float(ratchet_frac)))
+
+    for ai in range(len(anchor_positions)):
+        p0 = anchor_positions[ai]
+        p1 = anchor_positions[(ai + 1) % len(anchor_positions)]
+        # Walk CCW from p0 to p1 along boundary_loop
+        span_pos: List[int] = [p0]
+        cur = p0
+        while cur != p1 and len(span_pos) <= n_b:
+            cur = (cur + 1) % n_b
+            span_pos.append(cur)
+        if len(span_pos) <= 2:
+            continue
+
+        ni0 = boundary_loop[p0]
+        ni1 = boundary_loop[p1]
+        zg0 = eval_terrain_z(float(out[ni0, 0]), float(out[ni0, 1]), terrain, obstacles)
+        zg1 = eval_terrain_z(float(out[ni1, 0]), float(out[ni1, 1]), terrain, obstacles)
+        h0 = float(out[ni0, 2]) - zg0
+        h1 = float(out[ni1, 2]) - zg1
+        # Only open elevated eave spans hang under gravity (closed 'down' hems are pinned to ground!)
+        if h0 < 0.95 or h1 < 0.95:
+            continue
+
+        bay_vec = out[ni1, :2] - out[ni0, :2]
+        L_bay = float(np.linalg.norm(bay_vec))
+        if L_bay < 1.0:
+            continue
+
+        # Analytical baseline droop if this bay had NO V-bridles & NO steel catenary rope
+        droop_nb = min(0.42, (q_border_kn_m * L_bay * L_bay) / (8.0 * t_free_unbridled))
+        max_no_bridle_droop_m = max(max_no_bridle_droop_m, droop_nb)
+
+        # Partition this pole-to-pole bay into sub-spans at active V-bridle flanking patch nodes!
+        sub_breaks = [0]
+        if use_v_bridles and not has_catenary_rope:
+            for local_k in range(1, len(span_pos) - 1):
+                if boundary_loop[span_pos[local_k]] in v_bridle_node_set:
+                    sub_breaks.append(local_k)
+        sub_breaks.append(len(span_pos) - 1)
+
+        # Outward normal for subtle inward border scallop when un-bridled
+        mid_pt = 0.5 * (out[ni0, :2] + out[ni1, :2])
+        in_dir = np.array([cx_m - mid_pt[0], cy_m - mid_pt[1]], dtype=np.float64)
+        in_mag = float(np.linalg.norm(in_dir))
+        in_u = (in_dir / in_mag) if in_mag > 1.0e-5 else np.array([0.0, 0.0])
+
+        for sb_i in range(len(sub_breaks) - 1):
+            k_a = sub_breaks[sb_i]
+            k_b = sub_breaks[sb_i + 1]
+            na = boundary_loop[span_pos[k_a]]
+            nb = boundary_loop[span_pos[k_b]]
+            L_sub = float(np.linalg.norm(out[nb, :2] - out[na, :2]))
+            if has_catenary_rope:
+                t_eff = t_catenary
+            elif use_v_bridles and (na in v_bridle_node_set or nb in v_bridle_node_set):
+                t_eff = t_bridled
+            else:
+                t_eff = t_free_unbridled
+
+            # Sub-span gravity catenary droop + tiny residual tensioned ripple (15-28 mm when V-bridled)
+            sub_droop_max = min(0.42, (q_border_kn_m * L_sub * L_sub) / (8.0 * t_eff))
+            if use_v_bridles and not has_catenary_rope and L_sub > 0.6:
+                sub_droop_max = max(sub_droop_max, min(0.032, 0.014 * (eff_gsm / 720.0) * (L_sub / 1.5)))
+            max_actual_droop_m = max(max_actual_droop_m, sub_droop_max)
+
+            z_chord_a = float(out[na, 2])
+            z_chord_b = float(out[nb, 2])
+            for lk in range(k_a + 1, k_b):
+                ni_cur = boundary_loop[span_pos[lk]]
+                if ni_cur in fixed_anchor_set:
+                    continue
+                s = float(lk - k_a) / float(max(1, k_b - k_a))
+                arch_parab = 4.0 * s * (1.0 - s)
+                z_chord = (1.0 - s) * z_chord_a + s * z_chord_b
+                target_z = z_chord - sub_droop_max * arch_parab
+                # Record downward border droop (relative to current raised DR position or chord)
+                dz = min(0.0, target_z - float(out[ni_cur, 2]))
+                droop_b_z[ni_cur] = min(droop_b_z[ni_cur], dz)
+                # Un-bridled heavy borders also bow slightly inward in plan as the fabric relaxes!
+                if (not use_v_bridles) and (not has_catenary_rope):
+                    droop_b_xy[ni_cur] += in_u * (0.42 * sub_droop_max * arch_parab)
+                hanging_pts_xy.append(out[ni_cur, :2].copy())
+                hanging_dz_vals.append(dz)
+
+    # Apply border hanging deflection cleanly
+    for ni in boundary_loop:
+        if ni in fixed_anchor_set:
+            continue
+        if droop_b_z[ni] < -1.0e-5:
+            out[ni, 2] = max(float(obs_floor_z[ni]), float(out[ni, 2]) + float(droop_b_z[ni]))
+            out[ni, 0] += float(droop_b_xy[ni, 0])
+            out[ni, 1] += float(droop_b_xy[ni, 1])
+
+    # Blend hanging border drape smoothly ~1.2 m inward so the smooth NURBS canopy drapes without kinks!
+    if hanging_pts_xy and len(interior_idx) > 0:
+        h_xy = np.asarray(hanging_pts_xy, dtype=np.float64)
+        h_dz = np.asarray(hanging_dz_vals, dtype=np.float64)
+        int_xy = out[interior_idx, :2]
+        # Nearest hanging border node for each interior node
+        diff = int_xy[:, None, :] - h_xy[None, :, :]
+        d2 = np.sum(diff * diff, axis=2)
+        near_j = np.argmin(d2, axis=1)
+        near_d2 = d2[np.arange(len(interior_idx)), near_j]
+        # Only blend within 1.6 m of the hanging open border
+        near_mask = near_d2 < (1.65 ** 2)
+        if np.any(near_mask):
+            idx_m = interior_idx[near_mask]
+            w_fade = np.exp(-near_d2[near_mask] / (0.82 ** 2)) * 0.72
+            dz_int = h_dz[near_j[near_mask]] * w_fade
+            out[idx_m, 2] = np.maximum(obs_floor_z[idx_m], out[idx_m, 2] + dz_int)
+
+    return out, round(max_actual_droop_m * 1000.0, 1), round(max_no_bridle_droop_m * 1000.0, 1)
+
 
 def _run_knitted_dr_loop(
     nodes_init: np.ndarray,
@@ -1388,8 +1607,8 @@ def _run_knitted_dr_loop(
     b_edges_a: np.ndarray,
     b_edges_b: np.ndarray,
     b_rest: np.ndarray,
-    edge_rope_t0: float,
-    edge_rope_ea: float,
+    edge_rope_t0: Any,
+    edge_rope_ea: Any,
     gutter_nodes: List[int],
     gutter_z_target: float,
     nodal_ext_f: np.ndarray,
@@ -1399,12 +1618,15 @@ def _run_knitted_dr_loop(
     prestress_scale: float = 1.0,
     max_iterations: int = 340,
     tol: float = 0.02,
+    v_bridle_ties: Optional[List[Tuple[int, np.ndarray, float]]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, np.ndarray], float, int]:
     """Core vectorized Dynamic Relaxation solver for J-shaped knitted stretch fabrics.
 
     Features:
       - Exact C1 J-shaped loop-locking constitutive model (soft up to ~18-22%, then 15-25x stiffer).
       - Adaptive Gershgorin nodal mass so 25x lock-up stiffness jumps stay unconditionally stable.
+      - Per-edge border hem tensioning + real 3D 3-leg Window V-Bridle (4FS00020) outward stretching
+        forces on flanking 500 mm border patches.
       - Unilateral frictional mushroom-cap contact: allows tangential membrane slip across the cap
         whenever lateral shear exceeds Coulomb friction mu_cap * N, and accumulates 3D cap force F_xyz.
       - Unilateral terrain & obstacle draping floor (walls, boulders, low trees/hedges).
@@ -1423,10 +1645,19 @@ def _run_knitted_dr_loop(
     residual_ratio = 1.0
     iters_done = 0
 
-    edge_k_base = edge_rope_ea / np.maximum(b_rest, 0.15)
+    edge_t0_arr = np.broadcast_to(np.asarray(edge_rope_t0, dtype=np.float64), b_rest.shape)
+    edge_ea_arr = np.broadcast_to(np.asarray(edge_rope_ea, dtype=np.float64), b_rest.shape)
+    edge_k_base = edge_ea_arr / np.maximum(b_rest, 0.15)
     k_edge_nodal = np.full(n_nodes, 2.0, dtype=np.float64)
     np.add.at(k_edge_nodal, b_edges_a, edge_k_base)
     np.add.at(k_edge_nodal, b_edges_b, edge_k_base)
+
+    # Prepack 3-leg Window V-Bridle spring-cable ties (node_idx -> O-ring outward tension pull!)
+    vb_nodes = np.array([t[0] for t in v_bridle_ties], dtype=np.int32) if v_bridle_ties else np.zeros(0, dtype=np.int32)
+    vb_orings = np.asarray([t[1] for t in v_bridle_ties], dtype=np.float64) if v_bridle_ties else np.zeros((0, 3), dtype=np.float64)
+    vb_lrest = np.array([t[2] for t in v_bridle_ties], dtype=np.float64) if v_bridle_ties else np.zeros(0, dtype=np.float64)
+    if len(vb_nodes) > 0:
+        np.add.at(k_edge_nodal, vb_nodes, 12.0 / np.maximum(vb_lrest, 0.35))
 
     # Initial nodal mass estimate
     mass = np.full(n_nodes, 8.0, dtype=np.float64)
@@ -1479,14 +1710,23 @@ def _run_knitted_dr_loop(
         np.add.at(f_tot, i1, f1)
         np.add.at(f_tot, i2, f2)
 
-        # Perimeter catenary boundary rope / reinforced lug hem tension
+        # Perimeter catenary boundary rope / reinforced lug hem tension (per-edge!)
         eb_vec = nodes[b_edges_b] - nodes[b_edges_a]
         eb_len = np.linalg.norm(eb_vec, axis=1)
         eb_eps = np.maximum(0.0, (eb_len - b_rest) / np.maximum(b_rest, 0.05))
-        t_edge = edge_rope_t0 * prestress_scale + edge_rope_ea * eb_eps
+        t_edge = edge_t0_arr * prestress_scale + edge_ea_arr * eb_eps
         f_edge = eb_vec * (t_edge / np.maximum(eb_len, 1.0e-6))[:, None]
         np.add.at(f_tot, b_edges_a, f_edge)
         np.add.at(f_tot, b_edges_b, -f_edge)
+
+        # Active 3-Leg Window V-Bridle (4FS00020) outward stretching forces on flanking 500 mm border patches
+        if len(vb_nodes) > 0:
+            v_vec = vb_orings - nodes[vb_nodes]
+            v_len = np.linalg.norm(v_vec, axis=1)
+            v_eps = np.maximum(0.0, (v_len - vb_lrest) / np.maximum(vb_lrest, 0.25))
+            t_vb = np.minimum(2.2, 0.65 * prestress_scale + 10.0 * v_eps)
+            f_vb = v_vec * (t_vb / np.maximum(v_len, 1.0e-6))[:, None]
+            np.add.at(f_tot, vb_nodes, f_vb)
 
         # Joined twin central waterproof gutter trough hold-down
         if gutter_nodes:
@@ -1901,25 +2141,81 @@ def solve_stretch_form_finding(
     dN2_dy = (p1_0[:, 0] - p0_0[:, 0]) * inv_2a
     grad_sq_sum = dN0_dx**2 + dN0_dy**2 + dN1_dx**2 + dN1_dy**2 + dN2_dx**2 + dN2_dy**2
 
-    # Self-weight nodal load (-Z, kN)
-    g_kn_m2 = (mat.weight_g_m2 / 1000.0) * 9.81 / 1000.0
+    # Exact Fabric Self-Weight (e.g. Freeform® F3 Pro 720 g/m²) + 3-Layer Reinforced Border Hem Mass (-Z, kN)
+    eff_gsm = float(config.fabric_weight_g_m2) if float(getattr(config, "fabric_weight_g_m2", 0.0)) > 10.0 else float(mat.weight_g_m2)
+    g_kn_m2 = (eff_gsm / 1000.0) * 9.81 / 1000.0
     nodal_self_wt_f = np.zeros((n_nodes, 3), dtype=np.float64)
     np.add.at(nodal_self_wt_f[:, 2], i0, -area0 * g_kn_m2 / 3.0)
     np.add.at(nodal_self_wt_f[:, 2], i1, -area0 * g_kn_m2 / 3.0)
     np.add.at(nodal_self_wt_f[:, 2], i2, -area0 * g_kn_m2 / 3.0)
 
-    # Perimeter catenary rope / reinforced hem parameters
+    # Perimeter catenary rope / reinforced 3-layer lug hem parameters + active 3-leg Window V-Bridle ties!
     b_edges_a = np.array(boundary_loop, dtype=np.int32)
     b_edges_b = np.array(boundary_loop[1:] + boundary_loop[:1], dtype=np.int32)
     b_rest = np.linalg.norm(ref_xy[b_edges_b] - ref_xy[b_edges_a], axis=1)
-    edge_rope_t0 = 3.8 if config.catenary_boundary_rope else 1.4
-    edge_rope_ea = 44.0 if config.catenary_boundary_rope else 16.0
+    # 3-layer folded reinforced hem + 500 mm webbing lugs dead weight (~0.55 kg/m scaled by GSM)
+    hem_kg_m = 0.55 * (eff_gsm / 720.0)
+    hem_kn_m = hem_kg_m * 9.81 / 1000.0
+    np.add.at(nodal_self_wt_f[:, 2], b_edges_a, -0.5 * b_rest * hem_kn_m)
+    np.add.at(nodal_self_wt_f[:, 2], b_edges_b, -0.5 * b_rest * hem_kn_m)
 
     fixed_mask = np.zeros(n_nodes, dtype=bool)
     for fi in fixed_map:
         fixed_mask[fi] = True
 
-    # 1. Solve Nonlinear J-Shaped Knitted Equilibrium!
+    # Build coupled 3D Window V-Bridle (4FS00020) tension ties on flanking 500 mm border patches
+    use_v_bridles_phys = bool(getattr(config, "use_window_v_bridles", True)) and (
+        (not config.catenary_boundary_rope) or (float(config.lug_spacing_m) <= 1.2)
+    )
+    v_bridle_ties: List[Tuple[int, np.ndarray, float]] = []
+    v_bridle_node_set: set = set()
+    bridled_edge_set: set = set()
+    stop_anchor_set = {ni for ni, _sn, _zv, _ic in boundary_anchors}
+    if use_v_bridles_phys and stage > 1:
+        for ni, sname, z_val, is_corner in boundary_anchors:
+            if is_corner or z_val <= 1.0 or sname == "coupled_seam":
+                continue
+            u_nrm = _edge_outward_normal_xy(sname, ni, ref_xy, boundary_loop, config.shape)
+            pt_p = nodes[ni]
+            g_out = max(1.5, float(config.guy_offset_m))
+            gx_v = float(pt_p[0] + u_nrm[0] * g_out)
+            gy_v = float(pt_p[1] + u_nrm[1] * g_out)
+            gz_v = eval_terrain_z(gx_v, gy_v, terrain, obstacles)
+            # Elevated O-ring pull junction held near eave level by outer pole center bridle leg
+            oring_pull = np.array(
+                [
+                    0.62 * float(pt_p[0]) + 0.38 * gx_v,
+                    0.62 * float(pt_p[1]) + 0.38 * gy_v,
+                    max(gz_v + 0.45, float(pt_p[2]) - 0.14),
+                ],
+                dtype=np.float64,
+            )
+            nl, nr, e_pos = _find_bridle_flank_nodes(ni, 1.15, nodes[:, :2], boundary_loop, stop_anchor_set)
+            for ep in e_pos:
+                bridled_edge_set.add(ep)
+            for n_flank in (nl, nr):
+                if n_flank is not None and not fixed_mask[n_flank]:
+                    v_bridle_node_set.add(n_flank)
+                    d0_br = float(np.linalg.norm(oring_pull - nodes[n_flank]))
+                    v_bridle_ties.append((n_flank, oring_pull, max(0.35, d0_br * 0.94)))
+
+    if config.catenary_boundary_rope:
+        edge_rope_t0: Any = 3.8
+        edge_rope_ea: Any = 44.0
+    elif use_v_bridles_phys and bridled_edge_set:
+        # V-bridled hem bays stay taut (1.55 kN / 19 kN); short un-bridled mid-gaps keep softer knitted hem tension
+        edge_rope_t0 = np.full(len(b_rest), 0.72, dtype=np.float64)
+        edge_rope_ea = np.full(len(b_rest), 9.5, dtype=np.float64)
+        for ep in bridled_edge_set:
+            if 0 <= ep < len(b_rest):
+                edge_rope_t0[ep] = 1.65
+                edge_rope_ea[ep] = 20.0
+    else:
+        # Un-bridled modular knitted border (NO V-bridle, NO steel catenary edge rope): soft border relaxes!
+        edge_rope_t0 = 0.24
+        edge_rope_ea = 4.2
+
+    # 1. Solve Nonlinear J-Shaped Knitted Equilibrium (with 720 g/m² gravity & active 3D V-Bridle stretching!)
     nodes, tri_stretch_pct, cap_forces_xyz, residual_ratio, iters_done = _run_knitted_dr_loop(
         nodes_init=nodes,
         ref_xy=ref_xy,
@@ -1948,7 +2244,26 @@ def solve_stretch_form_finding(
         prestress_scale=max(0.25, ratchet_frac),
         max_iterations=max_iterations,
         tol=0.02,
+        v_bridle_ties=v_bridle_ties,
     )
+
+    # 1b. Heavy-Fabric Hanging Border Apron Gravity Equilibrium (quantifies & renders 720 g/m² eave hang vs V-Bridle!)
+    border_eave_droop_mm = 0.0
+    border_droop_no_bridle_mm = 0.0
+    if stage > 1:
+        nodes, border_eave_droop_mm, border_droop_no_bridle_mm = _apply_border_gravity_droop_equilibrium(
+            nodes=nodes,
+            boundary_loop=boundary_loop,
+            fixed_anchor_set=set(fixed_map.keys()),
+            v_bridle_node_set=v_bridle_node_set,
+            obs_floor_z=obs_floor_z,
+            eff_gsm=eff_gsm,
+            ratchet_frac=ratchet_frac,
+            has_catenary_rope=bool(config.catenary_boundary_rope),
+            use_v_bridles=use_v_bridles_phys,
+            terrain=terrain,
+            obstacles=obstacles,
+        )
 
     # 2. Knit Lock-Up Regime Classification (Slack / Shaping / Locked Wind-Stable / Over-Stretched)
     tri_knit_zones, knit_summary = classify_knit_lockup_zones(tri_stretch_pct, fmodel)
@@ -2013,6 +2328,7 @@ def solve_stretch_form_finding(
             prestress_scale=max(0.25, ratchet_frac),
             max_iterations=110,
             tol=0.03,
+            v_bridle_ties=v_bridle_ties,
         )
         max_defl_mm = float(np.max(np.linalg.norm(nodes_w - nodes, axis=1))) * 1000.0
         gust_pole_loads: Dict[str, float] = {}
@@ -2079,6 +2395,7 @@ def solve_stretch_form_finding(
             prestress_scale=max(0.25, ratchet_frac),
             max_iterations=110,
             tol=0.02,
+            v_bridle_ties=v_bridle_ties,
         )
         nodes_p = nodes_wet.copy()
         node_h_m, tri_h_mm, vol_l, max_d_mm = compute_water_ponding_depths_m(nodes_p, triangles, b_set)
@@ -2119,6 +2436,7 @@ def solve_stretch_form_finding(
                     prestress_scale=max(0.25, ratchet_frac),
                     max_iterations=90,
                     tol=0.02,
+                    v_bridle_ties=v_bridle_ties,
                 )
                 node_h_m, tri_h_mm, vol_l, max_d_mm = compute_water_ponding_depths_m(nodes_p, triangles, b_set)
         sag_inc_mm = (
@@ -2234,7 +2552,7 @@ def solve_stretch_form_finding(
             node_indices=boundary_loop + [boundary_loop[0]],
             role="edge",
             cable_id=guy_cid,
-            target_tension_kn=edge_rope_t0,
+            target_tension_kn=float(np.mean(edge_rope_t0)) if np.ndim(edge_rope_t0) > 0 else float(edge_rope_t0),
             target_sag_pct=6.0 if config.catenary_boundary_rope else 3.0,
         )
     ]
@@ -2287,21 +2605,22 @@ def solve_stretch_form_finding(
         else:
             specs_to_emit.append(("side_guy", base_nrm, max(1.5, guy_out), False, t_guy_kn))
 
-        use_window_bridle = (not config.catenary_boundary_rope) or (float(config.lug_spacing_m) <= 1.2)
+        use_window_bridle = use_v_bridles_phys
         for a_kind, u_dir, dist_out, force_two_peg, t_kn in specs_to_emit:
             idx_a += 1
             gx = float(pt[0] + u_dir[0] * dist_out)
             gy = float(pt[1] + u_dir[1] * dist_out)
             gz = eval_terrain_z(gx, gy, terrain, obstacles)
             g_xyz = (gx, gy, gz)
-            pullout_kgf = t_kn * 101.97
-            max_pullout_kgf = max(max_pullout_kgf, pullout_kgf)
 
-            # 3-Leg Window V-Bridle (4FS00020) on Modular 500 mm lug tents; direct arch guys on Next-Gen catenary tents
+            # 3-Leg Window V-Bridle (4FS00020) stretches the heavy 720 g/m² border taut and transfers that
+            # extra border tension + fabric self-weight into the main guy line & twin-peg anchor!
             o_ring_xyz = None
             b_left_xyz = None
             b_right_xyz = None
-            if use_window_bridle and a_kind == "side_guy" and sp_match is not None and z_val > 1.0:
+            is_active_vbridle = use_window_bridle and a_kind == "side_guy" and sp_match is not None and z_val > 1.0
+            if is_active_vbridle:
+                t_kn = t_kn * 1.12 + 0.14 * (eff_gsm / 720.0)
                 o_ring_xyz = (
                     0.62 * float(pt[0]) + 0.38 * gx,
                     0.62 * float(pt[1]) + 0.38 * gy,
@@ -2309,6 +2628,11 @@ def solve_stretch_form_finding(
                 )
                 b_left_xyz = _walk_boundary_offset_xyz(ni, 1.15, -1, nodes, boundary_loop, corner_node_set)
                 b_right_xyz = _walk_boundary_offset_xyz(ni, 1.15, +1, nodes, boundary_loop, corner_node_set)
+            else:
+                t_kn = t_kn + 0.06 * (eff_gsm / 720.0)
+
+            pullout_kgf = t_kn * 101.97
+            max_pullout_kgf = max(max_pullout_kgf, pullout_kgf)
 
             guy_cables.append(
                 GuyCable(
@@ -2385,15 +2709,19 @@ def solve_stretch_form_finding(
 
     areas_3d, _ = mesh.triangle_areas_and_normals()
     surf_area = float(np.sum(areas_3d))
+    hem_mass_kg = float(np.sum(b_rest)) * hem_kg_m
+    fabric_mass_kg = surf_area * (eff_gsm / 1000.0) + hem_mass_kg
+    fabric_weight_kn = fabric_mass_kg * 9.81 / 1000.0
     k_g, k_h, anti_frac, ponding_nodes = _compute_curvatures_and_ponding(mesh)
     c_lens, c_sags = _measure_cable_geometry(mesh)
 
-    # 7. Pole Structural Compression, Euler Buckling, 360° Overflow, Cap Slip & Wind Unload Summary
+    # 7. Pole Structural Compression (including exact 720 g/m² fabric dead-weight share), Euler Buckling & Slip
     pole_checks: List[StretchPoleLoadCheck] = []
     modular_pack: Dict[str, int] = {"3.0m": 0, "2.0m": 0, "1.5m": 0, "connectors": 0}
     max_pole_load = 0.0
     any_slip_risk = False
     all_poles_list = list(internal_poles) + list(side_poles) + list(soldier_poles)
+    n_supp_eff = max(1.0, len(internal_poles) * 1.4 + len(side_poles) * 0.65 + len(soldier_poles) * 0.45)
     for p in all_poles_list:
         sol_pid = "alu6061_50x1_6" if config.pole_system == "alu_6005_t6" else side_pid
         pmat = get_pole_material(king_pid if p.role == "king" else (sol_pid if p.role == "soldier" else side_pid))
@@ -2404,7 +2732,8 @@ def solve_stretch_form_finding(
         if p.role in ("king", "queen"):
             f_cap = cap_forces_xyz.get(p.pole_id, np.zeros(3))
             base_fz = max(0.8 if stage > 1 else 0.1, float(-f_cap[2]))
-            axial_kn = (1.2 + 0.24 * base_fz) if stage > 1 else 0.15
+            dead_share_kn = (1.4 * fabric_weight_kn / n_supp_eff) if stage > 1 else 0.0
+            axial_kn = (1.1 + 0.24 * base_fz + dead_share_kn) if stage > 1 else 0.15
             ps = pole_stability.get(p.pole_id)
             g_load = wind_gust_res.pole_gust_loads_kn.get(p.pole_id, base_fz) if wind_gust_res else base_fz
             st_status = ps.status if ps else "LOCKED"
@@ -2416,13 +2745,14 @@ def solve_stretch_form_finding(
                 any_slip_risk = True
         elif p.role == "soldier":
             f_cap = cap_forces_xyz.get(p.pole_id, np.zeros(3))
-            axial_kn = max(0.45, float(-f_cap[2]) * 1.35)
+            axial_kn = max(0.45, float(-f_cap[2]) * 1.35 + 0.45 * fabric_weight_kn / n_supp_eff)
             ps = None
             g_load = axial_kn * 0.85
             st_status = "SOLDIER"
             st_warn = ""
         else:
-            axial_kn = max(1.1, 0.78 * (max_pullout_kgf / 101.97))
+            dead_side_kn = (0.65 * fabric_weight_kn / n_supp_eff) if stage > 1 else 0.0
+            axial_kn = max(1.1, 0.78 * (max_pullout_kgf / 101.97) + dead_side_kn)
             ps = None
             g_load = axial_kn * 0.8
             st_status = "ANCHORED"
@@ -2481,18 +2811,21 @@ def solve_stretch_form_finding(
         ys_all.extend([sb.start_anchor_xyz_m[1], sb.end_anchor_xyz_m[1]])
     plot_w = float(max(xs_all) - min(xs_all))
     plot_l = float(max(ys_all) - min(ys_all))
-    fabric_mass_kg = surf_area * (mat.weight_g_m2 / 1000.0)
 
     has_pond_warn = (ponding_res is not None and not ponding_res.safe) or (
         len(ponding_nodes) > max(6, int(0.08 * n_nodes))
     )
     stage_names = {1: "Stage 1 (Staked)", 2: "Stage 2 (Poles Up)", 3: "Stage 3 (Ratchet Locked)"}
     slip_tag = " | ⚠ POLE SLIP RISK!" if any_slip_risk else " | Poles Locked"
+    droop_tag = (
+        f" | {eff_gsm:.0f} g/m² ({fabric_mass_kg:.0f} kg), Eave Droop {border_eave_droop_mm:.0f} mm"
+        + (" (V-Bridle Taut)" if use_v_bridles_phys else (" (Catenary)" if config.catenary_boundary_rope else " (⚠ Un-Bridled Hang!)"))
+    )
     diag = (
         f"Knitted {fmodel.knit_type.upper()} DR [{stage_names[stage]}, {iters_done} iters]: "
         f"mean {mean_stretch:.1f}% / peak {peak_stretch:.1f}% (lock ~{fmodel.lock_strain_warp*100:.0f}%), "
         f"Locked {knit_summary.get('locked_pct', 0):.0f}% / Slack {knit_summary.get('slack_pct', 0):.0f}%"
-        f"{slip_tag}"
+        f"{slip_tag}{droop_tag}"
     )
 
     ff_result = FormFindingResult(
@@ -2532,6 +2865,10 @@ def solve_stretch_form_finding(
         cocktail_pax=cocktail,
         cinema_pax=cinema,
         fabric_mass_kg=fabric_mass_kg,
+        fabric_weight_g_m2=eff_gsm,
+        fabric_weight_kn=round(fabric_weight_kn, 3),
+        border_eave_droop_mm=border_eave_droop_mm,
+        border_droop_no_bridle_mm=border_droop_no_bridle_mm,
         modular_pole_pack=modular_pack,
         diagnostics=diag,
         tri_knit_zones=tri_knit_zones,
@@ -3372,11 +3709,32 @@ def build_stretch_tent_scene(
     if scale_fig_shapes:
         created += _add_comp("Stretch_ScaleFigure", "1.78 m Human Scale Reference Figure", scale_fig_shapes, (0.26, 0.46, 0.68))
 
-    # Assemble Complete Authentic Freeform® SKU Rigging BOM!
+    # Assemble Complete Authentic Freeform® SKU Rigging BOM (including Canopy Fabric & 3-Ply Hem Self-Weight)!
     bom: List[RiggingBOMItem] = []
     n_anchors = len(stretch_res.anchor_checks) + 2 * len(storm_belts)
     pmat_king = get_pole_material(str(psys["king_pole_id"]))
     pole_mass_kg = total_pole_len_m * pmat_king.weight_kg_m
+    mat_fab = get_membrane_material(config.fabric_id)
+    eff_gsm = float(stretch_res.fabric_weight_g_m2 or mat_fab.weight_g_m2)
+    fab_sku = "F3PRO_720" if (config.fabric_id == "stretch_v3_720" and abs(eff_gsm - 720.0) < 1.0) else f"FAB_{int(round(eff_gsm))}"
+    bom.append(
+        RiggingBOMItem(
+            part_id=fab_sku,
+            name=(
+                f"[{fab_sku}] Freeform® F3 Pro Stretch Canopy + 3-Ply Hem "
+                f"({eff_gsm:.0f} g/m², {stretch_res.ff_result.surface_area_m2:.0f} m²)"
+                if config.fabric_id == "stretch_v3_720"
+                else f"[{fab_sku}] {mat_fab.name.split('—')[0].strip()} Canopy + 3-Ply Hem "
+                f"({eff_gsm:.0f} g/m², {stretch_res.ff_result.surface_area_m2:.0f} m²)"
+            ),
+            category="membrane",
+            standard="EN 13782 / DIN 4102 B1",
+            quantity=1,
+            unit_length_m=config.length_m,
+            total_mass_kg=round(stretch_res.fabric_mass_kg, 1),
+            unit_wll_kn=round(mat_fab.tensile_strength_warp_kn_m / max(mat_fab.safety_factor_uls, 1.0), 1),
+        )
+    )
 
     bom.append(
         RiggingBOMItem(
@@ -3716,7 +4074,7 @@ def build_stretch_tent_scene(
     )
 
     total_ballast_kg = sum(item.ballast_mass_kg for item in bom)
-    total_hw_kg = sum(item.total_mass_kg for item in bom) - total_ballast_kg + stretch_res.fabric_mass_kg
+    total_hw_kg = sum(item.total_mass_kg for item in bom) - total_ballast_kg
     rig_res = RiggingAssemblyResult(
         group_name=grp.Name,
         mast_part_id="mast_steel_chs139",

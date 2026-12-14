@@ -567,16 +567,18 @@ def evaluate_en13782_tentbook(
     trib_guy = plan_area_m2 / max(6.0, n_main_guys + 0.45 * n_ground_ties + 2.0 * n_storm)
     span_ref = math.sqrt(area_m2 / max(1, config.joined_units))
 
+    eff_gsm_tb = float(getattr(result, "fabric_weight_g_m2", 0.0) or mat.weight_g_m2)
+    droop_mm_tb = float(getattr(result, "border_eave_droop_mm", 0.0) or 0.0)
     combos: List[TentbookLoadCombination] = [
         TentbookLoadCombination(
             combo_id="CO1",
-            title="Self-Weight + Perimeter Pretension",
+            title=f"Self-Weight ({eff_gsm_tb:.0f} g/m²) + Perimeter Pretension",
             formula="LC1 (Self-Wt) + LC2 (Pretension)",
             cp_factor=0.0,
-            net_pressure_kn_m2=-round((mat.weight_g_m2 / 1000.0) * 9.81e-3, 4),
+            net_pressure_kn_m2=-round((eff_gsm_tb / 1000.0) * 9.81e-3, 4),
             gamma_strength=1.50,
             gamma_anchor=1.20,
-            max_defl_mm=round(0.28 * base_defl_mm, 1),
+            max_defl_mm=round(max(0.28 * base_defl_mm, droop_mm_tb), 1),
             max_membrane_kn_m=round(base_mem_kn_m, 2),
             max_center_pole_kn=round(base_center_kn, 2),
             max_outer_pole_kn=round(base_outer_kn, 2),
