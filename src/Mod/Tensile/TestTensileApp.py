@@ -11,3 +11,4 @@ from tensile_test.test_stretch_knitted_physics import TestStretchKnittedPhysics 
 from tensile_test.test_stretch_sun_and_field import TestStretchSunAndField  # noqa: F401
 from tensile_test.test_stretch_tentbook import TestStretchTentbookAndPatchRigging  # noqa: F401
 from tensile_test.test_parametric_surface import TestParametricMembraneSurface  # noqa: F401
+from tensile_test.test_freeform_rigging_and_multipole import TestFreeformRiggingAndMultipole  # noqa: F401

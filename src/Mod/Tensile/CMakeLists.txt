@@ -22,6 +22,7 @@ SET(Tensile_Core_SRCS
     tensile_core/compliance_report.py
     tensile_core/stretch_physics.py
     tensile_core/stretch_sun_and_field.py
+    tensile_core/freeform_rigging_catalog.py
     tensile_core/stretch_tent.py
     tensile_core/stretch_tentbook.py
 )
@@ -45,6 +46,7 @@ SET(Tensile_Test_SRCS
     tensile_test/test_stretch_sun_and_field.py
     tensile_test/test_stretch_tentbook.py
     tensile_test/test_parametric_surface.py
+    tensile_test/test_freeform_rigging_and_multipole.py
 )
 
 SET(Tensile_Icon_SRCS

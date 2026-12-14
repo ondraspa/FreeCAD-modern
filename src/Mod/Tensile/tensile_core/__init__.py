@@ -108,6 +108,11 @@ from .stretch_sun_and_field import (
     simulate_shade_at_time,
     update_3d_shade_overlay,
 )
+from .freeform_rigging_catalog import (
+    FREEFORM_POLE_SOCK_COLORS,
+    FREEFORM_RIGGING_CATALOG,
+    FreeformRiggingItem,
+)
 from .stretch_tent import (
     STRETCH_ANCHOR_SYSTEMS,
     STRETCH_FABRIC_COLORS,
@@ -125,6 +130,7 @@ from .stretch_tent import (
     build_stretch_tent_scene,
     create_stretch_preset_config,
     decompose_modular_pole_sections,
+    generate_center_pole_grid,
     solve_stretch_form_finding,
 )
 from .stretch_tentbook import (
@@ -164,6 +170,8 @@ __all__ = [
     "CABLE_MATERIALS",
     "CITY_PRESETS",
     "COUNTRY_METADATA",
+    "FREEFORM_POLE_SOCK_COLORS",
+    "FREEFORM_RIGGING_CATALOG",
     "KNITTED_FABRIC_MODELS",
     "LOAD_CASE_PRESETS",
     "MEMBRANE_MATERIALS",
@@ -189,6 +197,7 @@ __all__ = [
     "DailyShadeProfile",
     "FlattenedStrip",
     "FormFindingResult",
+    "FreeformRiggingItem",
     "GuyCable",
     "HourlyShadePoint",
     "KnittedFabricModel",
@@ -268,6 +277,7 @@ __all__ = [
     "flatten_strip_lscm_arap",
     "generate_arch_vault_tent",
     "generate_bending_active_tent",
+    "generate_center_pole_grid",
     "generate_conic_tent",
     "generate_cutting_patterns",
     "generate_en13782_tentbook",

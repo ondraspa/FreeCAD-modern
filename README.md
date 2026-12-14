@@ -429,6 +429,20 @@ flowchart LR
       Generates complete EN 13782 verification dossiers (HTML + vector SVG + PDF + JSON) with Top/Front/Side elevations, 5-terrain-category evacuation wind table, C<sub>p</sub> = &minus;0.70 / &minus;1.30 combinations, 10 Eurocode Alu/Wood/Membrane/Guy Unity Checks, EN 13782 Table 5 stake &amp; ballast matrices, and 3D node reaction schedules.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_freeform_f600_multipole.png" width="100%" alt="Freeform F-600 12-pole festival stretch tent workspace with unlimited center-pole Auto Grid, click-and-drag 2D plan, 3D Kit controls, and authentic Freeform SKU rigging BOM">
+      <br><br>
+      <strong>Unlimited Center Poles &amp; Next-Gen Freeform&reg; Flagships</strong><br>
+      Place unlimited internal King &amp; Queen push-up poles via continuous click-to-drop, direct 2D drag-and-drop, or the 1-click <code>Cols &times; Rows</code> Auto Grid generator (<code>Grid</code>, <code>Ridge+Queens</code>, <code>Staggered</code>) on tents up to 60&times;60 m, alongside official <strong>Octa-380</strong>, <strong>F-600</strong> (12 poles), and <strong>F-1000</strong> (16 poles) festival presets with complete Freeform&reg; SKU BOMs.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_freeform_rigging_closeup.png" width="100%" alt="3D closeup of 12-pole custom Freeform stretch tent showing protruding outer poles, PVC caps, apex pins, bow shackles, 3-leg Window V-Bridles, V-Peg twin-stake webbing straps, Swivel Base Plates, Framed Clear PVC V3 Sidewalls, J-Pegs, Timber Deck, and 1.78 m scale figure">
+      <br><br>
+      <strong>Full 3D Freeform&reg; Rigging Hardware Directly on the Tent</strong><br>
+      Renders every authentic Freeform&reg; component in 3D: +160 mm protruding outer poles with Black PVC caps (<code>4AR00015</code>), horizontal Apex Pins (<code>4FS00007</code>) &amp; dual Bow Shackles (<code>4FS00155</code>), signature V-Shaped Twin-Peg Webbing Straps (<code>4FS00043</code>) with angled Y25 stakes &amp; Peg Covers (<code>PEGC0001</code>), Universal Slider (<code>4FS00250</code>), Swivel (<code>4FS00265</code>) &amp; 4-Peg Anchor Base Plates (<code>4FS00260</code>), Framed Clear PVC V3 Sidewalls + J-Pegs (<code>4FS00225</code>), curved half-pipe Joining Gutter V3, Pole Socks, Ground Sheet/Timber Deck, and a 1.78 m rigger scale figure.
+    </td>
+  </tr>
 </table>
 
 ---
