@@ -25,6 +25,7 @@ SET(Tensile_Core_SRCS
     tensile_core/freeform_rigging_catalog.py
     tensile_core/stretch_tent.py
     tensile_core/stretch_tentbook.py
+    tensile_core/tent_snap.py
 )
 
 SET(Tensile_Gui_SRCS

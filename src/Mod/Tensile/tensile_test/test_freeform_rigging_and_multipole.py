@@ -589,3 +589,126 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertGreaterEqual(len(pat.panels), 2)
         self.assertGreaterEqual(len(pat_events), 4)
         self.assertEqual(pat_events[-1][0], 100)
+
+    def test_09_tent_smart_snapping_engine(self):
+        from tensile_core.stretch_tent import StretchPoleSpec
+        from tensile_core.tent_snap import (
+            TentSnapConfig,
+            TentStickySnapState,
+            compute_tent_height_snap,
+            compute_tent_patch_alignment_snap,
+            compute_tent_rake_snap,
+            compute_tent_xy_snap,
+        )
+
+        cfg = create_stretch_preset_config("classic_15x20", apply_preset_defaults=True)
+        cfg.poles = [
+            StretchPoleSpec("K1", "king", -3.0, 2.0, 4.8, "alu_mushroom_250", "universal_slider"),
+            StretchPoleSpec("K2", "king", 3.0, 2.0, 4.8, "alu_mushroom_250", "universal_slider"),
+        ]
+        cfg.site_anchor_points = [{"id": "WALL_BOLLARD", "x_m": 0.0, "y_m": -10.0}]
+        res = solve_stretch_form_finding(cfg)
+        scfg = TentSnapConfig(capture_radius_m=0.40)
+        sticky = TentStickySnapState()
+
+        # 1. Origin (0, 0) capture + sticky hysteresis release
+        s0 = compute_tent_xy_snap((0.18, -0.14), "add_pole", cfg, res, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s0.kind, "origin")
+        self.assertEqual(s0.pos_xy, (0.0, 0.0))
+        self.assertGreaterEqual(len(s0.guides), 2)
+        # Move slightly past capture radius (0.52m > 0.47m) -> sticky lock keeps origin until release radius (0.73m)
+        s0_hold = compute_tent_xy_snap((0.52, 0.0), "add_pole", cfg, res, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s0_hold.kind, "origin")
+        self.assertEqual(s0_hold.pos_xy, (0.0, 0.0))
+
+        # 2. Midpoint between K1 (-3, 2) and K2 (3, 2) -> (0, 2) with golden guide
+        sticky.reset()
+        s_mid = compute_tent_xy_snap((0.15, 2.12), "add_pole", cfg, res, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s_mid.kind, "midpoint")
+        self.assertAlmostEqual(s_mid.pos_xy[0], 0.0, places=2)
+        self.assertAlmostEqual(s_mid.pos_xy[1], 2.0, places=2)
+        self.assertIn("MID", s_mid.badge)
+        self.assertTrue(any(g.kind == "midpoint" for g in s_mid.guides))
+
+        # 3. Mirror symmetry across Y centerline: K1 (-3, 2) -> (-3, -2)
+        sticky.reset()
+        s_sym = compute_tent_xy_snap((-2.88, -2.14), "add_pole", cfg, res, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s_sym.kind, "symmetry")
+        self.assertAlmostEqual(s_sym.pos_xy[0], -3.0, places=2)
+        self.assertAlmostEqual(s_sym.pos_xy[1], -2.0, places=2)
+        self.assertIn("MIRROR", s_sym.badge)
+
+        # 4. Equal-bay continuation: add K3 at (-3, -1) & K4 at (0, -1) -> snaps to (3, -1)
+        cfg_eq = create_stretch_preset_config("classic_15x20", apply_preset_defaults=True)
+        cfg_eq.poles = [
+            StretchPoleSpec("K1", "king", -4.0, -1.0, 4.8, "alu_mushroom_250", "universal_slider"),
+            StretchPoleSpec("K2", "king", 0.0, -1.0, 4.8, "alu_mushroom_250", "universal_slider"),
+        ]
+        sticky.reset()
+        s_eq = compute_tent_xy_snap((3.92, -1.08), "add_pole", cfg_eq, None, snap_cfg=scfg, sticky=sticky)
+        self.assertIn(s_eq.kind, ("equal_step", "symmetry"))
+        self.assertAlmostEqual(s_eq.pos_xy[0], 4.0, places=2)
+        self.assertAlmostEqual(s_eq.pos_xy[1], -1.0, places=2)
+
+        # 5. 5.0 m safe pole-spacing clearance ring + Circle ∩ H-guide intersection!
+        cfg_c = create_stretch_preset_config("classic_15x20", apply_preset_defaults=True)
+        cfg_c.poles = [StretchPoleSpec("K1", "king", -3.5, 1.5, 4.8, "alu_mushroom_250", "universal_slider")]
+        sticky.reset()
+        # Cursor near y=1.5 (aligned with K1) and x = -3.5 + 5.05 = 1.55 (right on 5.0m ring!)
+        s_clr = compute_tent_xy_snap((1.58, 1.54), "add_pole", cfg_c, None, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s_clr.kind, "clearance")
+        self.assertAlmostEqual(math.hypot(s_clr.pos_xy[0] - (-3.5), s_clr.pos_xy[1] - 1.5), 5.0, places=2)
+        self.assertAlmostEqual(s_clr.pos_xy[1], 1.5, places=2)
+        self.assertTrue(any(c.kind == "clearance_5m" for c in s_clr.circles))
+
+        # 6. Ground Anchor smart snap: Site Anchor, Shared Peer Anchor, and 90° Perpendicular Guy Ray
+        side_acs = [ac for ac in res.anchor_checks if ac.override_key and ac.anchor_kind == "side_guy"]
+        self.assertGreaterEqual(len(side_acs), 2)
+        ac0, ac1 = side_acs[0], side_acs[1]
+        sticky.reset()
+        s_site = compute_tent_xy_snap((0.15, -9.85), "ground_anchor", cfg, res, exclude_id=ac0.override_key, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s_site.kind, "site_anchor")
+        self.assertEqual(s_site.pos_xy, (0.0, -10.0))
+
+        sticky.reset()
+        s_sh = compute_tent_xy_snap(
+            (ac1.ground_xyz_m[0] + 0.12, ac1.ground_xyz_m[1] - 0.10),
+            "ground_anchor",
+            cfg,
+            res,
+            exclude_id=ac0.override_key,
+            snap_cfg=scfg,
+            sticky=sticky,
+        )
+        self.assertEqual(s_sh.kind, "shared_anchor")
+        self.assertAlmostEqual(s_sh.pos_xy[0], ac1.ground_xyz_m[0], places=2)
+        self.assertAlmostEqual(s_sh.pos_xy[1], ac1.ground_xyz_m[1], places=2)
+
+        # 7. Patch alignment annotation with internal pole K1 (x=-3.0)
+        s_pat = compute_tent_patch_alignment_snap("south_1", (-2.95, -7.5), "S-12", cfg, res, snap_cfg=scfg)
+        self.assertEqual(s_pat.kind, "patch")
+        self.assertIn("ALIGN K1", s_pat.badge)
+
+        # 8. Vertical Height smart snap: Peer Pole Match (with 3D elevation guide), Eave, & 0.25m Modular
+        sticky.reset()
+        s_hm = compute_tent_height_snap(4.74, "center_pole_height", "K2", (3.0, 2.0), 0.0, cfg, res, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s_hm.kind, "height_match")
+        self.assertAlmostEqual(s_hm.height_m, 4.80, places=2)
+        self.assertEqual(len(s_hm.guides_3d), 1)
+
+        sticky.reset()
+        s_mod = compute_tent_height_snap(5.22, "center_pole_height", "K2", (3.0, 2.0), 0.0, cfg, res, snap_cfg=scfg, sticky=sticky)
+        self.assertEqual(s_mod.kind, "height_modular")
+        self.assertAlmostEqual(s_mod.height_m, 5.25, places=2)
+
+        # 9. Outer Pole Rake Angle smart snap (12° Freeform standard)
+        s_rk = compute_tent_rake_snap(11.3, snap_cfg=scfg)
+        self.assertEqual(s_rk.kind, "rake")
+        self.assertAlmostEqual(s_rk.rake_deg, 12.0, places=1)
+        self.assertIn("STD", s_rk.badge)
+
+        # 10. Alt bypass disables all snapping cleanly
+        s_free = compute_tent_xy_snap((0.18, -0.14), "add_pole", cfg, res, snap_cfg=scfg, sticky=sticky, bypass=True)
+        self.assertEqual(s_free.kind, "none")
+        self.assertEqual(s_free.pos_xy, (0.18, -0.14))
+

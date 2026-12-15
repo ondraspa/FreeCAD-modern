@@ -63,6 +63,14 @@ from tensile_core.stretch_tent import (
 )
 from tensile_core.stretch_tentbook import generate_en13782_tentbook
 from tensile_core.tensile_fea import run_tensile_fea_for_study
+from tensile_core.tent_snap import (
+    TentSnapConfig,
+    TentSnapResult,
+    TentStickySnapState,
+    compute_tent_height_snap,
+    compute_tent_patch_alignment_snap,
+    compute_tent_xy_snap,
+)
 
 from .progress_dialog import run_with_tensile_progress
 from .stretch_live_dragger import RigHandle3D, StretchLiveRiggingDragger
@@ -99,13 +107,17 @@ class StretchPlanCanvas(QtWidgets.QWidget):
     riggingDragCommitted = QtCore.Signal(str)
     riggingItemSelected = QtCore.Signal(str, str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, snap_config: Optional[TentSnapConfig] = None):
         super().__init__(parent)
         self.setMinimumSize(270, 240)
         self.setMouseTracking(True)
         self._config: Optional[StretchTentConfig] = None
         self._result: Optional[StretchFormFindingResult] = None
         self._shade_snapshot: Optional[ShadeSnapshot] = None
+        self.snap_config: TentSnapConfig = snap_config if snap_config is not None else TentSnapConfig()
+        self._sticky_snap: TentStickySnapState = TentStickySnapState()
+        self._active_snap: Optional[TentSnapResult] = None
+        self._hover_add_xy: Optional[tuple] = None
         self._selected_idx: int = 0
         self._selected_kind: str = "center_pole"
         self._selected_id: str = ""
@@ -123,6 +135,11 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         self._snap_xy: Optional[tuple] = None
         self._hud_msg: str = ""
         self.setCursor(QtCore.Qt.PointingHandCursor)
+
+    def set_snap_config(self, snap_config: TentSnapConfig) -> None:
+        self.snap_config = snap_config
+        self._sticky_snap.reset()
+        self.update()
 
     def set_state(
         self,
@@ -142,8 +159,19 @@ class StretchPlanCanvas(QtWidgets.QWidget):
     def set_add_mode(self, enabled: bool, role: str = "king") -> None:
         self._add_mode = bool(enabled)
         self._add_role = role if role in ("king", "queen") else "king"
+        self._hover_add_xy = None
+        self._active_snap = None
+        self._sticky_snap.reset()
         self.setCursor(QtCore.Qt.CrossCursor if enabled else QtCore.Qt.PointingHandCursor)
         self.update()
+
+    def leaveEvent(self, event):
+        if self._hover_add_xy is not None or (self._add_mode and self._active_snap is not None):
+            self._hover_add_xy = None
+            if not self._drag_kind:
+                self._active_snap = None
+            self.update()
+        super().leaveEvent(event)
 
     def _transform_params(self):
         if self._config is None:
@@ -155,6 +183,10 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         sy = (self.height() - 2.0 * margin) / span_y
         sc = max(2.0, min(sx, sy))
         return sc, self.width() * 0.5, self.height() * 0.5
+
+    def _screen_capture_m(self, px_tol: float = 12.0) -> float:
+        sc, _, _ = self._transform_params()
+        return max(0.22, min(0.65, px_tol / max(sc, 2.0)))
 
     def _world_to_px(self, wx: float, wy: float) -> QtCore.QPointF:
         sc, cx, cy = self._transform_params()
@@ -243,11 +275,27 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         if self._config is None or event.button() != QtCore.Qt.LeftButton:
             return
         pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
+        bypass_snap = bool(event.modifiers() & QtCore.Qt.AltModifier)
         if self._add_mode:
             wx, wy = self._px_to_world(pos)
-            wx = max(-0.44 * self._config.width_m, min(0.44 * self._config.width_m, wx))
-            wy = max(-0.44 * self._config.length_m, min(0.44 * self._config.length_m, wy))
-            self.poleAdded.emit(round(wx, 2), round(wy, 2), self._add_role)
+            snap = compute_tent_xy_snap(
+                (wx, wy),
+                "add_pole",
+                self._config,
+                res=self._result,
+                exclude_id="",
+                snap_cfg=self.snap_config,
+                sticky=self._sticky_snap,
+                capture_radius_m=self._screen_capture_m(),
+                bypass=bypass_snap,
+            )
+            sx, sy = snap.pos_xy
+            sx = max(-0.44 * self._config.width_m, min(0.44 * self._config.width_m, sx))
+            sy = max(-0.44 * self._config.length_m, min(0.44 * self._config.length_m, sy))
+            self._active_snap = None
+            self._hover_add_xy = None
+            self._sticky_snap.reset()
+            self.poleAdded.emit(round(sx, 2), round(sy, 2), self._add_role)
             return
 
         kind, idx, tid, extra, cur_h = self._hit_test_rigging(pos)
@@ -265,6 +313,8 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         self._selected_id = tid
         self._active_patch_side = extra if (kind == "outer_pole" and not self._drag_height_mode) else ""
         self._snap_xy = None
+        self._active_snap = None
+        self._sticky_snap.reset()
         if kind == "center_pole" and idx >= 0:
             self._selected_idx = idx
             self.poleSelected.emit(idx)
@@ -273,14 +323,40 @@ class StretchPlanCanvas(QtWidgets.QWidget):
 
     def mouseMoveEvent(self, event):
         pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
+        bypass_snap = bool(event.modifiers() & QtCore.Qt.AltModifier)
         if self._config is None or not self._drag_kind:
+            if self._config is not None and self._add_mode:
+                wx, wy = self._px_to_world(pos)
+                snap = compute_tent_xy_snap(
+                    (wx, wy),
+                    "add_pole",
+                    self._config,
+                    res=self._result,
+                    exclude_id="",
+                    snap_cfg=self.snap_config,
+                    sticky=self._sticky_snap,
+                    capture_radius_m=self._screen_capture_m(),
+                    bypass=bypass_snap,
+                )
+                sx = max(-0.44 * self._config.width_m, min(0.44 * self._config.width_m, snap.pos_xy[0]))
+                sy = max(-0.44 * self._config.length_m, min(0.44 * self._config.length_m, snap.pos_xy[1]))
+                self._hover_add_xy = (sx, sy)
+                self._active_snap = snap if snap.has_snap else None
+                snap_tag = f" [{snap.badge}]" if snap.has_snap else (" [FREE]" if bypass_snap else "")
+                self._hud_msg = f"+{self._add_role.upper()} @ ({sx:.2f}, {sy:.2f}) m{snap_tag}"
+                self.setCursor(QtCore.Qt.CrossCursor)
+                self.update()
+                return
+
             kind, _idx, tid, _ex, cur_h = self._hit_test_rigging(pos)
             if kind:
                 self.setCursor(QtCore.Qt.SizeAllCursor)
                 if kind in ("center_pole", "soldier_pole", "outer_pole"):
-                    self.setToolTip(f"{tid} (H={cur_h:.2f}m) — Drag to move/slide, Shift+Drag or Wheel for height")
+                    self.setToolTip(
+                        f"{tid} (H={cur_h:.2f}m) — Drag to move/slide (Smart Snap, Alt: Free), Shift+Drag or Wheel for height"
+                    )
                 else:
-                    self.setToolTip(f"Anchor {tid} — Drag to relocate or snap within 0.45 m to peer peg")
+                    self.setToolTip(f"Anchor {tid} — Drag to relocate or smart-snap (Alt: Free)")
             else:
                 self.setCursor(QtCore.Qt.CrossCursor if self._add_mode else QtCore.Qt.PointingHandCursor)
             return
@@ -288,38 +364,113 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         if self._drag_height_mode and self._drag_start_px is not None:
             dy_px = pos.y() - self._drag_start_px.y()
             new_h = self._drag_start_h - dy_px * 0.025
-            applied_h = set_stretch_pole_height(self._config, self._drag_target_id, new_h, res=self._result)
+            pole_xy = (0.0, 0.0)
+            if self._drag_kind == "center_pole" and 0 <= self._dragging_idx < len(self._config.poles):
+                p = self._config.poles[self._dragging_idx]
+                pole_xy = (float(p.x_m), float(p.y_m))
+            h_snap = compute_tent_height_snap(
+                new_h,
+                self._drag_kind,
+                self._drag_target_id,
+                pole_xy,
+                0.0,
+                self._config,
+                res=self._result,
+                snap_cfg=self.snap_config,
+                sticky=self._sticky_snap,
+                bypass=bypass_snap,
+            )
+            snapped_h = h_snap.height_m if h_snap.height_m is not None else new_h
+            applied_h = set_stretch_pole_height(self._config, self._drag_target_id, snapped_h, res=self._result)
             self._drag_moved = True
-            self._hud_msg = f"{self._drag_target_id} H: {applied_h:.2f} m"
+            self._active_snap = h_snap if h_snap.has_snap else None
+            snap_tag = f" [{h_snap.badge}]" if h_snap.has_snap else (" [FREE]" if bypass_snap else "")
+            self._hud_msg = f"{self._drag_target_id} H: {applied_h:.2f} m{snap_tag}"
             self.riggingDraggedLive.emit(self._hud_msg)
             self.update()
             return
 
         wx, wy = self._px_to_world(pos)
+        cap_m = self._screen_capture_m()
+        self._active_snap = None
         if self._drag_kind == "center_pole" and 0 <= self._dragging_idx < len(self._config.poles):
-            cx, cy = move_stretch_internal_pole(self._config, self._drag_target_id, wx, wy)
+            snap = compute_tent_xy_snap(
+                (wx, wy),
+                "center_pole",
+                self._config,
+                res=self._result,
+                exclude_id=self._drag_target_id,
+                snap_cfg=self.snap_config,
+                sticky=self._sticky_snap,
+                capture_radius_m=cap_m,
+                bypass=bypass_snap,
+            )
+            cx, cy = move_stretch_internal_pole(self._config, self._drag_target_id, snap.pos_xy[0], snap.pos_xy[1])
+            self._active_snap = snap if snap.has_snap else None
             self._drag_moved = True
-            self._hud_msg = f"{self._drag_target_id} @ ({cx:.2f}, {cy:.2f}) m"
+            snap_tag = f" [{snap.badge}]" if snap.has_snap else (" [FREE]" if bypass_snap else "")
+            self._hud_msg = f"{self._drag_target_id} @ ({cx:.2f}, {cy:.2f}) m{snap_tag}"
         elif self._drag_kind == "soldier_pole":
-            cx, cy = move_stretch_internal_pole(self._config, self._drag_target_id, wx, wy)
+            snap = compute_tent_xy_snap(
+                (wx, wy),
+                "soldier_pole",
+                self._config,
+                res=self._result,
+                exclude_id=self._drag_target_id,
+                snap_cfg=self.snap_config,
+                sticky=self._sticky_snap,
+                capture_radius_m=cap_m,
+                bypass=bypass_snap,
+            )
+            cx, cy = move_stretch_internal_pole(self._config, self._drag_target_id, snap.pos_xy[0], snap.pos_xy[1])
+            self._active_snap = snap if snap.has_snap else None
             self._drag_moved = True
-            self._hud_msg = f"{self._drag_target_id} Soldier @ ({cx:.2f}, {cy:.2f}) m"
+            snap_tag = f" [{snap.badge}]" if snap.has_snap else (" [FREE]" if bypass_snap else "")
+            self._hud_msg = f"{self._drag_target_id} Soldier @ ({cx:.2f}, {cy:.2f}) m{snap_tag}"
         elif self._drag_kind == "outer_pole":
             u_val, patch_lbl = move_stretch_outer_pole_to_patch(
                 self._config, self._drag_target_id, (wx, wy), res=self._result
             )
-            self._drag_moved = True
-            self._hud_msg = f"{self._drag_target_id} -> {patch_lbl or f'u={u_val:.3f}'}"
-        elif self._drag_kind == "ground_anchor":
-            fx, fy, snap_id = move_stretch_ground_anchor(
-                self._config, self._drag_target_id, (wx, wy), res=self._result, snap_radius_m=0.45
+            px_s, py_s = wx, wy
+            if self._result is not None and getattr(self._result, "perimeter_patches", None):
+                best_p = min(
+                    self._result.perimeter_patches,
+                    key=lambda ptch: math.hypot(float(ptch.x_m) - wx, float(ptch.y_m) - wy),
+                    default=None,
+                )
+                if best_p is not None:
+                    px_s, py_s = float(best_p.x_m), float(best_p.y_m)
+            psnap = compute_tent_patch_alignment_snap(
+                self._drag_target_id,
+                (px_s, py_s),
+                patch_lbl,
+                self._config,
+                res=self._result,
+                snap_cfg=self.snap_config,
             )
-            self._snap_xy = (fx, fy) if snap_id else None
+            self._active_snap = psnap if (not bypass_snap and self.snap_config.enabled) else None
             self._drag_moved = True
-            if snap_id:
-                self._hud_msg = f"SNAPPED -> {snap_id} @ ({fx:.2f}, {fy:.2f}) m"
-            else:
-                self._hud_msg = f"Anchor {self._drag_extra} @ ({fx:.2f}, {fy:.2f}) m"
+            self._hud_msg = f"{self._drag_target_id} -> {psnap.badge or f'u={u_val:.3f}'}"
+        elif self._drag_kind == "ground_anchor":
+            snap = compute_tent_xy_snap(
+                (wx, wy),
+                "ground_anchor",
+                self._config,
+                res=self._result,
+                exclude_id=self._drag_target_id,
+                snap_cfg=self.snap_config,
+                sticky=self._sticky_snap,
+                capture_radius_m=cap_m,
+                bypass=bypass_snap,
+            )
+            fx, fy, _ = move_stretch_ground_anchor(
+                self._config, self._drag_target_id, snap.pos_xy, res=self._result, snap_radius_m=0.0
+            )
+            self._active_snap = snap if snap.has_snap else None
+            self._snap_xy = (fx, fy) if snap.kind in ("site_anchor", "shared_anchor") else None
+            self._drag_moved = True
+            snap_tag = f" [{snap.badge}]" if snap.has_snap else (" [FREE]" if bypass_snap else "")
+            self._hud_msg = f"Anchor {self._drag_extra} @ ({fx:.2f}, {fy:.2f}) m{snap_tag}"
 
         self.riggingDraggedLive.emit(self._hud_msg)
         self.update()
@@ -338,6 +489,8 @@ class StretchPlanCanvas(QtWidgets.QWidget):
             self._drag_moved = False
             self._active_patch_side = ""
             self._snap_xy = None
+            self._active_snap = None
+            self._sticky_snap.reset()
             self._hud_msg = ""
             self.update()
             if moved:
@@ -355,7 +508,10 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         if kind in ("center_pole", "soldier_pole", "outer_pole"):
             delta_steps = event.angleDelta().y() / 120.0
             if abs(delta_steps) > 1e-3:
-                new_h = cur_h + (0.15 if delta_steps > 0 else -0.15)
+                step_h = 0.25 if (self.snap_config.enabled and self.snap_config.snap_height) else 0.15
+                new_h = cur_h + (step_h if delta_steps > 0 else -step_h)
+                if self.snap_config.enabled and self.snap_config.snap_height:
+                    new_h = round(new_h / 0.25) * 0.25
                 applied = set_stretch_pole_height(self._config, tid, new_h, res=self._result)
                 if kind == "center_pole" and idx >= 0:
                     self._selected_idx = idx
@@ -369,13 +525,52 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
 
-        # Dark CAD drafting background
+        # Dark CAD drafting background with true world-metric smart-snap grid & subtle centerlines
         painter.fillRect(self.rect(), QtGui.QColor("#0f172a"))
-        painter.setPen(QtGui.QPen(QtGui.QColor("#1e293b"), 1))
-        for gx in range(0, self.width(), 24):
-            painter.drawLine(gx, 0, gx, self.height())
-        for gy in range(0, self.height(), 24):
-            painter.drawLine(0, gy, self.width(), gy)
+        if self._config is not None:
+            sc_g, cx_g, cy_g = self._transform_params()
+            g_step = float(self.snap_config.grid_step_m) if (self.snap_config.enabled and self.snap_config.snap_grid and self.snap_config.grid_step_m > 0.0) else 1.0
+            # Keep visual grid lines crisp (>= 10 px spacing) even on 30 m mega-tents
+            vis_step = g_step
+            while vis_step * sc_g < 10.0:
+                vis_step *= 2.0
+            major_every = max(2, int(round(2.0 / vis_step))) if vis_step < 1.5 else 2
+            x_min_w = -cx_g / sc_g
+            x_max_w = (self.width() - cx_g) / sc_g
+            y_min_w = (cy_g - self.height()) / sc_g
+            y_max_w = cy_g / sc_g
+
+            pen_minor = QtGui.QPen(QtGui.QColor("#172236"), 1.0)
+            pen_major = QtGui.QPen(QtGui.QColor("#22324d"), 1.0)
+            k0_x = int(math.floor(x_min_w / vis_step))
+            k1_x = int(math.ceil(x_max_w / vis_step))
+            for kx in range(k0_x, k1_x + 1):
+                if kx == 0:
+                    continue
+                px_x = cx_g + (kx * vis_step) * sc_g
+                painter.setPen(pen_major if (kx % major_every == 0) else pen_minor)
+                painter.drawLine(QtCore.QPointF(px_x, 0), QtCore.QPointF(px_x, self.height()))
+            k0_y = int(math.floor(y_min_w / vis_step))
+            k1_y = int(math.ceil(y_max_w / vis_step))
+            for ky in range(k0_y, k1_y + 1):
+                if ky == 0:
+                    continue
+                px_y = cy_g - (ky * vis_step) * sc_g
+                painter.setPen(pen_major if (ky % major_every == 0) else pen_minor)
+                painter.drawLine(QtCore.QPointF(0, px_y), QtCore.QPointF(self.width(), px_y))
+
+            # Subtle dashed tent X=0 / Y=0 centerlines when Smart Snap alignment is active
+            if self.snap_config.enabled and self.snap_config.snap_alignment:
+                pen_cl = QtGui.QPen(QtGui.QColor(56, 189, 248, 48), 1.0, QtCore.Qt.DashDotLine)
+                painter.setPen(pen_cl)
+                painter.drawLine(QtCore.QPointF(cx_g, 0), QtCore.QPointF(cx_g, self.height()))
+                painter.drawLine(QtCore.QPointF(0, cy_g), QtCore.QPointF(self.width(), cy_g))
+        else:
+            painter.setPen(QtGui.QPen(QtGui.QColor("#1e293b"), 1))
+            for gx in range(0, self.width(), 24):
+                painter.drawLine(gx, 0, gx, self.height())
+            for gy in range(0, self.height(), 24):
+                painter.drawLine(0, gy, self.width(), gy)
 
         if self._config is None:
             return
@@ -739,12 +934,15 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                 tag,
             )
 
+        # 6b. Live Smart-Snap Inference Guides, Clearance Rings, Target Marker, Ghost Pole & Floating Badge
+        self._paint_snap_overlay(painter, sc)
+
         # 7. Legend, Terrain Badge & Mode Header
         painter.setPen(QtGui.QColor("#cbd5e1"))
         if self._add_mode:
-            mode_txt = f"CLICK INSIDE TENT TO DROP {self._add_role.upper()} POLES (unlimited)"
+            mode_txt = f"CLICK TO DROP {self._add_role.upper()} POLE (Smart Snap | Alt: Free)"
         else:
-            mode_txt = f"Plot: {pw:.1f} × {pl:.1f} m  |  Drag poles, patches & pegs  |  Wheel: Height"
+            mode_txt = f"Plot: {pw:.1f} × {pl:.1f} m  |  Smart Snap (Alt: Free)  |  Wheel: H"
         painter.drawText(8, 14, mode_txt)
         y_sub = 19.0
         if cfg.terrain is not None and cfg.terrain.mode != "flat":
@@ -755,20 +953,159 @@ class StretchPlanCanvas(QtWidgets.QWidget):
             painter.drawText(8, 27, t_badge)
             y_sub = 31.0
         if self._hud_msg:
-            hud_w = min(232.0, float(self.width()) - 16.0)
-            hud_rect = QtCore.QRectF(8.0, y_sub, hud_w, 17.0)
-            painter.setBrush(QtGui.QColor(15, 23, 42, 234))
-            painter.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), 1.2))
+            hud_w = min(float(self.width()) - 16.0, max(230.0, len(self._hud_msg) * 6.3 + 16.0))
+            hud_rect = QtCore.QRectF(8.0, y_sub, hud_w, 18.0)
+            painter.setBrush(QtGui.QColor(15, 23, 42, 236))
+            border_c = "#facc15" if (self._active_snap is not None and self._active_snap.has_snap) else "#38bdf8"
+            painter.setPen(QtGui.QPen(QtGui.QColor(border_c), 1.3))
             painter.drawRoundedRect(hud_rect, 4.0, 4.0)
             painter.setPen(QtGui.QColor("#f8fafc"))
             painter.drawText(hud_rect.adjusted(6, 0, -6, 0), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, self._hud_msg)
         painter.setPen(QtGui.QColor("#facc15"))
         legend_txt = (
-            "● Center/Outer/Soldier (Drag | Wheel H)  ━ Inset Rope  ∧ V-Pegs  ◉ Snap"
+            "● Poles (Drag | Wheel H)  ━ Inset Rope  ∧ V-Pegs  ◆ Smart Snap (Alt: Free)"
             if cfg.catenary_boundary_rope
-            else "● Center/Outer/Soldier (Drag | Wheel H)  ∧ V-Pegs  ◉ Shared Snap"
+            else "● Poles (Drag | Wheel H)  ∧ V-Pegs  ◆ Smart Snap (Alt: Free)"
         )
         painter.drawText(8, self.height() - 6, legend_txt)
+
+    def _paint_snap_overlay(self, painter: QtGui.QPainter, sc: float) -> None:
+        """Render SolidWorks-style magnetic inference guidelines, clearance arcs, markers & badge pills."""
+        # Ghost pole preview while hovering in +King / +Queen add mode
+        if self._add_mode and self._hover_add_xy is not None:
+            gp = self._world_to_px(self._hover_add_xy[0], self._hover_add_xy[1])
+            g_rad = 8.8 if self._add_role == "king" else 6.6
+            g_col = QtGui.QColor(250, 204, 21, 130) if self._add_role == "king" else QtGui.QColor(251, 146, 60, 130)
+            painter.setBrush(g_col)
+            painter.setPen(QtGui.QPen(QtGui.QColor("#fef08a"), 1.6, QtCore.Qt.DashLine))
+            painter.drawEllipse(gp, g_rad, g_rad)
+
+        snap = self._active_snap
+        if snap is None or not snap.has_snap:
+            return
+
+        guide_palette = {
+            "centerline": QtGui.QColor("#38bdf8"),
+            "align": QtGui.QColor("#38bdf8"),
+            "midpoint": QtGui.QColor("#facc15"),
+            "equal_step": QtGui.QColor("#facc15"),
+            "symmetry": QtGui.QColor("#c084fc"),
+            "clearance": QtGui.QColor("#22c55e"),
+            "perp_guy": QtGui.QColor("#22c55e"),
+        }
+        marker_palette = {
+            "point": QtGui.QColor("#f97316"),      # SolidWorks warm orange
+            "midpoint": QtGui.QColor("#facc15"),   # SolidWorks golden square
+            "diamond": QtGui.QColor("#fbbf24"),    # Intersection/special diamond
+            "ring": QtGui.QColor("#22d3ee"),       # Cyan shared anchor ring
+            "clearance": QtGui.QColor("#22c55e"),  # Emerald 5.0 m safe spacing
+            "symmetry": QtGui.QColor("#c084fc"),   # Violet mirror symmetry
+            "grid": QtGui.QColor("#60a5fa"),       # Soft blue grid crosshair
+        }
+
+        # 1. Reference Circles (5.0 m safe pole spacing ring or shared anchor ring)
+        for circ in snap.circles:
+            cp = self._world_to_px(circ.center_m[0], circ.center_m[1])
+            r_px = max(8.0, circ.radius_m * sc)
+            if circ.kind == "clearance_5m":
+                painter.setBrush(QtGui.QColor(34, 197, 94, 18))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#22c55e"), 1.5, QtCore.Qt.DashLine))
+                painter.drawEllipse(cp, r_px, r_px)
+            else:
+                painter.setBrush(QtGui.QColor(34, 211, 238, 42))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#22d3ee"), 2.0))
+                painter.drawEllipse(cp, max(10.0, r_px), max(10.0, r_px))
+
+        # 2. Dashed Inference Guidelines + Inline Dimension Labels (de-duplicated against marker & co-located guides)
+        pt = self._world_to_px(snap.pos_xy[0], snap.pos_xy[1])
+        font_g = painter.font()
+        font_g.setPointSize(7)
+        font_g.setBold(True)
+        painter.setFont(font_g)
+        drawn_label_pts: List[QtCore.QPointF] = []
+        for g in snap.guides:
+            col = guide_palette.get(g.kind, QtGui.QColor("#38bdf8"))
+            p0 = self._world_to_px(g.p0_m[0], g.p0_m[1])
+            p1 = self._world_to_px(g.p1_m[0], g.p1_m[1])
+            pen_style = QtCore.Qt.DashDotLine if g.kind == "centerline" else QtCore.Qt.DashLine
+            painter.setPen(QtGui.QPen(col, 1.7, pen_style))
+            painter.drawLine(p0, p1)
+            # Subtle source dot at the reference anchor
+            if g.kind != "centerline":
+                painter.setBrush(col)
+                painter.setPen(QtCore.Qt.NoPen)
+                painter.drawEllipse(p0, 2.8, 2.8)
+            if g.label and math.hypot(p1.x() - p0.x(), p1.y() - p0.y()) >= 34.0:
+                mid = QtCore.QPointF(0.5 * (p0.x() + p1.x()), 0.5 * (p0.y() + p1.y()))
+                too_close_to_marker = math.hypot(mid.x() - pt.x(), mid.y() - pt.y()) < 16.0
+                too_close_to_prev = any(
+                    math.hypot(mid.x() - prev.x(), mid.y() - prev.y()) < 22.0 for prev in drawn_label_pts
+                )
+                if not too_close_to_marker and not too_close_to_prev:
+                    drawn_label_pts.append(mid)
+                    fm_g = painter.fontMetrics()
+                    lw = max(36.0, float(fm_g.horizontalAdvance(g.label)) + 10.0)
+                    lrect = QtCore.QRectF(mid.x() - 0.5 * lw, mid.y() - 7.5, lw, 14.0)
+                    painter.setBrush(QtGui.QColor(15, 23, 42, 224))
+                    painter.setPen(QtGui.QPen(col, 0.9))
+                    painter.drawRoundedRect(lrect, 3.0, 3.0)
+                    painter.setPen(col)
+                    painter.drawText(lrect, QtCore.Qt.AlignCenter, g.label)
+
+        # 3. SolidWorks-style Glowing Snap Target Marker
+        mcol = marker_palette.get(snap.marker_style, QtGui.QColor("#f97316"))
+        if snap.marker_style == "midpoint":
+            painter.setBrush(mcol)
+            painter.setPen(QtGui.QPen(QtGui.QColor("#0f172a"), 1.3))
+            painter.drawRect(QtCore.QRectF(pt.x() - 5.0, pt.y() - 5.0, 10.0, 10.0))
+        elif snap.marker_style in ("diamond", "symmetry"):
+            dm = QtGui.QPolygonF([
+                QtCore.QPointF(pt.x(), pt.y() - 6.5),
+                QtCore.QPointF(pt.x() + 6.5, pt.y()),
+                QtCore.QPointF(pt.x(), pt.y() + 6.5),
+                QtCore.QPointF(pt.x() - 6.5, pt.y()),
+            ])
+            painter.setBrush(mcol)
+            painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.3))
+            painter.drawPolygon(dm)
+        elif snap.marker_style == "ring":
+            painter.setBrush(QtGui.QColor(34, 211, 238, 45))
+            painter.setPen(QtGui.QPen(mcol, 2.2))
+            painter.drawEllipse(pt, 10.5, 10.5)
+        elif snap.marker_style == "clearance":
+            painter.setBrush(QtGui.QColor(34, 197, 94, 55))
+            painter.setPen(QtGui.QPen(mcol, 2.0))
+            painter.drawEllipse(pt, 7.5, 7.5)
+            painter.drawLine(QtCore.QPointF(pt.x() - 9.5, pt.y()), QtCore.QPointF(pt.x() + 9.5, pt.y()))
+            painter.drawLine(QtCore.QPointF(pt.x(), pt.y() - 9.5), QtCore.QPointF(pt.x(), pt.y() + 9.5))
+        elif snap.marker_style == "grid":
+            painter.setPen(QtGui.QPen(mcol, 1.5))
+            painter.drawLine(QtCore.QPointF(pt.x() - 6.0, pt.y()), QtCore.QPointF(pt.x() + 6.0, pt.y()))
+            painter.drawLine(QtCore.QPointF(pt.x(), pt.y() - 6.0), QtCore.QPointF(pt.x(), pt.y() + 6.0))
+        elif snap.marker_style == "point":
+            painter.setBrush(mcol)
+            painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 1.5))
+            painter.drawEllipse(pt, 5.2, 5.2)
+
+        # 4. Crisp Floating Snap Badge Pill next to the snapped point (clamped inside canvas)
+        if snap.badge:
+            fm = painter.fontMetrics()
+            bw = max(56.0, float(fm.horizontalAdvance(snap.badge)) + 14.0)
+            bh = 16.0
+            bx = pt.x() + 11.0
+            by = pt.y() - 22.0
+            if bx + bw > self.width() - 6.0:
+                bx = pt.x() - bw - 11.0
+            if by < 20.0:
+                by = pt.y() + 11.0
+            bx = max(6.0, min(float(self.width()) - bw - 6.0, bx))
+            by = max(20.0, min(float(self.height()) - bh - 18.0, by))
+            brect = QtCore.QRectF(bx, by, bw, bh)
+            painter.setBrush(QtGui.QColor(15, 23, 42, 238))
+            painter.setPen(QtGui.QPen(mcol, 1.3))
+            painter.drawRoundedRect(brect, 4.0, 4.0)
+            painter.setPen(QtGui.QColor("#f8fafc"))
+            painter.drawText(brect, QtCore.Qt.AlignCenter, snap.badge)
 
 
 # ---------------------------------------------------------------------------
@@ -807,14 +1144,15 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.setWindowTitle("Freeform Stretch Tent Design Workspace")
         self.setWindowFlag(QtCore.Qt.Window, True)
         self.setModal(False)
-        self.setMinimumSize(780, 600)
-        self.resize(810, 625)
+        self.setMinimumSize(780, 620)
+        self.resize(820, 650)
         self.setStyleSheet(_ws_qss())
 
         self._doc = FreeCAD.ActiveDocument or FreeCAD.newDocument("StretchTentProject")
         self._study = get_active_tensile_study(self._doc)
         self._initial_preset_id = initial_preset_id
         self._config = self._load_initial_config()
+        self._snap_config = TentSnapConfig()
         self._preset_owned_site = bool(
             STRETCH_PRESETS.get(self._config.preset_id, {}).get("default_terrain")
             or STRETCH_PRESETS.get(self._config.preset_id, {}).get("default_obstacles")
@@ -833,6 +1171,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             on_live_update=self._on_3d_dragger_live,
             on_commit_update=self._on_3d_dragger_commit,
             on_selection_hint=self._on_3d_dragger_selected,
+            snap_config=self._snap_config,
         )
         self._canvas_live_timer = QtCore.QTimer(self)
         self._canvas_live_timer.setSingleShot(True)
@@ -876,7 +1215,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         hdr = QtWidgets.QLabel(
             "<b>Freeform Stretch Tent Design Workspace</b> "
-            "<span style='color:#94a3b8'>— Unlimited Center Poles, Live 3D/2D Rigging Dragger &amp; Knitted Lock-Up Solver</span>"
+            "<span style='color:#94a3b8'>— Unlimited Center Poles, Live 3D/2D Rigging Dragger, Smart Snapping &amp; Knitted Lock-Up Solver</span>"
         )
         hdr.setWordWrap(True)
         root.addWidget(hdr)
@@ -884,7 +1223,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         split = QtWidgets.QHBoxLayout()
         split.setSpacing(8)
 
-        # ---- LEFT COLUMN: Live 2D Pole Plan Canvas + Multi-Pole Generator + KPI Summary ----
+        # ---- LEFT COLUMN: Live 2D Pole Plan Canvas + Smart Snap + Multi-Pole Generator + KPI Summary ----
         left_col = QtWidgets.QVBoxLayout()
         left_col.setSpacing(6)
 
@@ -892,7 +1231,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         pl = QtWidgets.QVBoxLayout(self.plan_box)
         pl.setContentsMargins(6, 8, 6, 6)
         pl.setSpacing(4)
-        self.canvas = StretchPlanCanvas()
+        self.canvas = StretchPlanCanvas(snap_config=self._snap_config)
         self.canvas.setMinimumSize(250, 225)
         self.canvas.poleSelected.connect(self._on_canvas_pole_selected)
         self.canvas.poleAdded.connect(self._on_canvas_pole_added)
@@ -906,11 +1245,11 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         plan_btns.setSpacing(4)
         self.add_king_btn = QtWidgets.QPushButton("+ King")
         self.add_king_btn.setCheckable(True)
-        self.add_king_btn.setToolTip("Toggle continuous click-to-drop mode to place unlimited Center King Poles")
+        self.add_king_btn.setToolTip("Toggle continuous click-to-drop mode to place unlimited Center King Poles (with Smart Snap preview)")
         self.add_king_btn.toggled.connect(lambda chk: self._toggle_add_pole_mode(chk, "king"))
         self.add_queen_btn = QtWidgets.QPushButton("+ Queen")
         self.add_queen_btn.setCheckable(True)
-        self.add_queen_btn.setToolTip("Toggle continuous click-to-drop mode to place unlimited Center Queen Poles")
+        self.add_queen_btn.setToolTip("Toggle continuous click-to-drop mode to place unlimited Center Queen Poles (with Smart Snap preview)")
         self.add_queen_btn.toggled.connect(lambda chk: self._toggle_add_pole_mode(chk, "queen"))
         self.del_pole_btn = QtWidgets.QPushButton("Delete")
         self.del_pole_btn.clicked.connect(self._delete_selected_pole)
@@ -928,7 +1267,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.drag_3d_btn.setCheckable(True)
         self.drag_3d_btn.setChecked(has_active_view)
         self.drag_3d_btn.setToolTip(
-            "Show interactive 3D drag cones/diamonds/pegs in viewport (height, patch slide, base rake, ground anchor snap)"
+            "Show interactive 3D drag cones/diamonds/pegs in viewport (height, patch slide, base rake, ground anchor smart snap)"
         )
         self.drag_3d_btn.toggled.connect(self.toggle_3d_dragger)
         self.live_solver_chk = QtWidgets.QCheckBox("Live Solver")
@@ -942,6 +1281,54 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         live_rig_row.addWidget(self.live_solver_chk)
         live_rig_row.addWidget(self.reset_rig_btn)
         pl.addLayout(live_rig_row)
+
+        # Smart Snapping bar (SolidWorks-style live inference guides, symmetry, 5m clearance, height & metric grid)
+        snap_row = QtWidgets.QHBoxLayout()
+        snap_row.setSpacing(4)
+        self.smart_snap_chk = QtWidgets.QCheckBox("Smart Snap")
+        self.smart_snap_chk.setChecked(True)
+        self.smart_snap_chk.setToolTip(
+            "SolidWorks-style live magnetic snapping across 2D plan & 3D viewport: "
+            "centerlines, H/V pole alignment, midpoints, equal bay spacing, mirror symmetry, "
+            "5.0 m safe clearance ring, 90° guy rays, peer pole height matching & metric grid (hold Alt to bypass)"
+        )
+        self.smart_snap_chk.toggled.connect(self._on_smart_snap_changed)
+
+        self.snap_grid_combo = QtWidgets.QComboBox()
+        self.snap_grid_combo.addItem("Grid 0.50m", 0.50)
+        self.snap_grid_combo.addItem("Grid 0.25m", 0.25)
+        self.snap_grid_combo.addItem("Grid 1.00m", 1.00)
+        self.snap_grid_combo.addItem("Grid Off", 0.0)
+        self.snap_grid_combo.setToolTip("Metric drafting grid increment for unlocked snap axes")
+        self.snap_grid_combo.currentIndexChanged.connect(self._on_smart_snap_changed)
+
+        self.snap_rules_btn = QtWidgets.QToolButton()
+        self.snap_rules_btn.setText("Snap Rules")
+        self.snap_rules_btn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.snap_rules_btn.setToolTip("Configure individual smart-snapping inference rules")
+        snap_menu = QtWidgets.QMenu(self.snap_rules_btn)
+        self._snap_rule_actions = {}
+        for attr, lbl in (
+            ("snap_alignment", "Centerlines && H/V Pole Alignment"),
+            ("snap_symmetry", "Mirror Symmetry, Midpoints && Equal Spacing"),
+            ("snap_clearance", "5.0 m Safe Pole Clearance Ring"),
+            ("snap_anchors", "Shared Anchors, 500 mm Patches && 90° Guy Rays"),
+            ("snap_height", "Pole Height Match && 0.25 m Modular Steps"),
+        ):
+            act = snap_menu.addAction(lbl)
+            act.setCheckable(True)
+            act.setChecked(bool(getattr(self._snap_config, attr, True)))
+            act.toggled.connect(self._on_smart_snap_changed)
+            self._snap_rule_actions[attr] = act
+        snap_menu.addSeparator()
+        hint_act = snap_menu.addAction("Tip: Hold Alt while dragging to bypass snap")
+        hint_act.setEnabled(False)
+        self.snap_rules_btn.setMenu(snap_menu)
+
+        snap_row.addWidget(self.smart_snap_chk)
+        snap_row.addWidget(self.snap_grid_combo, 1)
+        snap_row.addWidget(self.snap_rules_btn)
+        pl.addLayout(snap_row)
 
         grid_row = QtWidgets.QHBoxLayout()
         grid_row.setSpacing(3)
@@ -1904,6 +2291,28 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
     def _on_live_solver_toggled(self, checked: bool):
         if self._dragger is not None:
             self._dragger.live_solver_enabled = bool(checked)
+
+    def _on_smart_snap_changed(self, *_args):
+        enabled = bool(self.smart_snap_chk.isChecked())
+        self._snap_config.enabled = enabled
+        g_step = float(self.snap_grid_combo.currentData() or 0.0)
+        self._snap_config.grid_step_m = g_step
+        self._snap_config.snap_grid = g_step > 0.0
+        for attr, act in getattr(self, "_snap_rule_actions", {}).items():
+            setattr(self._snap_config, attr, bool(act.isChecked()))
+        self.snap_grid_combo.setEnabled(enabled)
+        self.snap_rules_btn.setEnabled(enabled)
+        self.canvas.set_snap_config(self._snap_config)
+        if self._dragger is not None:
+            self._dragger.snap_config = self._snap_config
+            self._dragger._sticky_snap.reset()
+        if enabled:
+            grid_txt = f"{g_step:.2f} m grid" if g_step > 0.0 else "grid off"
+            self.status_lbl.setText(
+                f"Smart Snap ON ({grid_txt}) — alignment, symmetry, midpoints, 5.0 m safe ring, 90° guy rays & pole heights active (hold Alt to bypass)."
+            )
+        else:
+            self.status_lbl.setText("Smart Snap OFF — free drag in 2D plan and 3D viewport.")
 
     def toggle_3d_dragger(self, checked: bool):
         self.drag_3d_btn.blockSignals(True)

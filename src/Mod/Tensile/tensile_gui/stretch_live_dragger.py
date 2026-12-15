@@ -35,6 +35,15 @@ from tensile_core.stretch_tent import (
     set_stretch_pole_height,
     solve_stretch_form_finding,
 )
+from tensile_core.tent_snap import (
+    TentSnapConfig,
+    TentSnapResult,
+    TentStickySnapState,
+    compute_tent_height_snap,
+    compute_tent_patch_alignment_snap,
+    compute_tent_rake_snap,
+    compute_tent_xy_snap,
+)
 
 
 @dataclass
@@ -296,12 +305,14 @@ class StretchLiveRiggingDragger:
         on_live_update: Optional[Callable[[StretchFormFindingResult, str], None]] = None,
         on_commit_update: Optional[Callable[[StretchTentConfig, StretchFormFindingResult, str], None]] = None,
         on_selection_hint: Optional[Callable[[RigHandle3D], None]] = None,
+        snap_config: Optional[TentSnapConfig] = None,
     ):
         self.config: Optional[StretchTentConfig] = config
         self.res: Optional[StretchFormFindingResult] = res
         self.on_live_update = on_live_update
         self.on_commit_update = on_commit_update
         self.on_selection_hint = on_selection_hint
+        self.snap_config: TentSnapConfig = snap_config if snap_config is not None else TentSnapConfig()
 
         self.active: bool = False
         self.live_solver_enabled: bool = True
@@ -316,6 +327,8 @@ class StretchLiveRiggingDragger:
         self._hud_text: str = ""
         self._snap_info: str = ""
         self._snap_xy: Optional[Tuple[float, float]] = None
+        self._sticky_snap: TentStickySnapState = TentStickySnapState()
+        self._last_snap: Optional[TentSnapResult] = None
 
         self._view: Any = None
         self._scene_root: Any = None
@@ -658,30 +671,137 @@ class StretchLiveRiggingDragger:
 
         if self._snap_sep is not None:
             self._snap_sep.removeAllChildren()
-            if self._snap_xy is not None and self.config is not None:
-                sx_m, sy_m = self._snap_xy
-                sz_m = eval_terrain_z(sx_m, sy_m, self.config.terrain, self.config.obstacles or [])
-                m_ring = coin.SoMaterial()
-                m_ring.diffuseColor = (0.10, 0.96, 1.0)
-                m_ring.emissiveColor = (0.12, 0.78, 0.90)
-                self._snap_sep.addChild(m_ring)
-                ds_r = coin.SoDrawStyle()
-                ds_r.lineWidth = 4.5
-                self._snap_sep.addChild(ds_r)
-                pts_r = []
-                for k in range(25):
-                    ang = 2.0 * math.pi * k / 24.0
-                    pts_r.append([
-                        (sx_m + 0.48 * math.cos(ang)) * 1000.0,
-                        (sy_m + 0.48 * math.sin(ang)) * 1000.0,
-                        (sz_m + 0.08) * 1000.0,
-                    ])
-                c_r = coin.SoCoordinate3()
-                c_r.point.setValues(0, len(pts_r), pts_r)
-                self._snap_sep.addChild(c_r)
-                l_r = coin.SoLineSet()
-                l_r.numVertices.setValue(len(pts_r))
-                self._snap_sep.addChild(l_r)
+            if self.config is not None:
+                guide_colors = {
+                    "centerline": (0.22, 0.74, 0.97),  # bright sky cyan
+                    "align": (0.22, 0.74, 0.97),       # sky cyan H/V guide
+                    "midpoint": (0.98, 0.80, 0.14),    # SolidWorks warm gold
+                    "equal_step": (0.98, 0.80, 0.14),  # golden equal-bay vector
+                    "symmetry": (0.75, 0.52, 0.99),    # vivid mirror violet
+                    "clearance": (0.13, 0.85, 0.48),   # emerald 5.0 m safe spacing
+                    "perp_guy": (0.13, 0.85, 0.48),    # emerald 90° guy ray
+                    "height_match": (0.98, 0.80, 0.14),  # golden pole-top elevation beam
+                }
+                marker_colors = {
+                    "point": (1.0, 0.58, 0.06),       # SolidWorks warm orange
+                    "midpoint": (1.0, 0.78, 0.12),    # golden midpoint
+                    "diamond": (1.0, 0.72, 0.10),     # intersection/special diamond
+                    "ring": (0.10, 0.96, 1.0),        # bright cyan shared anchor
+                    "clearance": (0.13, 0.88, 0.48),  # emerald safe spacing
+                    "symmetry": (0.78, 0.54, 1.0),    # violet symmetry
+                    "grid": (0.38, 0.72, 0.98),       # soft blue grid tick
+                }
+
+                def _draw_3d_line(p0_m, p1_m, rgb, width: float = 2.6, dashed: bool = True):
+                    s_l = coin.SoSeparator()
+                    m_l = coin.SoMaterial()
+                    m_l.diffuseColor = rgb
+                    m_l.emissiveColor = (rgb[0] * 0.65, rgb[1] * 0.65, rgb[2] * 0.65)
+                    s_l.addChild(m_l)
+                    ds_l = coin.SoDrawStyle()
+                    ds_l.lineWidth = width
+                    if dashed:
+                        ds_l.linePattern = 0xF0F0
+                    s_l.addChild(ds_l)
+                    c_l = coin.SoCoordinate3()
+                    c_l.point.setValues(
+                        0,
+                        2,
+                        [
+                            [p0_m[0] * 1000.0, p0_m[1] * 1000.0, p0_m[2] * 1000.0],
+                            [p1_m[0] * 1000.0, p1_m[1] * 1000.0, p1_m[2] * 1000.0],
+                        ],
+                    )
+                    s_l.addChild(c_l)
+                    ls_l = coin.SoLineSet()
+                    ls_l.numVertices.setValue(2)
+                    s_l.addChild(ls_l)
+                    self._snap_sep.addChild(s_l)
+
+                def _draw_ground_circle(cx_m: float, cy_m: float, rad_m: float, rgb, width: float = 3.2, dashed: bool = False):
+                    sz_c = eval_terrain_z(cx_m, cy_m, self.config.terrain, self.config.obstacles or [])
+                    s_c = coin.SoSeparator()
+                    m_c = coin.SoMaterial()
+                    m_c.diffuseColor = rgb
+                    m_c.emissiveColor = (rgb[0] * 0.65, rgb[1] * 0.65, rgb[2] * 0.65)
+                    s_c.addChild(m_c)
+                    ds_c = coin.SoDrawStyle()
+                    ds_c.lineWidth = width
+                    if dashed:
+                        ds_c.linePattern = 0xCCCC
+                    s_c.addChild(ds_c)
+                    n_seg = 48 if rad_m > 1.5 else 24
+                    pts_c = []
+                    for k in range(n_seg + 1):
+                        ang = 2.0 * math.pi * k / float(n_seg)
+                        px_k = cx_m + rad_m * math.cos(ang)
+                        py_k = cy_m + rad_m * math.sin(ang)
+                        pz_k = eval_terrain_z(px_k, py_k, self.config.terrain, self.config.obstacles or []) + 0.08
+                        pts_c.append([px_k * 1000.0, py_k * 1000.0, max(sz_c + 0.06, pz_k) * 1000.0])
+                    c_c = coin.SoCoordinate3()
+                    c_c.point.setValues(0, len(pts_c), pts_c)
+                    s_c.addChild(c_c)
+                    l_c = coin.SoLineSet()
+                    l_c.numVertices.setValue(len(pts_c))
+                    s_c.addChild(l_c)
+                    self._snap_sep.addChild(s_c)
+
+                snap = self._last_snap
+                if snap is not None and snap.has_snap:
+                    terrain = self.config.terrain
+                    obstacles = self.config.obstacles or []
+                    # 2D ground-projected inference guide lines
+                    for g in snap.guides:
+                        col = guide_colors.get(g.kind, (0.22, 0.74, 0.97))
+                        z0 = eval_terrain_z(g.p0_m[0], g.p0_m[1], terrain, obstacles) + 0.09
+                        z1 = eval_terrain_z(g.p1_m[0], g.p1_m[1], terrain, obstacles) + 0.09
+                        _draw_3d_line((g.p0_m[0], g.p0_m[1], z0), (g.p1_m[0], g.p1_m[1], z1), col, width=2.8, dashed=True)
+
+                    # 3D horizontal height-match elevation beams connecting pole tops
+                    for p0_3d, p1_3d, g_kind, _g_lbl in snap.guides_3d:
+                        col = guide_colors.get(g_kind, (0.98, 0.80, 0.14))
+                        _draw_3d_line(p0_3d, p1_3d, col, width=3.2, dashed=True)
+
+                    # Reference circles (5.0 m safe spacing ring or shared anchor ring)
+                    for circ in snap.circles:
+                        if circ.kind == "clearance_5m":
+                            _draw_ground_circle(circ.center_m[0], circ.center_m[1], circ.radius_m, (0.13, 0.88, 0.48), width=2.6, dashed=True)
+                        else:
+                            _draw_ground_circle(circ.center_m[0], circ.center_m[1], circ.radius_m, (0.10, 0.96, 1.0), width=4.2, dashed=False)
+
+                    # Glowing snap target marker on the locked snap location
+                    if snap.marker_style not in ("none", "grid"):
+                        mcol = marker_colors.get(snap.marker_style, (1.0, 0.58, 0.06))
+                        sx_m, sy_m = snap.pos_xy
+                        if snap.height_m is not None and self._dragging is not None:
+                            sz_m = self._dragging.base_pos_m[2] + snap.height_m
+                        else:
+                            sz_m = eval_terrain_z(sx_m, sy_m, terrain, obstacles) + 0.12
+                        s_mk = coin.SoSeparator()
+                        m_mk = coin.SoMaterial()
+                        m_mk.diffuseColor = mcol
+                        m_mk.emissiveColor = (mcol[0] * 0.72, mcol[1] * 0.72, mcol[2] * 0.72)
+                        s_mk.addChild(m_mk)
+                        t_mk = coin.SoTranslation()
+                        t_mk.translation = (sx_m * 1000.0, sy_m * 1000.0, sz_m * 1000.0)
+                        s_mk.addChild(t_mk)
+                        if snap.marker_style in ("midpoint", "diamond"):
+                            rot_mk = coin.SoRotationXYZ()
+                            rot_mk.axis = coin.SoRotationXYZ.Z
+                            rot_mk.angle = math.pi / 4.0
+                            s_mk.addChild(rot_mk)
+                            cb_mk = coin.SoCube()
+                            cb_mk.width = 210.0
+                            cb_mk.height = 210.0
+                            cb_mk.depth = 120.0
+                            s_mk.addChild(cb_mk)
+                        else:
+                            sp_mk = coin.SoSphere()
+                            sp_mk.radius = 140.0
+                            s_mk.addChild(sp_mk)
+                        self._snap_sep.addChild(s_mk)
+                elif self._snap_xy is not None:
+                    _draw_ground_circle(self._snap_xy[0], self._snap_xy[1], 0.48, (0.10, 0.96, 1.0), width=4.2, dashed=False)
 
     def _hide_doc_objects_for_live_drag(self) -> None:
         if self._hidden_doc_objs:
@@ -900,10 +1020,12 @@ class StretchLiveRiggingDragger:
             self._drag_start_pos = hit.pos_m
             self._snap_info = ""
             self._snap_xy = None
+            self._last_snap = None
+            self._sticky_snap.reset()
             self._drag_start_z_hit = _closest_z_to_ray(r0, rd, (hit.pos_m[0], hit.pos_m[1]))
             self._drag_start_xy_hit = _intersect_ray_plane_z(r0, rd, hit.pos_m[2]) or (hit.pos_m[0], hit.pos_m[1])
             self._update_candidate_and_snap_overlays()
-            self.show_hud(f"DRAGGING {hit.label}")
+            self.show_hud(f"DRAGGING {hit.label}  |  Hold Alt: Free")
             if self.on_selection_hint is not None:
                 try:
                     self.on_selection_hint(hit)
@@ -927,7 +1049,7 @@ class StretchLiveRiggingDragger:
                 self._hovered_id = new_id
                 self._refresh_hover_materials()
                 if hit is not None:
-                    self.show_hud(f"HOVER: {hit.label}  |  Left-Drag in 3D")
+                    self.show_hud(f"HOVER: {hit.label}  |  Left-Drag in 3D (Smart Snap)")
                 else:
                     self.show_hud("")
             return
@@ -938,15 +1060,33 @@ class StretchLiveRiggingDragger:
         h = self._dragging
         r0, rd = self._screen_ray_m(p_xy)
         hud_msg = f"{h.label}"
+        bypass_snap = bool(ev.wasAltDown())
+        self._last_snap = None
+        self._snap_xy = None
 
         if h.kind in ("center_pole_height", "outer_pole_height", "soldier_height"):
             z_now = _closest_z_to_ray(r0, rd, (h.pos_m[0], h.pos_m[1]))
             dz = z_now - self._drag_start_z_hit
             new_h = self._drag_start_val + dz
-            applied_h = set_stretch_pole_height(self.config, h.target_id, new_h, res=self.res)
+            h_snap = compute_tent_height_snap(
+                new_h,
+                h.kind,
+                h.target_id,
+                (h.pos_m[0], h.pos_m[1]),
+                h.base_pos_m[2],
+                self.config,
+                res=self.res,
+                snap_cfg=self.snap_config,
+                sticky=self._sticky_snap,
+                bypass=bypass_snap,
+            )
+            snapped_h = h_snap.height_m if h_snap.height_m is not None else new_h
+            applied_h = set_stretch_pole_height(self.config, h.target_id, snapped_h, res=self.res)
             h.value_m = applied_h
             h.pos_m = (h.pos_m[0], h.pos_m[1], h.base_pos_m[2] + applied_h + 0.18)
-            hud_msg = f"{h.target_id} | Height: {applied_h:.2f} m ({dz:+.2f} m)"
+            self._last_snap = h_snap if h_snap.has_snap else None
+            snap_tag = f"  [{h_snap.badge}]" if h_snap.has_snap else ("  [FREE]" if bypass_snap else "")
+            hud_msg = f"{h.target_id} | Height: {applied_h:.2f} m ({dz:+.2f} m){snap_tag}"
         else:
             hit_xy = _intersect_ray_plane_z(r0, rd, self._drag_start_pos[2])
             if hit_xy is not None and self._drag_start_xy_hit is not None:
@@ -955,27 +1095,71 @@ class StretchLiveRiggingDragger:
                 tx = self._drag_start_pos[0] + dx
                 ty = self._drag_start_pos[1] + dy
                 if h.kind == "center_pole_move":
-                    nx, ny = move_stretch_internal_pole(self.config, h.target_id, tx, ty)
+                    snap = compute_tent_xy_snap(
+                        (tx, ty),
+                        "center_pole",
+                        self.config,
+                        res=self.res,
+                        exclude_id=h.target_id,
+                        snap_cfg=self.snap_config,
+                        sticky=self._sticky_snap,
+                        bypass=bypass_snap,
+                    )
+                    sx, sy = snap.pos_xy
+                    nx, ny = move_stretch_internal_pole(self.config, h.target_id, sx, sy)
                     zg = eval_terrain_z(nx, ny, self.config.terrain, self.config.obstacles or [])
                     h.pos_m = (nx, ny, zg + 0.07)
                     h.base_pos_m = (nx, ny, zg)
-                    hud_msg = f"{h.target_id} | Floor XY: ({nx:.2f}, {ny:.2f}) m"
+                    self._last_snap = snap if snap.has_snap else None
+                    snap_tag = f"  [{snap.badge}]" if snap.has_snap else ("  [FREE]" if bypass_snap else "")
+                    hud_msg = f"{h.target_id} | Floor XY: ({nx:.2f}, {ny:.2f}) m{snap_tag}"
                 elif h.kind == "soldier_move":
+                    snap = compute_tent_xy_snap(
+                        (tx, ty),
+                        "soldier_pole",
+                        self.config,
+                        res=self.res,
+                        exclude_id=h.target_id,
+                        snap_cfg=self.snap_config,
+                        sticky=self._sticky_snap,
+                        bypass=bypass_snap,
+                    )
+                    sx, sy = snap.pos_xy
                     ov_s = dict(self.config.soldier_overrides.get(h.target_id) or {})
-                    ov_s["x_m"] = float(tx)
-                    ov_s["y_m"] = float(ty)
+                    ov_s["x_m"] = float(sx)
+                    ov_s["y_m"] = float(sy)
                     self.config.soldier_overrides[h.target_id] = ov_s
-                    zg = eval_terrain_z(tx, ty, self.config.terrain, self.config.obstacles or [])
-                    h.pos_m = (tx, ty, zg + 0.06)
-                    h.base_pos_m = (tx, ty, zg)
-                    hud_msg = f"{h.target_id} (Soldier) | Pos: ({tx:.2f}, {ty:.2f}) m"
+                    zg = eval_terrain_z(sx, sy, self.config.terrain, self.config.obstacles or [])
+                    h.pos_m = (sx, sy, zg + 0.06)
+                    h.base_pos_m = (sx, sy, zg)
+                    self._last_snap = snap if snap.has_snap else None
+                    snap_tag = f"  [{snap.badge}]" if snap.has_snap else ("  [FREE]" if bypass_snap else "")
+                    hud_msg = f"{h.target_id} (Soldier) | Pos: ({sx:.2f}, {sy:.2f}) m{snap_tag}"
                 elif h.kind == "outer_pole_patch":
                     u_val, patch_lbl = move_stretch_outer_pole_to_patch(self.config, h.station_id, (tx, ty), res=self.res)
-                    h.pos_m = (tx, ty, self._drag_start_pos[2])
-                    hud_msg = f"{h.station_id} -> {patch_lbl} (u={u_val:.3f})"
+                    px_s, py_s = tx, ty
+                    if self.res is not None and getattr(self.res, "perimeter_patches", None):
+                        best_p = min(
+                            self.res.perimeter_patches,
+                            key=lambda ptch: math.hypot(float(ptch.x_m) - tx, float(ptch.y_m) - ty),
+                            default=None,
+                        )
+                        if best_p is not None:
+                            px_s, py_s = float(best_p.x_m), float(best_p.y_m)
+                    psnap = compute_tent_patch_alignment_snap(
+                        h.station_id,
+                        (px_s, py_s),
+                        patch_lbl,
+                        self.config,
+                        res=self.res,
+                        snap_cfg=self.snap_config,
+                    )
+                    self._last_snap = psnap if (not bypass_snap and self.snap_config.enabled) else None
+                    h.pos_m = (px_s, py_s, self._drag_start_pos[2])
+                    hud_msg = f"{h.station_id} -> [{psnap.badge}] (u={u_val:.3f})"
                 elif h.kind == "outer_pole_base":
                     top_xy = h.meta.get("top_xy", (self._drag_start_pos[0], self._drag_start_pos[1]))
-                    tilt_deg = set_stretch_outer_pole_base_xy(
+                    raw_tilt = set_stretch_outer_pole_base_xy(
                         self.config,
                         h.station_id,
                         (tx, ty),
@@ -983,29 +1167,49 @@ class StretchLiveRiggingDragger:
                         h.value_m,
                         h.normal_xy,
                     )
+                    rsnap = compute_tent_rake_snap(raw_tilt, snap_cfg=self.snap_config, bypass=bypass_snap)
+                    tilt_deg = rsnap.rake_deg if rsnap.rake_deg is not None else raw_tilt
+                    if rsnap.has_snap:
+                        self.config.perimeter_overrides.setdefault(h.station_id, {})["tilt_out_deg"] = tilt_deg
+                        lean_m = float(h.value_m) * math.sin(math.radians(tilt_deg))
+                        nmag = math.hypot(h.normal_xy[0], h.normal_xy[1])
+                        ux_n, uy_n = (h.normal_xy[0] / nmag, h.normal_xy[1] / nmag) if nmag > 1.0e-6 else (1.0, 0.0)
+                        tx = float(top_xy[0]) - ux_n * lean_m
+                        ty = float(top_xy[1]) - uy_n * lean_m
                     zg = eval_terrain_z(tx, ty, self.config.terrain, self.config.obstacles or [])
                     h.pos_m = (tx, ty, zg + 0.06)
                     h.base_pos_m = (tx, ty, zg)
-                    hud_msg = f"{h.station_id} | Rake Tilt: {tilt_deg:.1f} deg"
+                    snap_tag = f"  [{rsnap.badge}]" if rsnap.has_snap else ("  [FREE]" if bypass_snap else "")
+                    hud_msg = f"{h.station_id} | Rake Tilt: {tilt_deg:.1f}°{snap_tag}"
                 elif h.kind == "ground_anchor":
-                    fx, fy, snap_lbl = move_stretch_ground_anchor(
+                    snap = compute_tent_xy_snap(
+                        (tx, ty),
+                        "ground_anchor",
+                        self.config,
+                        res=self.res,
+                        exclude_id=h.override_key,
+                        snap_cfg=self.snap_config,
+                        sticky=self._sticky_snap,
+                        bypass=bypass_snap,
+                    )
+                    sx, sy = snap.pos_xy
+                    fx, fy, _ = move_stretch_ground_anchor(
                         self.config,
                         h.override_key,
-                        (tx, ty),
+                        (sx, sy),
                         res=self.res,
-                        snap_radius_m=0.45,
+                        snap_radius_m=0.0,
                     )
                     zg = eval_terrain_z(fx, fy, self.config.terrain, self.config.obstacles or [])
                     h.pos_m = (fx, fy, zg + 0.08)
                     h.base_pos_m = (fx, fy, zg)
-                    self._snap_info = snap_lbl
-                    self._snap_xy = (fx, fy) if snap_lbl else None
-                    self._update_candidate_and_snap_overlays()
-                    if snap_lbl:
-                        hud_msg = f"Anchor {h.target_id} -> SHARED SNAPPED ({snap_lbl}) @ ({fx:.2f}, {fy:.2f})"
-                    else:
-                        hud_msg = f"Anchor {h.target_id} @ ({fx:.2f}, {fy:.2f}) m"
+                    self._last_snap = snap if snap.has_snap else None
+                    self._snap_info = snap.target_id if snap.kind in ("site_anchor", "shared_anchor") else ""
+                    self._snap_xy = (fx, fy) if snap.kind in ("site_anchor", "shared_anchor") else None
+                    snap_tag = f"  [{snap.badge}]" if snap.has_snap else ("  [FREE]" if bypass_snap else "")
+                    hud_msg = f"Anchor {h.target_id} @ ({fx:.2f}, {fy:.2f}) m{snap_tag}"
 
+        self._update_candidate_and_snap_overlays()
         self._update_single_handle_visual(h)
         self.show_hud(hud_msg)
         if self.live_solver_enabled and self._solve_timer is not None:
@@ -1038,6 +1242,8 @@ class StretchLiveRiggingDragger:
         dragged = self._dragging
         self._dragging = None
         self._snap_xy = None
+        self._last_snap = None
+        self._sticky_snap.reset()
         self._update_candidate_and_snap_overlays()
         self._restore_doc_visibility()
 
