@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy import sparse
@@ -328,6 +328,7 @@ def solve_form_finding(
     tol: float = 2.0e-4,
     use_fdm_init: bool = True,
     match_target_sag: bool = True,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> FormFindingResult:
     """Run hybrid Sparse FDM -> Nonlinear Dynamic Relaxation with kinetic damping.
 
@@ -337,9 +338,22 @@ def solve_form_finding(
     """
     has_bending_poles = any(p.is_bending_active and len(p.node_indices) >= 3 for p in mesh.poles)
     run_fdm = bool(use_fdm_init and not has_bending_poles)
+    if progress_cb is not None:
+        progress_cb(
+            5,
+            f"Initializing FDM+DR Form-Finding ({mesh.preset_type}): {len(mesh.nodes)} nodes, "
+            f"{len(mesh.triangles)} tris, warp/weft={mesh.prestress_warp_kn_m:.2f}/{mesh.prestress_weft_kn_m:.2f} kN/m",
+        )
+        if run_fdm:
+            progress_cb(12, "Stage 1/3: Solving sparse linear Force Density Method (FDM) initial equilibrium...")
 
     work = solve_fdm(mesh) if run_fdm else mesh.copy()
     mat = get_membrane_material(work.material_id)
+    if progress_cb is not None:
+        progress_cb(
+            20,
+            f"Stage 2/3: Launching Nonlinear Dynamic Relaxation ({mat.name}, max {max(max_dr_iterations, 2400) if has_bending_poles else max_dr_iterations} iters)...",
+        )
 
     n_nodes = len(work.nodes)
     tris = work.triangles
@@ -551,8 +565,13 @@ def solve_form_finding(
         # Convergence check
         max_r = float(np.max(np.linalg.norm(R, axis=1))) if n_nodes else 0.0
         residual_ratio = max_r / f_scale
+        if progress_cb is not None and (it == 1 or it % 80 == 0):
+            pct = 20 + int(65.0 * min(1.0, float(it) / float(max(eff_max_iters, 1))))
+            progress_cb(pct, f"DR iteration {it}/{eff_max_iters}: residual={residual_ratio:.2e} (tol={tol:.1e})")
         if it > 25 and residual_ratio < tol:
             converged = True
+            if progress_cb is not None:
+                progress_cb(86, f"DR converged at iteration {it}: residual={residual_ratio:.2e}")
             break
 
         # Periodic light sag-ratio tuning for scalloped edge cables + mass refresh
@@ -603,6 +622,8 @@ def solve_form_finding(
     work.warp_dirs = w_final
 
     # Update mast/guy top coordinates if any mast connects to fixed nodes (already fixed)
+    if progress_cb is not None:
+        progress_cb(92, "Stage 3/3: Evaluating Gaussian curvature, drainage/ponding & cable sags...")
     cable_lengths, cable_sags = _measure_cable_geometry(work)
     gauss_k, mean_h, anti_frac, ponding_nodes = _compute_curvatures_and_ponding(work)
     pole_checks = _check_bending_poles(work)
@@ -618,6 +639,8 @@ def solve_form_finding(
     for pc in pole_checks:
         status = "OK" if pc.ok else "OVER-BENT"
         diag_parts.append(f"{pc.pole_name}: Rmin={pc.min_radius_mm:.0f}mm ({status})")
+    if progress_cb is not None:
+        progress_cb(100, "Form-Finding summary: " + " | ".join(diag_parts))
 
     return FormFindingResult(
         mesh=work,

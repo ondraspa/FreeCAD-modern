@@ -29,6 +29,7 @@ SET(Tensile_Core_SRCS
 
 SET(Tensile_Gui_SRCS
     tensile_gui/__init__.py
+    tensile_gui/progress_dialog.py
     tensile_gui/ui_panels.py
     tensile_gui/wind_rigging_ui.py
     tensile_gui/stretch_tent_ui.py

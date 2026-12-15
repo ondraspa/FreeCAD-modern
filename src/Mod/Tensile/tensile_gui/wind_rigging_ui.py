@@ -46,6 +46,9 @@ from tensile_core.wind_normatives import (
     calculate_tent_wind_snow_loads,
 )
 
+from .progress_dialog import run_with_tensile_progress
+from .ui_panels import refresh_tensile_inspector_if_open
+
 
 def _groupbox_qss(obj_name: str) -> str:
     return f"""
@@ -272,12 +275,17 @@ class WindSnowCalculatorDialog(QtWidgets.QDialog):
 
         # Action Bar
         act_row = QtWidgets.QHBoxLayout()
+        self.btn_calc_verbose = QtWidgets.QPushButton("Calculate (Verbose Log)")
+        self.btn_calc_verbose.setStyleSheet("font-weight:bold;")
+        self.btn_calc_verbose.setToolTip("Run step-by-step wind & snow calculation with live verbose progress monitor")
+        self.btn_calc_verbose.clicked.connect(self._recalculate_verbose)
         self.btn_fea = QtWidgets.QPushButton("Apply && Run CalculiX *NLGEOM FEA")
         self.btn_fea.clicked.connect(self._apply_and_run_fea)
         self.btn_rig = QtWidgets.QPushButton("Open Rigging Builder...")
         self.btn_rig.clicked.connect(self._open_rigging)
         self.btn_rep = QtWidgets.QPushButton("Normative Report (EU/CZ/ES)...")
         self.btn_rep.clicked.connect(self._open_report)
+        act_row.addWidget(self.btn_calc_verbose)
         act_row.addWidget(self.btn_fea)
         act_row.addWidget(self.btn_rig)
         act_row.addWidget(self.btn_rep)
@@ -378,12 +386,17 @@ class WindSnowCalculatorDialog(QtWidgets.QDialog):
             summer_only_no_snow=self.summer_chk.isChecked(),
         )
 
-    def _recalculate(self):
+    def _recalculate(self, progress_cb=None):
         if self._updating or self._mesh is None:
-            return
+            return None
         inp = self.current_input()
         mat = get_membrane_material(self._mesh.material_id)
-        res = calculate_tent_wind_snow_loads(self._mesh, inp, fabric_weight_g_m2=mat.weight_g_m2)
+        res = calculate_tent_wind_snow_loads(
+            self._mesh,
+            inp,
+            fabric_weight_g_m2=mat.weight_g_m2,
+            progress_cb=progress_cb,
+        )
         self._last_result = res
         _save_wind_input_on_study(self._study, inp, res)
 
@@ -407,20 +420,64 @@ class WindSnowCalculatorDialog(QtWidgets.QDialog):
             self.combo_table.setItem(r, 2, QtWidgets.QTableWidgetItem(f"{c['net_pressure_kn_m2']:+.3f} kN/m²"))
             self.combo_table.setItem(r, 3, QtWidgets.QTableWidgetItem(str(c["governing_mode"])))
         self.combo_table.resizeColumnsToContents()
+        return res
+
+    def _recalculate_verbose(self):
+        if self._mesh is None:
+            return
+        inp = self.current_input()
+        res = run_with_tensile_progress(
+            f"Normative Wind & Snow Calculation ({inp.country})",
+            lambda cb: self._recalculate(progress_cb=cb),
+            parent=self,
+            subtitle=f"{inp.country} | Wind Zone {inp.wind_zone} | Snow Zone {inp.snow_zone} | Terrain Cat. {inp.terrain_category}",
+            auto_close=False,
+            summary_fn=lambda r: (
+                f"q_p={r.qp_kn_m2:.3f} kN/m², Uplift={r.w_uplift_uls_kn_m2:+.2f} kN/m², "
+                f"Ballast={r.required_ballast_per_anchor_kg:.0f} kg/anchor"
+                if r is not None
+                else "Calculation completed."
+            ),
+        )
+        if res is not None:
+            self.status_lbl.setText(
+                f"Calculated {res.country} loads: q_p={res.qp_kn_m2:.3f} kN/m², "
+                f"Uplift={res.w_uplift_uls_kn_m2:+.2f} kN/m², Ballast={res.required_ballast_per_anchor_kg:.0f} kg/anchor."
+            )
 
     def _apply_and_run_fea(self):
-        if self._last_result is None:
+        if self._mesh is None:
             return
-        self.status_lbl.setText(f"Running CalculiX *NLGEOM with {self._last_result.country} wind uplift ({self._last_result.w_uplift_uls_kn_m2:+.2f} kN/m²)...")
-        QtWidgets.QApplication.processEvents()
+        inp = self.current_input()
+        self.status_lbl.setText(f"Running {inp.country} wind load mapping + CalculiX *NLGEOM FEA...")
         try:
-            tri_p = build_normative_triangle_pressures_pa(self._mesh, self._last_result, case="wind_uplift_uls")
-            fea = run_tensile_fea_for_study(
-                self._study,
-                load_case="ec1_wind_uplift",
-                wind_speed_m_s=self._last_result.vb_m_s,
-                custom_tri_pressure_pa=tri_p,
+            def _wind_fea_task(cb):
+                res = self._recalculate(progress_cb=lambda p, m: cb(int(0.24 * p), m))
+                if res is None:
+                    raise RuntimeError("Wind load calculation failed.")
+                cb(26, f"Mapping spatially varying {res.country} wind uplift ({res.w_uplift_uls_kn_m2:+.2f} kN/m²) onto {len(self._mesh.triangles)} triangles...")
+                tri_p = build_normative_triangle_pressures_pa(self._mesh, res, case="wind_uplift_uls")
+                cb(30, f"Peak triangle uplift pressure: {float(min(tri_p)):.0f} Pa to {float(max(tri_p)):.0f} Pa — launching CalculiX *NLGEOM...")
+                return run_tensile_fea_for_study(
+                    self._study,
+                    load_case="ec1_wind_uplift",
+                    wind_speed_m_s=res.vb_m_s,
+                    custom_tri_pressure_pa=tri_p,
+                    progress_cb=lambda p, m: cb(30 + int(0.70 * p), m),
+                )
+
+            fea = run_with_tensile_progress(
+                f"Normative Wind Loads ({inp.country}) + CalculiX *NLGEOM FEA",
+                _wind_fea_task,
+                parent=self,
+                subtitle=f"{inp.country} | Zone {inp.wind_zone} | Terrain Cat. {inp.terrain_category}",
+                auto_close=False,
+                summary_fn=lambda r: (
+                    f"Max Disp={r.max_displacement_mm:.1f} mm, Peak Warp/Weft={r.peak_warp_kn_m:.2f}/{r.peak_weft_kn_m:.2f} kN/m, "
+                    f"FoS={r.membrane_fos:.2f}"
+                ),
             )
+            refresh_tensile_inspector_if_open()
             self.status_lbl.setText(
                 f"CalculiX converged! Max Disp = {fea.max_displacement_mm:.1f} mm, "
                 f"Peak Warp/Weft = {fea.peak_warp_kn_m:.2f}/{fea.peak_weft_kn_m:.2f} kN/m, FoS = {fea.membrane_fos:.2f}."
@@ -662,19 +719,37 @@ class RiggingStageBuilderDialog(QtWidgets.QDialog):
 
     def _run_auto_rig(self):
         try:
-            res = auto_rig_tent_assembly(
-                self._doc,
-                self._mesh,
-                study=self._study,
-                mast_part_id=str(self.mast_combo.currentData()),
-                head_part_id=str(self.head_combo.currentData()),
-                tensioner_part_id=str(self.tens_combo.currentData()),
-                shackle_part_id=str(self.shackle_combo.currentData()),
-                foundation_part_id=str(self.fnd_combo.currentData()),
-                wind_calc=self._wind_calc,
+            def _rig_task(cb):
+                cb(15, f"Snapping 3D rigging parts ({self.mast_combo.currentText()} + {self.fnd_combo.currentText()}) onto active tent...")
+                res_out = auto_rig_tent_assembly(
+                    self._doc,
+                    self._mesh,
+                    study=self._study,
+                    mast_part_id=str(self.mast_combo.currentData()),
+                    head_part_id=str(self.head_combo.currentData()),
+                    tensioner_part_id=str(self.tens_combo.currentData()),
+                    shackle_part_id=str(self.shackle_combo.currentData()),
+                    foundation_part_id=str(self.fnd_combo.currentData()),
+                    wind_calc=self._wind_calc,
+                )
+                cb(
+                    100,
+                    f"Built {res_out.objects_created} rigging parts across {res_out.anchor_count} anchors "
+                    f"(Ballast={res_out.total_ballast_mass_kg:.0f} kg, Total={res_out.total_system_mass_kg:.1f} kg).",
+                )
+                return res_out
+
+            res = run_with_tensile_progress(
+                "Auto-Rigging 3D Hardware & Ballast Assembly",
+                _rig_task,
+                parent=self,
+                subtitle=f"Mast: {self.mast_combo.currentText()} | Foundation: {self.fnd_combo.currentText()}",
+                auto_close=False,
+                summary_fn=lambda r: f"{r.objects_created} parts, {r.anchor_count} anchors, {r.total_system_mass_kg:.0f} kg total",
             )
             self._last_rig = res
             self._populate_bom(res)
+            refresh_tensile_inspector_if_open()
             if FreeCAD.GuiUp and FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.ActiveView:
                 FreeCADGui.ActiveDocument.ActiveView.fitAll()
         except Exception as exc:
@@ -682,23 +757,45 @@ class RiggingStageBuilderDialog(QtWidgets.QDialog):
 
     def _build_stage(self):
         try:
-            info = build_truss_stage_frame(
-                self._doc,
-                span_x_m=self.st_sx.value(),
-                span_y_m=self.st_sy.value(),
-                eaves_height_m=self.st_h.value(),
-                ridge_rise_m=self.st_rise.value(),
-                bays_x=self.st_bx.value(),
-                bays_y=self.st_by.value(),
-                truss_part_id=str(self.st_truss.currentData()),
-                foundation_part_id=str(self.st_fnd.currentData()),
-                include_canopy_tent=self.st_canopy_chk.isChecked(),
+            def _stage_task(cb):
+                cb(
+                    15,
+                    f"Building {self.st_sx.value():.1f} × {self.st_sy.value():.1f} m modular truss stage "
+                    f"({self.st_bx.value()}×{self.st_by.value()} bays, eaves {self.st_h.value():.1f} m)...",
+                )
+                info_out = build_truss_stage_frame(
+                    self._doc,
+                    span_x_m=self.st_sx.value(),
+                    span_y_m=self.st_sy.value(),
+                    eaves_height_m=self.st_h.value(),
+                    ridge_rise_m=self.st_rise.value(),
+                    bays_x=self.st_bx.value(),
+                    bays_y=self.st_by.value(),
+                    truss_part_id=str(self.st_truss.currentData()),
+                    foundation_part_id=str(self.st_fnd.currentData()),
+                    include_canopy_tent=self.st_canopy_chk.isChecked(),
+                )
+                cb(
+                    100,
+                    f"Built {info_out['tower_count']} towers, {info_out['cube_count']} corner blocks, "
+                    f"{info_out['total_truss_m']:.1f} m truss + {info_out['total_ballast_kg']:.0f} kg ballast.",
+                )
+                return info_out
+
+            info = run_with_tensile_progress(
+                "Build Modular Truss Stage & Canopy",
+                _stage_task,
+                parent=self,
+                subtitle=f"{self.st_sx.value():.1f} × {self.st_sy.value():.1f} m | {self.st_truss.currentText()}",
+                auto_close=False,
+                summary_fn=lambda r: f"{r['tower_count']} towers, {r['total_truss_m']:.1f} m truss, {r['total_ballast_kg']:.0f} kg ballast",
             )
             if info.get("study") is not None:
                 self._study = info["study"]
                 new_mesh = load_mesh_from_study(self._study)
                 if new_mesh is not None:
                     self._mesh = new_mesh
+            refresh_tensile_inspector_if_open()
             self.stage_status.setText(
                 f"Built Modular Stage: {info['tower_count']} towers, {info['cube_count']} corner blocks, "
                 f"{info['total_truss_m']:.1f} m truss ({info['total_truss_mass_kg']:.0f} kg) + "
@@ -869,41 +966,64 @@ class ComplianceReportDialog(QtWidgets.QDialog):
         if not out_dir:
             return
         self.status_lbl.setText("Compiling normative calculations and compliance dossier...")
-        QtWidgets.QApplication.processEvents()
+        proj_title = self.proj_edit.text().strip() or "Tensile Structure"
+        site_loc = self.site_edit.text().strip()
+        engineer = self.eng_edit.text().strip()
+        auto_fea = self.run_fea_chk.isChecked()
+        cfg_json = getattr(self._study, "StretchConfigJSON", "") if self._study is not None else ""
         try:
-            rep = generate_normative_compliance_report(
-                self._mesh,
-                self._wind_calc,
-                output_dir=out_dir,
-                project_name=self.proj_edit.text().strip() or "Tensile Structure",
-                site_location=self.site_edit.text().strip(),
-                engineer=self.eng_edit.text().strip(),
-                rigging=self._rigging,
-                auto_run_fea=self.run_fea_chk.isChecked(),
-                export_pdf=True,
-            )
-            files = [os.path.basename(rep.html_path), os.path.basename(rep.json_path)]
-            if rep.pdf_path:
-                files.append(os.path.basename(rep.pdf_path))
-            cfg_json = getattr(self._study, "StretchConfigJSON", "") if self._study is not None else ""
-            if cfg_json:
-                from tensile_core.stretch_tent import StretchTentConfig, solve_stretch_form_finding
-                from tensile_core.stretch_tentbook import generate_en13782_tentbook
-
-                st_cfg = StretchTentConfig.from_dict(json.loads(cfg_json))
-                st_res = solve_stretch_form_finding(st_cfg)
-                tb = generate_en13782_tentbook(
-                    st_cfg,
-                    st_res,
-                    rigging=self._rigging,
+            def _export_task(cb):
+                rep_scale = 0.68 if cfg_json else 1.0
+                rep_out = generate_normative_compliance_report(
+                    self._mesh,
+                    self._wind_calc,
                     output_dir=out_dir,
-                    country=self._wind_calc.country,
-                    project_name=self.proj_edit.text().strip() or "Stretch Tent EN 13782 Tentbook",
+                    project_name=proj_title,
+                    site_location=site_loc,
+                    engineer=engineer,
+                    rigging=self._rigging,
+                    auto_run_fea=auto_fea,
                     export_pdf=True,
+                    progress_cb=lambda p, m: cb(int(rep_scale * p), m),
                 )
-                files.append(os.path.basename(tb.html_path))
+                files_out = [os.path.basename(rep_out.html_path), os.path.basename(rep_out.json_path)]
+                if rep_out.pdf_path:
+                    files_out.append(os.path.basename(rep_out.pdf_path))
+                if cfg_json:
+                    from tensile_core.stretch_tent import StretchTentConfig, solve_stretch_form_finding
+                    from tensile_core.stretch_tentbook import generate_en13782_tentbook
+
+                    cb(70, "Detected Freeform Stretch Tent — compiling companion EN 13782 Structural Tentbook...")
+                    st_cfg = StretchTentConfig.from_dict(json.loads(cfg_json))
+                    st_res = solve_stretch_form_finding(
+                        st_cfg,
+                        progress_cb=lambda p, m: cb(72 + int(0.18 * p), m),
+                    )
+                    cb(92, "Writing EN 13782 Tentbook blueprints & PDF...")
+                    tb = generate_en13782_tentbook(
+                        st_cfg,
+                        st_res,
+                        rigging=self._rigging,
+                        output_dir=out_dir,
+                        country=self._wind_calc.country,
+                        project_name=proj_title or "Stretch Tent EN 13782 Tentbook",
+                        export_pdf=True,
+                    )
+                    files_out.append(os.path.basename(tb.html_path))
+                    cb(100, f"Dossier + EN 13782 Tentbook exported ({len(files_out)} files).")
+                return rep_out, files_out
+
+            rep, files = run_with_tensile_progress(
+                f"Automated Normative Compliance Report ({self._wind_calc.country})",
+                _export_task,
+                parent=self,
+                subtitle=f"{proj_title} -> {out_dir}",
+                auto_close=False,
+                summary_fn=lambda out: f"{out[0].passed_count}/{out[0].total_checks} PASS — {', '.join(out[1])}",
+            )
             self.status_lbl.setText(
                 f"Exported ({rep.passed_count}/{rep.total_checks} PASS): {', '.join(files)} -> {out_dir}"
             )
         except Exception as exc:
             self.status_lbl.setText(f"Report Error: {exc}")
+

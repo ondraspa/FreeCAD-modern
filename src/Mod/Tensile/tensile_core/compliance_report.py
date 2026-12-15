@@ -10,7 +10,7 @@ import html
 import json
 import math
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .materials import get_cable_material, get_membrane_material, get_pole_material
 from .mesh_model import TensileMesh
@@ -456,23 +456,34 @@ def generate_normative_compliance_report(
     rigging: Optional[RiggingAssemblyResult] = None,
     auto_run_fea: bool = False,
     export_pdf: bool = True,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> ComplianceReportResult:
     """Generate automated EU / CZ / ES compliance dossier (HTML + JSON + optional A4 PDF)."""
+    def _emit(pct: int, msg: str) -> None:
+        if progress_cb is not None:
+            progress_cb(pct, msg)
+
     os.makedirs(output_dir, exist_ok=True)
+    _emit(8, f"Compiling {wind_calc.country} normative compliance dossier for '{project_name}'...")
 
     used_fea = fea_result
     if auto_run_fea and used_fea is None:
+        _emit(15, f"Mapping {wind_calc.country} ULS wind uplift ({wind_calc.w_uplift_uls_kn_m2:+.2f} kN/m²) to CalculiX *NLGEOM...")
         tri_p = build_normative_triangle_pressures_pa(mesh, wind_calc, case="wind_uplift_uls")
+        fea_cb = (lambda p, m: _emit(18 + int(0.50 * max(0, min(100, p))), m)) if progress_cb is not None else None
         used_fea = run_tensile_fea(
             mesh,
             load_case="ec1_wind_uplift",
             wind_speed_m_s=wind_calc.vb_m_s,
             custom_tri_pressure_pa=tri_p,
+            progress_cb=fea_cb,
         )
 
+    _emit(74, f"Evaluating {wind_calc.wind_code} / {wind_calc.snow_code} / {wind_calc.tent_code} compliance checks...")
     checks = evaluate_normative_compliance(mesh, wind_calc, fea_result=used_fea, rigging=rigging)
     passed_count = sum(1 for c in checks if c.passed)
     overall_ok = passed_count == len(checks)
+    _emit(82, f"Normative checks evaluated: {passed_count}/{len(checks)} PASSED ({'COMPLIANT' if overall_ok else 'ACTION REQUIRED'})")
 
     loc_str = site_location or wind_calc.wind_zone_label
     html_str = _render_compliance_html(
@@ -486,6 +497,7 @@ def generate_normative_compliance_report(
 
     with open(html_path, "w", encoding="utf-8") as fh:
         fh.write(html_str)
+    _emit(88, f"Wrote HTML compliance dossier -> {html_path}")
 
     summary = {
         "country": wind_calc.country,
@@ -502,8 +514,11 @@ def generate_normative_compliance_report(
     }
     with open(json_path, "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)
+    _emit(93, f"Wrote structured compliance JSON -> {json_path}")
 
     pdf_out = _try_export_pdf(html_str, pdf_path) if export_pdf else ""
+    if pdf_out:
+        _emit(98, f"Exported print-ready A4 PDF -> {pdf_out}")
 
     return ComplianceReportResult(
         country=wind_calc.country,

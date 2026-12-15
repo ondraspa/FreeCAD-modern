@@ -64,7 +64,9 @@ from tensile_core.stretch_tent import (
 from tensile_core.stretch_tentbook import generate_en13782_tentbook
 from tensile_core.tensile_fea import run_tensile_fea_for_study
 
+from .progress_dialog import run_with_tensile_progress
 from .stretch_live_dragger import RigHandle3D, StretchLiveRiggingDragger
+from .ui_panels import refresh_tensile_inspector_if_open
 
 
 def _ws_qss() -> str:
@@ -1538,7 +1540,9 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         foot = QtWidgets.QHBoxLayout()
         self.solve_btn = QtWidgets.QPushButton("Solve Knitted Stretch Physics && Build 3D Rig")
         self.solve_btn.setStyleSheet("font-weight:bold;padding:8px;")
-        self.solve_btn.clicked.connect(lambda: self._solve_and_update_3d(fit_view=True))
+        self.solve_btn.clicked.connect(
+            lambda: self._solve_and_update_3d(fit_view=True, show_progress=True, auto_close_progress=False)
+        )
         self.crew_foot_btn = QtWidgets.QPushButton("Crew Sheet...")
         self.crew_foot_btn.clicked.connect(self._export_crew_sheet)
         self.tentbook_foot_btn = QtWidgets.QPushButton("EN 13782 Tentbook...")
@@ -1936,7 +1940,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
     def _on_spin_debounce_tick(self):
         self._warm_nodes = None
-        self._solve_and_update_3d(fit_view=False)
+        self._solve_and_update_3d(fit_view=False, show_progress=False)
 
     def _on_3d_dragger_selected(self, hit: RigHandle3D):
         self._on_canvas_item_selected(
@@ -1995,6 +1999,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self._refresh_sun_shade()
             if self._dragger is not None:
                 self._dragger.set_data(self._config, res)
+            refresh_tensile_inspector_if_open()
             self.status_lbl.setText(f"{msg} | {res.diagnostics}" if msg else res.diagnostics)
         except Exception as exc:
             try:
@@ -2083,22 +2088,54 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             mode = str(self.view_mode_combo.currentData() or "fabric")
             _apply_stretch_viewport_colors(self._study, self._last_res, color_mode=mode)
 
-    def _solve_and_update_3d(self, fit_view: bool = False):
+    def _solve_and_update_3d(
+        self,
+        fit_view: bool = False,
+        show_progress: bool = True,
+        auto_close_progress: bool = True,
+    ):
         self._canvas_live_timer.stop()
         self._spin_debounce_timer.stop()
         self._pull_config_from_ui()
         self._update_plan_box_title()
+        color_mode = str(self.view_mode_combo.currentData() or "fabric")
+        show_calc = self.show_calc_mesh_chk.isChecked()
         try:
-            res = solve_stretch_form_finding(self._config, warm_nodes=self._warm_nodes, live_preview=False)
-            color_mode = str(self.view_mode_combo.currentData() or "fabric")
-            study, res, rig = build_stretch_tent_scene(
-                self._doc,
-                self._config,
-                stretch_res=res,
-                study_name="TensileStudy",
-                color_mode=color_mode,
-                show_calculation_mesh=self.show_calc_mesh_chk.isChecked(),
-            )
+            def _do_solve(cb):
+                res_loc = solve_stretch_form_finding(
+                    self._config,
+                    warm_nodes=self._warm_nodes,
+                    live_preview=False,
+                    progress_cb=(lambda p, m: cb(int(0.84 * p), m)) if cb is not None else None,
+                )
+                return build_stretch_tent_scene(
+                    self._doc,
+                    self._config,
+                    stretch_res=res_loc,
+                    study_name="TensileStudy",
+                    color_mode=color_mode,
+                    show_calculation_mesh=show_calc,
+                    progress_cb=cb,
+                )
+
+            if show_progress:
+                study, res, rig = run_with_tensile_progress(
+                    "Freeform Stretch Tent Knitted Physics & 3D Rig",
+                    _do_solve,
+                    parent=self,
+                    subtitle=(
+                        f"{self._config.preset_id} | {self._config.width_m:.1f} × {self._config.length_m:.1f} m | "
+                        f"{len(self._config.poles)} internal poles | {float(self._config.fabric_weight_g_m2 or 720.0):.0f} g/m²"
+                    ),
+                    auto_close=auto_close_progress,
+                    summary_fn=lambda out: (
+                        f"Area={out[1].ff_result.surface_area_m2:.1f} m², Peak Strain={out[1].peak_stretch_pct:.1f}%, "
+                        f"Border Droop={out[1].border_eave_droop_mm:.0f} mm, {out[2].objects_created} rigging parts"
+                    ),
+                )
+            else:
+                study, res, rig = _do_solve(None)
+
             self._study = study
             self._last_res = res
             self._last_rig = rig
@@ -2108,6 +2145,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self._refresh_sun_shade()
             if self._dragger is not None:
                 self._dragger.set_data(self._config, res)
+            refresh_tensile_inspector_if_open()
 
             if FreeCAD.GuiUp and FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.ActiveView:
                 if fit_view:
@@ -2283,9 +2321,19 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         if self._study is None:
             return
         self.status_lbl.setText("Running CalculiX *NLGEOM on active Stretch Tent under Wind Uplift...")
-        QtWidgets.QApplication.processEvents()
         try:
-            fea = run_tensile_fea_for_study(self._study, load_case="ec1_wind_uplift")
+            fea = run_with_tensile_progress(
+                "Stretch Tent CalculiX *NLGEOM Wind Uplift FEA",
+                lambda cb: run_tensile_fea_for_study(self._study, load_case="ec1_wind_uplift", progress_cb=cb),
+                parent=self,
+                subtitle=f"{self._config.width_m:.1f} × {self._config.length_m:.1f} m | Eurocode 1 Wind Uplift",
+                auto_close=False,
+                summary_fn=lambda r: (
+                    f"Max Disp={r.max_displacement_mm:.1f} mm, Peak Tension={r.peak_membrane_kn_m:.2f} kN/m, "
+                    f"FoS={r.membrane_fos:.2f}"
+                ),
+            )
+            refresh_tensile_inspector_if_open()
             self.status_lbl.setText(
                 f"CalculiX converged! Max Disp={fea.max_displacement_mm:.1f} mm, "
                 f"Peak Tension={fea.peak_membrane_kn_m:.2f} kN/m, Membrane FoS={fea.membrane_fos:.2f}."
@@ -2428,14 +2476,28 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         country = "ES" if loc_id.endswith("_es") else ("CZ" if loc_id.endswith("_cz") else "EU")
         proj_name = f"Stretch Tent {self._config.width_m:.1f}x{self._config.length_m:.1f}m"
         try:
-            tb = generate_en13782_tentbook(
-                self._config,
-                self._last_res,
-                rigging=self._last_rig,
-                output_dir=out_dir,
-                country=country,
-                project_name=proj_name,
-                export_pdf=True,
+            def _tb_task(cb):
+                cb(15, f"Generating EN 13782 Structural Tentbook ({country}) for {proj_name}...")
+                cb(45, "Computing multi-view SVG blueprints, pole buckling & anchor reaction tables...")
+                tb_out = generate_en13782_tentbook(
+                    self._config,
+                    self._last_res,
+                    rigging=self._last_rig,
+                    output_dir=out_dir,
+                    country=country,
+                    project_name=proj_name,
+                    export_pdf=True,
+                )
+                cb(100, f"EN 13782 Tentbook written -> {tb_out.html_path}")
+                return tb_out
+
+            tb = run_with_tensile_progress(
+                f"Export EN 13782 Structural Tentbook ({country})",
+                _tb_task,
+                parent=self,
+                subtitle=f"{proj_name} -> {out_dir}",
+                auto_close=False,
+                summary_fn=lambda r: f"Max UC={r.max_uc:.2f} ({'PASS' if r.overall_ok else 'REVIEW'}) -> {os.path.basename(r.html_path)}",
             )
             verdict = "PASS" if tb.overall_ok else "REVIEW"
             self.status_lbl.setText(
@@ -2702,22 +2764,41 @@ class TentPresetGalleryDialog(QtWidgets.QDialog):
                 self.accept()
                 return
             cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
-            res = solve_stretch_form_finding(cfg)
-            build_stretch_tent_scene(doc, cfg, stretch_res=res, study_name="TensileStudy")
-            self.status_lbl.setText(f"Built 3D Stretch Tent '{ent['title']}' in {doc.Name}.")
-        else:
-            mesh = generate_preset(ent["id"])
-            ff = solve_form_finding(mesh)
-            create_or_update_tensile_study(doc, ff.mesh, ff_result=ff)
-            self.status_lbl.setText(f"Built 3D Membrane Tent '{ent['title']}' in {doc.Name}.")
-            try:
-                from .ui_panels import show_tensile_inspector
 
-                dock = show_tensile_inspector(False)
-                if dock is not None:
-                    dock.refresh()
-            except Exception:
-                pass
+            def _build_stretch(cb):
+                res = solve_stretch_form_finding(cfg, progress_cb=lambda p, m: cb(int(0.84 * p), m))
+                build_stretch_tent_scene(doc, cfg, stretch_res=res, study_name="TensileStudy", progress_cb=cb)
+                return res
+
+            run_with_tensile_progress(
+                f"Build Stretch Preset — {ent['title']}",
+                _build_stretch,
+                parent=self,
+                subtitle=f"{cfg.width_m:.1f} × {cfg.length_m:.1f} m | {len(cfg.poles)} internal poles | {float(cfg.fabric_weight_g_m2 or 720.0):.0f} g/m²",
+                auto_close=False,
+                summary_fn=lambda r: f"Area={r.ff_result.surface_area_m2:.1f} m², Peak Strain={r.peak_stretch_pct:.1f}%",
+            )
+            self.status_lbl.setText(f"Built 3D Stretch Tent '{ent['title']}' in {doc.Name}.")
+            refresh_tensile_inspector_if_open()
+        else:
+            def _build_arch(cb):
+                cb(5, f"Generating '{ent['title']}' architectural membrane preset...")
+                mesh = generate_preset(ent["id"])
+                ff = solve_form_finding(mesh, progress_cb=lambda p, m: cb(8 + int(0.80 * p), m))
+                cb(90, "Building smooth C2 NURBS surface & 3D masts/cables/anchors...")
+                create_or_update_tensile_study(doc, ff.mesh, ff_result=ff)
+                cb(100, f"Built '{ent['title']}': Area={ff.surface_area_m2:.1f} m², Residual={ff.residual_ratio:.1e}")
+                return ff
+
+            run_with_tensile_progress(
+                f"Build Membrane Preset — {ent['title']}",
+                _build_arch,
+                parent=self,
+                auto_close=False,
+                summary_fn=lambda r: f"Area={r.surface_area_m2:.1f} m², Anticlastic={r.anticlastic_fraction * 100:.0f}%",
+            )
+            self.status_lbl.setText(f"Built 3D Membrane Tent '{ent['title']}' in {doc.Name}.")
+            refresh_tensile_inspector_if_open()
         try:
             view = FreeCADGui.ActiveDocument.ActiveView
             if view:

@@ -757,6 +757,7 @@ def build_terrain_and_obstacles_3d(
     width_m: float,
     length_m: float,
     guy_offset_m: float = 2.0,
+    allow_remove: bool = True,
 ) -> Optional[Any]:
     """Build realistic 3D FreeCAD ground terrain surface & obstacle solids (trees, walls, boulders)."""
     import FreeCAD
@@ -764,23 +765,33 @@ def build_terrain_and_obstacles_3d(
 
     has_terrain = terrain is not None and terrain.mode != "flat"
     has_obs = bool(obstacles)
+    grp = doc.getObject("StretchSiteTerrain")
     if not has_terrain and not has_obs:
+        if grp is not None:
+            for ch in list(getattr(grp, "Group", []) or []):
+                if allow_remove:
+                    try:
+                        doc.removeObject(ch.Name)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        ch.Shape = Part.Shape()
+                        if FreeCAD.GuiUp and ch.ViewObject is not None:
+                            ch.ViewObject.Visibility = False
+                    except Exception:
+                        pass
+            if allow_remove:
+                try:
+                    doc.removeObject(grp.Name)
+                except Exception:
+                    pass
         return None
 
-    grp = doc.getObject("StretchSiteTerrain")
-    if grp is not None:
-        for ch in list(grp.Group):
-            try:
-                doc.removeObject(ch.Name)
-            except Exception:
-                pass
-        try:
-            doc.removeObject(grp.Name)
-        except Exception:
-            pass
-
-    grp = doc.addObject("App::DocumentObjectGroup", "StretchSiteTerrain")
+    if grp is None:
+        grp = doc.addObject("App::DocumentObjectGroup", "StretchSiteTerrain")
     grp.Label = f"Site Terrain ({SITE_TERRAIN_MODES.get(terrain.mode if terrain else 'flat', 'Site')})"
+    used_names = set()
 
     # 1. Smooth B-Spline 3D Ground Surface covering the full guy-anchor plot + margin
     span_x = max(14.0, width_m + 2.0 * guy_offset_m + 4.0)
@@ -804,14 +815,19 @@ def build_terrain_and_obstacles_3d(
     bs = Part.BSplineSurface()
     bs.buildFromPolesMultsKnots(grid_vecs, mu, mv, ku, kv, False, False, du, dv)
 
-    g_obj = doc.addObject("Part::Feature", "SiteGroundSurface")
+    g_obj = doc.getObject("SiteGroundSurface")
+    if g_obj is None:
+        g_obj = doc.addObject("Part::Feature", "SiteGroundSurface")
     g_obj.Label = "Site Ground Terrain"
     g_obj.Shape = bs.toShape()
-    grp.addObject(g_obj)
+    if g_obj not in grp.Group:
+        grp.addObject(g_obj)
+    used_names.add(g_obj.Name)
     if FreeCAD.GuiUp and g_obj.ViewObject is not None:
         g_obj.ViewObject.ShapeColor = (0.34, 0.44, 0.28) if (terrain and terrain.mode != "terraced_patio") else (0.58, 0.56, 0.52)
         g_obj.ViewObject.Transparency = 18
         g_obj.ViewObject.DisplayMode = "Shaded"
+        g_obj.ViewObject.Visibility = True
 
     # 2. 3D Obstacles (Trees, Building/Garden Walls, Boulders)
     trunk_shapes = []
@@ -851,17 +867,38 @@ def build_terrain_and_obstacles_3d(
     def _add_obs_part(name: str, label: str, shapes: list, rgb: Tuple[float, float, float], transp: int = 0):
         if not shapes:
             return
-        o = doc.addObject("Part::Feature", name)
+        o = doc.getObject(name)
+        if o is None:
+            o = doc.addObject("Part::Feature", name)
         o.Label = label
         o.Shape = Part.makeCompound(shapes)
-        grp.addObject(o)
+        if o not in grp.Group:
+            grp.addObject(o)
+        used_names.add(o.Name)
         if FreeCAD.GuiUp and o.ViewObject is not None:
             o.ViewObject.ShapeColor = rgb
             o.ViewObject.Transparency = transp
+            o.ViewObject.Visibility = True
 
     _add_obs_part("SiteTreeTrunks", "Site Tree Trunks", trunk_shapes, (0.36, 0.24, 0.14))
     _add_obs_part("SiteTreeCrowns", "Site Tree Crowns", crown_shapes, (0.20, 0.46, 0.22), transp=25)
     _add_obs_part("SiteWalls", "Site Walls & Structures", wall_shapes, (0.72, 0.68, 0.62))
     _add_obs_part("SiteBoulders", "Site Boulders & Rocks", boulder_shapes, (0.48, 0.46, 0.44))
 
+    for ch in list(getattr(grp, "Group", []) or []):
+        if ch.Name not in used_names:
+            if allow_remove:
+                try:
+                    doc.removeObject(ch.Name)
+                except Exception:
+                    pass
+            else:
+                try:
+                    ch.Shape = Part.Shape()
+                    if FreeCAD.GuiUp and ch.ViewObject is not None:
+                        ch.ViewObject.Visibility = False
+                except Exception:
+                    pass
+
     return grp
+

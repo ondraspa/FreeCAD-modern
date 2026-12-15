@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -349,12 +349,18 @@ def calculate_tent_wind_snow_loads(
     mesh: TensileMesh,
     inp: WindSnowCalcInput,
     fabric_weight_g_m2: float = 1050.0,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> WindSnowCalcResult:
     """Compute exact country-compliant EU / CZ / ES wind, snow, uplift, base shear & ballast loads."""
+    def _emit(pct: int, msg: str) -> None:
+        if progress_cb is not None:
+            progress_cb(pct, msg)
+
     country = inp.country.upper().strip()
     if country not in COUNTRY_METADATA:
         country = "EU"
     meta = COUNTRY_METADATA[country]
+    _emit(8, f"Jurisdiction: {country} — {meta['wind_code']} / {meta['snow_code']} / {meta['tent_code']}")
 
     # 1. Resolve wind zone & basic velocity vb,0
     wz_map = WIND_ZONES[country]
@@ -380,6 +386,10 @@ def calculate_tent_wind_snow_loads(
 
     if inp.summer_only_no_snow:
         sk = 0.0
+    _emit(
+        20,
+        f"Zones resolved: Wind={wz_label} (v_b,0={vb0:.1f} m/s) | Snow={sz_label} (s_k={sk:.2f} kN/m² @ {inp.altitude_m:.0f} m a.s.l.)",
+    )
 
     # 3. Analyze tent geometry directly from TensileMesh (meters)
     pts = mesh.nodes
@@ -408,6 +418,11 @@ def calculate_tent_wind_snow_loads(
     # Cap duplicate ring nodes on conic bale ring
     if mesh.preset_type == "conic":
         n_anchors = max(6, len(mesh.guy_cables) if mesh.guy_cables else 8)
+    _emit(
+        35,
+        f"3D Canopy Geometry ({mesh.preset_type}): {span_x:.1f}×{span_y:.1f} m, z_e={z_e:.2f} m, "
+        f"Area={surf_area:.1f} m² (Plan {plan_area:.1f} m²), Avg Slope={avg_slope_deg:.1f}°, Anchors={n_anchors}",
+    )
 
     # 4. Wind velocity & peak velocity pressure qp(z)
     c_dir = max(0.7, min(1.2, float(inp.c_dir)))
@@ -447,6 +462,11 @@ def calculate_tent_wind_snow_loads(
         evac_wind = math.sqrt(2.0 * (qp_kn_m2 * 1000.0 / max(ce, 1.0)) / rho) * 0.80
     else:
         evac_wind = vb
+    _emit(
+        52,
+        f"Peak Velocity Pressure: v_b={vb:.2f} m/s, q_b={qb_kn_m2:.3f} kN/m², "
+        f"c_e({z_e:.1f}m)={ce:.3f}, I_v={iv:.3f} -> q_p(z)={qp_kn_m2:.3f} kN/m²",
+    )
 
     # 5. Aerodynamic pressure coefficients Cp (canopy + optional enclosed internal pressure Cpi)
     base_cp_up, base_cp_down, cf_lat = _CANOPY_CP.get(mesh.preset_type, _CANOPY_CP["custom"])
@@ -479,6 +499,11 @@ def calculate_tent_wind_snow_loads(
     snow_uls = gamma_q * snow_char
     if inp.summer_only_no_snow:
         notes.append("Summer / snow-free operation selected (sk = 0.0 kN/m²; mandatory snow clearance protocol applies).")
+    _emit(
+        70,
+        f"Surface Pressures: C_pe,up={cp_up:+.2f}, C_pe,down={cp_down:+.2f}, C_pi={cpi:+.2f} | "
+        f"w_up,ULS={w_up_uls:+.3f} kN/m², w_down,ULS={w_down_uls:+.3f} kN/m², Snow ULS={snow_uls:.3f} kN/m² (μ1={mu1:.2f})",
+    )
 
     # 7. Global Forces, Overturning & Ballast / Anchor Sizing
     # Membrane + typical cables/hardware self-weight estimate
@@ -507,6 +532,12 @@ def calculate_tent_wind_snow_loads(
     # Round up neatly to nearest 25 kg
     req_ballast_per_anchor_kg = math.ceil(req_ballast_per_anchor_kg / 25.0) * 25.0
     req_total_ballast_kg = req_ballast_per_anchor_kg * n_anchors
+    _emit(
+        88,
+        f"Global Equilibrium & Ballast: Uplift ULS={total_uplift_uls:.1f} kN, Base Shear ULS={total_shear_uls:.1f} kN, "
+        f"Overturning={overturning_uls:.1f} kN·m -> Anchor Demand={anchor_uplift_uls:.2f} kN, "
+        f"Ballast={req_ballast_per_anchor_kg:.0f} kg/anchor ({req_total_ballast_kg:.0f} kg total)",
+    )
 
     # 8. Normative ULS / SLS Load Combinations
     g_pa = (self_weight_kn / plan_area)
@@ -542,6 +573,7 @@ def calculate_tent_wind_snow_loads(
             "governing_mode": "Deflection & Serviceability",
         },
     ]
+    _emit(100, f"Assembled {len(combos)} ULS/SLS normative load combinations ({country}).")
 
     return WindSnowCalcResult(
         country=country,

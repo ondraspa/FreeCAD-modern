@@ -60,20 +60,71 @@ class _CmdTensileBuildCAD:
         }
 
     def Activated(self):
+        import json
         from tensile_core.cad_builder import (
             create_or_update_tensile_study,
             get_active_tensile_study,
             load_mesh_from_study,
         )
+        from .progress_dialog import run_with_tensile_progress
+        from .ui_panels import _is_stretch_study
 
         dock = show_tensile_inspector(True)
         study = get_active_tensile_study()
         if study is None:
             dock.create_quick_preset()
             return
+        if _is_stretch_study(study):
+            from tensile_core.stretch_tent import (
+                StretchTentConfig,
+                build_stretch_tent_scene,
+                solve_stretch_form_finding,
+            )
+
+            cfg = StretchTentConfig.from_dict(json.loads(study.StretchConfigJSON))
+            show_mesh = bool(getattr(study, "ShowCalculationMesh", False))
+
+            def _rebuild_stretch(cb):
+                res = solve_stretch_form_finding(cfg, progress_cb=lambda p, m: cb(int(0.84 * p), m))
+                build_stretch_tent_scene(
+                    study.Document,
+                    cfg,
+                    stretch_res=res,
+                    study_name=study.Name,
+                    show_calculation_mesh=show_mesh,
+                    progress_cb=cb,
+                )
+                return res
+
+            run_with_tensile_progress(
+                "Rebuild 3D Freeform Stretch Rigging",
+                _rebuild_stretch,
+                parent=dock,
+                subtitle=f"{cfg.width_m:.1f} × {cfg.length_m:.1f} m | {len(cfg.poles)} internal poles",
+                auto_close=False,
+                summary_fn=lambda r: f"Area={r.ff_result.surface_area_m2:.1f} m², Peak Strain={r.peak_stretch_pct:.1f}%",
+            )
+            dock.refresh()
+            return
+
         mesh = load_mesh_from_study(study)
         if mesh is not None:
-            create_or_update_tensile_study(study.Document, mesh, study_name=study.Name, build_cad_hardware=True)
+            def _rebuild_arch(cb):
+                cb(20, f"Rebuilding 3D steel masts, arches, cables & anchor plates for {study.Label}...")
+                create_or_update_tensile_study(
+                    study.Document,
+                    mesh,
+                    study_name=study.Name,
+                    build_cad_hardware=True,
+                )
+                cb(100, "3D structural CAD hardware rebuilt.")
+
+            run_with_tensile_progress(
+                "Rebuild 3D Steel & Pole Hardware",
+                _rebuild_arch,
+                parent=dock,
+                auto_close=False,
+            )
             dock.refresh()
 
     def IsActive(self):

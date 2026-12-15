@@ -13,6 +13,8 @@ import FreeCADGui
 from PySide import QtCore, QtWidgets
 
 from tensile_core.cad_builder import (
+    _regenerate_mesh_from_study_properties,
+    _study_sync_guard,
     apply_membrane_display_state,
     create_or_update_tensile_study,
     get_active_tensile_study,
@@ -31,13 +33,25 @@ from tensile_core.presets import PRESET_CATALOG, generate_from_custom_boundary, 
 from tensile_core.stretch_tent import (
     STRETCH_PRESETS,
     STRETCH_PRESET_CATEGORIES,
+    StretchTentConfig,
     build_stretch_tent_scene,
     create_stretch_preset_config,
+    reset_stretch_rigging_overrides,
     solve_stretch_form_finding,
 )
 
+from .progress_dialog import run_with_tensile_progress
+
 
 _INSPECTOR_DOCK: Optional["TensileInspectorDock"] = None
+
+
+def _is_stretch_study(study) -> bool:
+    """Return True if `study` is a Freeform Stretch Tent study with serialized StretchConfigJSON."""
+    if study is None:
+        return False
+    ptype = str(getattr(study, "TensileStudyType", "") or "")
+    return ptype.startswith("stretch_") and bool(getattr(study, "StretchConfigJSON", ""))
 
 
 def _ensure_doc():
@@ -684,8 +698,21 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
     def refresh(self):
         study = get_active_tensile_study()
         if study is None:
+            self.ff_btn.setText("Solve FDM + DR")
+            self.ff_btn.setToolTip("Run hybrid Force Density Method (FDM) + Nonlinear Dynamic Relaxation (DR) form-finding")
             self.ff_status.setText("No active Tensile study. Click 'Create Preset' or 'Wizard...'.")
             return
+
+        is_stretch = _is_stretch_study(study)
+        if is_stretch:
+            self.ff_btn.setText("Solve Stretch DR")
+            self.ff_btn.setToolTip(
+                "Run Freeform knitted stretch fabric Dynamic Relaxation (preserves all internal poles, "
+                "500 mm patches, V-bridles & border insets)"
+            )
+        else:
+            self.ff_btn.setText("Solve FDM + DR")
+            self.ff_btn.setToolTip("Run hybrid Force Density Method (FDM) + Nonlinear Dynamic Relaxation (DR) form-finding")
 
         self._syncing_ui = True
         try:
@@ -780,16 +807,112 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         if study is None:
             self.create_quick_preset()
             return
-        study.SpanX = self.param_span_x.value() * 1000.0
-        study.SpanY = self.param_span_y.value() * 1000.0
-        study.HighPointZ = self.param_high_z.value() * 1000.0
-        study.LowPointZ = self.param_low_z.value() * 1000.0
-        study.CableSagPct = self.param_sag.value()
-        study.MeshResolution = self.param_mesh_res.value()
-        study.PrestressWarp = self.prestress_spin.value()
-        study.PrestressWeft = self.prestress_spin.value()
-        study.touch()
-        study.Document.recompute()
+
+        if _is_stretch_study(study):
+            cfg = StretchTentConfig.from_dict(json.loads(study.StretchConfigJSON))
+            sx_m = max(4.5, float(self.param_span_x.value()))
+            sy_m = max(4.5, float(self.param_span_y.value()))
+            hz_m = max(1.5, float(self.param_high_z.value()))
+            lz_m = max(0.5, float(self.param_low_z.value()))
+            old_w = max(1.0, cfg.width_m)
+            old_l = max(1.0, cfg.length_m)
+            old_max_h = max((p.height_m for p in cfg.poles), default=4.2)
+            footprint_changed = (abs(sx_m - old_w) > 0.05) or (abs(sy_m - old_l) > 0.05)
+            height_changed = (abs(hz_m - old_max_h) > 0.02) or (abs(lz_m - cfg.eave_height_m) > 0.02)
+            if footprint_changed or height_changed:
+                scale_x = sx_m / old_w
+                scale_y = sy_m / old_l
+                scale_h = hz_m / max(0.5, old_max_h)
+                cfg.width_m = sx_m
+                cfg.length_m = sy_m
+                cfg.eave_height_m = lz_m
+                for p in cfg.poles:
+                    p.x_m = round(p.x_m * scale_x, 3)
+                    p.y_m = round(p.y_m * scale_y, 3)
+                    p.height_m = round(max(lz_m + 0.35, p.height_m * scale_h), 3)
+                if footprint_changed:
+                    reset_stretch_rigging_overrides(cfg)
+
+            keep_curv = bool(getattr(study, "ShowCurvatureMap", False))
+            show_mesh = bool(getattr(study, "ShowCalculationMesh", False))
+
+            def _task(cb):
+                cb(3, f"Updating Freeform Stretch Tent {cfg.width_m:.1f} × {cfg.length_m:.1f} m (Eave {cfg.eave_height_m:.2f} m, {len(cfg.poles)} poles)...")
+                res = solve_stretch_form_finding(cfg, progress_cb=lambda p, m: cb(int(0.84 * p), m))
+                build_stretch_tent_scene(
+                    study.Document,
+                    cfg,
+                    stretch_res=res,
+                    study_name=study.Name,
+                    show_calculation_mesh=show_mesh,
+                    progress_cb=cb,
+                )
+                return res
+
+            res = run_with_tensile_progress(
+                "Stretch Tent Parametric Re-Solve",
+                _task,
+                parent=self,
+                subtitle=f"{cfg.width_m:.1f} × {cfg.length_m:.1f} m | {len(cfg.poles)} internal poles | {float(cfg.fabric_weight_g_m2 or 720.0):.0f} g/m²",
+                auto_close=False,
+                summary_fn=lambda r: (
+                    f"Area={r.ff_result.surface_area_m2:.1f} m², Peak Strain={r.peak_stretch_pct:.1f}%, "
+                    f"Poles={'SLIP RISK' if r.any_pole_slip_risk else 'All LOCKED'}"
+                ),
+            )
+            self._last_ff = res.ff_result
+            if keep_curv:
+                with _study_sync_guard((study.Document.Name, study.Name)):
+                    study.ShowCurvatureMap = True
+                apply_membrane_display_state(study, mesh=res.mesh, ff_result=res.ff_result)
+            self.refresh()
+            _fit_view()
+            return
+
+        with _study_sync_guard((study.Document.Name, study.Name)):
+            study.SpanX = self.param_span_x.value() * 1000.0
+            study.SpanY = self.param_span_y.value() * 1000.0
+            study.HighPointZ = self.param_high_z.value() * 1000.0
+            study.LowPointZ = self.param_low_z.value() * 1000.0
+            study.CableSagPct = self.param_sag.value()
+            study.MeshResolution = self.param_mesh_res.value()
+            study.PrestressWarp = self.prestress_spin.value()
+            study.PrestressWeft = self.prestress_spin.value()
+
+        keep_curv = bool(getattr(study, "ShowCurvatureMap", False))
+
+        def _arch_task(cb):
+            cb(4, f"Regenerating {study.TensileStudyType} mesh ({self.param_span_x.value():.1f} × {self.param_span_y.value():.1f} m)...")
+            mesh = _regenerate_mesh_from_study_properties(study)
+            if mesh is None:
+                return None
+            ff = solve_form_finding(mesh, progress_cb=lambda p, m: cb(5 + int(0.82 * p), m))
+            cb(90, "Rebuilding smooth C2 NURBS surface, FEA calculation mesh & 3D structural hardware...")
+            create_or_update_tensile_study(
+                study.Document,
+                ff.mesh,
+                ff_result=ff,
+                study_name=study.Name,
+                build_cad_hardware=True,
+                show_curvature_colors=keep_curv,
+            )
+            cb(100, f"Equilibrium updated: Area={ff.surface_area_m2:.1f} m², Residual={ff.residual_ratio:.1e}")
+            return ff
+
+        ff = run_with_tensile_progress(
+            "Parametric Form-Finding Update",
+            _arch_task,
+            parent=self,
+            subtitle=f"{study.Label} | {self.param_span_x.value():.1f} × {self.param_span_y.value():.1f} m | Prestress {self.prestress_spin.value():.2f} kN/m",
+            auto_close=False,
+            summary_fn=lambda r: (
+                f"Area={r.surface_area_m2:.1f} m², Anticlastic={r.anticlastic_fraction * 100:.0f}%, Residual={r.residual_ratio:.1e}"
+                if r is not None
+                else "No mesh updated."
+            ),
+        )
+        if ff is not None:
+            self._last_ff = ff
         self.refresh()
         _fit_view()
 
@@ -799,31 +922,71 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
             doc = _ensure_doc()
             scfg = dlg.build_stretch_config()
             if scfg is not None:
-                res = solve_stretch_form_finding(scfg)
+                def _stretch_wiz(cb):
+                    res = solve_stretch_form_finding(scfg, progress_cb=lambda p, m: cb(int(0.84 * p), m))
+                    build_stretch_tent_scene(doc, scfg, stretch_res=res, progress_cb=cb)
+                    return res
+
+                res = run_with_tensile_progress(
+                    "Build Freeform Stretch Tent (Wizard)",
+                    _stretch_wiz,
+                    parent=self,
+                    subtitle=f"{scfg.preset_id} | {scfg.width_m:.1f} × {scfg.length_m:.1f} m | {len(scfg.poles)} poles",
+                    auto_close=False,
+                    summary_fn=lambda r: f"Area={r.ff_result.surface_area_m2:.1f} m², Peak Strain={r.peak_stretch_pct:.1f}%",
+                )
                 self._last_ff = res.ff_result
-                build_stretch_tent_scene(doc, scfg, stretch_res=res)
                 self.refresh()
                 _fit_view()
                 return
-            mesh = dlg.build_mesh()
-            ff = solve_form_finding(mesh) if dlg.auto_ff_check.isChecked() else None
-            self._last_ff = ff
-            create_or_update_tensile_study(doc, ff.mesh if ff else mesh, ff_result=ff)
+
+            auto_ff = dlg.auto_ff_check.isChecked()
+
+            def _arch_wiz(cb):
+                cb(5, "Generating initial parametric membrane mesh from Wizard...")
+                mesh = dlg.build_mesh()
+                ff = solve_form_finding(mesh, progress_cb=lambda p, m: cb(8 + int(0.80 * p), m)) if auto_ff else None
+                cb(90, "Building smooth NURBS canopy & 3D steel/cable hardware...")
+                create_or_update_tensile_study(doc, ff.mesh if ff else mesh, ff_result=ff)
+                cb(100, "New Tensile Membrane study created.")
+                return ff
+
+            self._last_ff = run_with_tensile_progress(
+                "Build Parametric Tensile Membrane (Wizard)",
+                _arch_wiz,
+                parent=self,
+                auto_close=False,
+                summary_fn=lambda r: f"Area={r.surface_area_m2:.1f} m², Residual={r.residual_ratio:.1e}" if r else "Initial mesh built.",
+            )
             self.refresh()
             _fit_view()
 
     def create_quick_preset(self):
         doc = _ensure_doc()
         key = self.preset_combo.currentData()
+        label = self.preset_combo.currentText()
         if isinstance(key, str) and key.startswith("stretch:"):
             pid = key.split(":", 1)[1]
             cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
-            res = solve_stretch_form_finding(cfg)
+
+            def _stretch_preset(cb):
+                res = solve_stretch_form_finding(cfg, progress_cb=lambda p, m: cb(int(0.84 * p), m))
+                build_stretch_tent_scene(doc, cfg, stretch_res=res, progress_cb=cb)
+                return res
+
+            res = run_with_tensile_progress(
+                f"Create Stretch Tent — {label}",
+                _stretch_preset,
+                parent=self,
+                subtitle=f"{cfg.width_m:.1f} × {cfg.length_m:.1f} m | {len(cfg.poles)} internal poles | {float(cfg.fabric_weight_g_m2 or 720.0):.0f} g/m²",
+                auto_close=False,
+                summary_fn=lambda r: f"Area={r.ff_result.surface_area_m2:.1f} m², Peak Strain={r.peak_stretch_pct:.1f}%",
+            )
             self._last_ff = res.ff_result
-            build_stretch_tent_scene(doc, cfg, stretch_res=res)
             self.refresh()
             _fit_view()
             return
+
         mat_id = self.mat_combo.currentData()
         kwargs: Dict[str, Any] = {"material_id": mat_id, "prestress_kn_m": self.prestress_spin.value()}
         if key == "bending_active_tent":
@@ -832,10 +995,23 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         elif key == "pneumatic_cushion":
             kwargs["material_id"] = "etfe_250um"
             kwargs["prestress_kn_m"] = 0.6
-        mesh = generate_preset(key, **kwargs)
-        ff = solve_form_finding(mesh)
-        self._last_ff = ff
-        create_or_update_tensile_study(doc, ff.mesh, ff_result=ff)
+
+        def _arch_preset(cb):
+            cb(5, f"Generating '{label}' preset mesh ({kwargs['material_id']}, prestress={kwargs['prestress_kn_m']:.2f} kN/m)...")
+            mesh = generate_preset(key, **kwargs)
+            ff = solve_form_finding(mesh, progress_cb=lambda p, m: cb(8 + int(0.80 * p), m))
+            cb(90, "Building smooth NURBS membrane surface & 3D masts/cables/anchors...")
+            create_or_update_tensile_study(doc, ff.mesh, ff_result=ff)
+            cb(100, f"Preset ready: Area={ff.surface_area_m2:.1f} m², Residual={ff.residual_ratio:.1e}")
+            return ff
+
+        self._last_ff = run_with_tensile_progress(
+            f"Create Membrane Preset — {label}",
+            _arch_preset,
+            parent=self,
+            auto_close=False,
+            summary_fn=lambda r: f"Area={r.surface_area_m2:.1f} m², Anticlastic={r.anticlastic_fraction * 100:.0f}%",
+        )
         self.refresh()
         _fit_view()
 
@@ -844,19 +1020,69 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         if study is None:
             self.create_quick_preset()
             return
+
+        if _is_stretch_study(study):
+            cfg = StretchTentConfig.from_dict(json.loads(study.StretchConfigJSON))
+            show_mesh = bool(getattr(study, "ShowCalculationMesh", False))
+
+            def _stretch_solve(cb):
+                cb(3, f"Detected Freeform Stretch Tent study ('{cfg.preset_id}') — routing to Knitted Stretch DR Solver (preserving poles & rigging)...")
+                res = solve_stretch_form_finding(cfg, progress_cb=lambda p, m: cb(int(0.84 * p), m))
+                build_stretch_tent_scene(
+                    study.Document,
+                    cfg,
+                    stretch_res=res,
+                    study_name=study.Name,
+                    show_calculation_mesh=show_mesh,
+                    progress_cb=cb,
+                )
+                return res
+
+            res = run_with_tensile_progress(
+                "Freeform Stretch Tent Knitted DR Solver",
+                _stretch_solve,
+                parent=self,
+                subtitle=f"{cfg.width_m:.1f} × {cfg.length_m:.1f} m | {len(cfg.poles)} internal poles | {float(cfg.fabric_weight_g_m2 or 720.0):.0f} g/m²",
+                auto_close=False,
+                summary_fn=lambda r: (
+                    f"Area={r.ff_result.surface_area_m2:.1f} m², Peak Strain={r.peak_stretch_pct:.1f}%, "
+                    f"Border Droop={r.border_eave_droop_mm:.0f} mm"
+                ),
+            )
+            self._last_ff = res.ff_result
+            if show_curvature or bool(getattr(study, "ShowCurvatureMap", False)):
+                with _study_sync_guard((study.Document.Name, study.Name)):
+                    study.ShowCurvatureMap = True
+                apply_membrane_display_state(study, mesh=res.mesh, ff_result=res.ff_result)
+            self.refresh()
+            return
+
         mesh = load_mesh_from_study(study)
         if mesh is None:
             return
         mesh.prestress_warp_kn_m = self.prestress_spin.value()
         mesh.prestress_weft_kn_m = self.prestress_spin.value()
-        ff = solve_form_finding(mesh)
-        self._last_ff = ff
-        create_or_update_tensile_study(
-            study.Document,
-            ff.mesh,
-            ff_result=ff,
-            study_name=study.Name,
-            show_curvature_colors=show_curvature,
+
+        def _arch_solve(cb):
+            ff = solve_form_finding(mesh, progress_cb=lambda p, m: cb(int(0.86 * p), m))
+            cb(90, "Updating smooth C2 NURBS surface, calculation mesh & 3D hardware...")
+            create_or_update_tensile_study(
+                study.Document,
+                ff.mesh,
+                ff_result=ff,
+                study_name=study.Name,
+                show_curvature_colors=show_curvature,
+            )
+            cb(100, f"Equilibrium converged: Area={ff.surface_area_m2:.1f} m², Residual={ff.residual_ratio:.1e}")
+            return ff
+
+        self._last_ff = run_with_tensile_progress(
+            "FDM + Nonlinear Dynamic Relaxation Form-Finding",
+            _arch_solve,
+            parent=self,
+            subtitle=f"{study.Label} | Prestress {mesh.prestress_warp_kn_m:.2f} kN/m",
+            auto_close=False,
+            summary_fn=lambda r: f"Area={r.surface_area_m2:.1f} m², Anticlastic={r.anticlastic_fraction * 100:.0f}%, Residual={r.residual_ratio:.1e}",
         )
         self.refresh()
 
@@ -885,7 +1111,18 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
                 self.create_quick_preset()
                 study = get_active_tensile_study()
             lc = self.load_case_combo.currentData()
-            self._last_fea = run_tensile_fea_for_study(study, load_case=lc)
+            lc_label = self.load_case_combo.currentText()
+            self._last_fea = run_with_tensile_progress(
+                "CalculiX *NLGEOM Structural FEA",
+                lambda cb: run_tensile_fea_for_study(study, load_case=lc, progress_cb=cb),
+                parent=self,
+                subtitle=f"{study.Label} | Load Case: {lc_label}",
+                auto_close=False,
+                summary_fn=lambda r: (
+                    f"Max Disp={r.max_displacement_mm:.1f} mm, Peak Membrane={r.peak_membrane_kn_m:.2f} kN/m, "
+                    f"FoS={r.membrane_fos:.2f}, Max Cable={r.peak_cable_kn:.1f} kN"
+                ),
+            )
             self.refresh()
         except ImportError:
             self.fea_status.setText("Phase 20 FEA module is not loaded yet.")
@@ -900,7 +1137,17 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
             if study is None:
                 self.create_quick_preset()
                 study = get_active_tensile_study()
-            self._last_fea = run_tensile_wind_cfd_and_fea(study, wind_speed_m_s=26.0)
+            self._last_fea = run_with_tensile_progress(
+                "3D OpenFOAM Wind Tunnel CFD + CalculiX FEA",
+                lambda cb: run_tensile_wind_cfd_and_fea(study, wind_speed_m_s=26.0, progress_cb=cb),
+                parent=self,
+                subtitle=f"{study.Label} | OpenFOAM simpleFoam @ 26.0 m/s → Cp Surface Mapping → CalculiX *NLGEOM",
+                auto_close=False,
+                summary_fn=lambda r: (
+                    f"Max Disp={r.max_displacement_mm:.1f} mm, Peak Membrane={r.peak_membrane_kn_m:.2f} kN/m, "
+                    f"FoS={r.membrane_fos:.2f}"
+                ),
+            )
             self.refresh()
         except ImportError:
             self.fea_status.setText("Phase 20 OpenFOAM Wind Coupling is not loaded yet.")
@@ -916,7 +1163,18 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
                 self.create_quick_preset()
                 study = get_active_tensile_study()
             mode = self.seam_combo.currentData()
-            self._last_patterns = generate_patterns_for_study(study, seam_mode=mode)
+            mode_lbl = self.seam_combo.currentText()
+            self._last_patterns = run_with_tensile_progress(
+                "CNC Cutting Pattern Flattening & Roll Nesting",
+                lambda cb: generate_patterns_for_study(study, seam_mode=mode, progress_cb=cb),
+                parent=self,
+                subtitle=f"{study.Label} | Seams: {mode_lbl}",
+                auto_close=False,
+                summary_fn=lambda r: (
+                    f"{len(r.panels)} panels nested on {r.roll_width_m:.2f} m roll "
+                    f"({r.total_roll_length_m:.2f} m used, {r.waste_pct:.1f}% waste)"
+                ),
+            )
             self.refresh()
         except ImportError:
             self.pat_status.setText("Phase 21 Patterning module is not loaded yet.")
@@ -1103,3 +1361,15 @@ def show_tensile_inspector(force_show: bool = True) -> TensileInspectorDock:
         _INSPECTOR_DOCK.show()
         _INSPECTOR_DOCK.raise_()
     return _INSPECTOR_DOCK
+
+
+def refresh_tensile_inspector_if_open() -> None:
+    """Sync the docked Tensile Inspector spinboxes & KPIs if it has already been instantiated."""
+    if _INSPECTOR_DOCK is None:
+        return
+    try:
+        if _INSPECTOR_DOCK.parent() is not None:
+            _INSPECTOR_DOCK.refresh()
+    except RuntimeError:
+        pass
+

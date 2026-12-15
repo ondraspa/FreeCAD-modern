@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 import tempfile
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -664,6 +664,48 @@ def _recover_membrane_stresses_kn_m(
     return n_warp, n_weft, n1, n2
 
 
+def _run_ccx_with_progress(
+    ccx_bin: str,
+    job_name: str,
+    run_dir: str,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+    pct_start: int = 30,
+    pct_end: int = 78,
+) -> Tuple[int, str]:
+    """Execute CalculiX `ccx` and stream solver increment lines to `progress_cb` when supplied."""
+    if progress_cb is None:
+        proc = subprocess.run(
+            [ccx_bin, job_name],
+            cwd=run_dir,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+    proc = subprocess.Popen(
+        [ccx_bin, job_name],
+        cwd=run_dir,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    out_lines: List[str] = []
+    cur_pct = pct_start
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.rstrip()
+        out_lines.append(line)
+        if not line:
+            continue
+        low = line.lower()
+        if any(k in low for k in ("increment", "attempt", "step", "factor", "converg", "error", "warning", "job finished")):
+            cur_pct = min(pct_end, cur_pct + 2)
+            progress_cb(cur_pct, f"[ccx] {line}")
+    rc = proc.wait(timeout=120)
+    return rc, "\n".join(out_lines)
+
+
 def run_tensile_fea(
     mesh: TensileMesh,
     load_case: str = "ec1_snow",
@@ -671,14 +713,20 @@ def run_tensile_fea(
     wind_speed_m_s: Optional[float] = None,
     custom_tri_pressure_pa: Optional[np.ndarray] = None,
     work_dir: Optional[str] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> TensileFeaResult:
     """Run real CalculiX *NLGEOM structural FEA on a form-found TensileMesh."""
+    def _emit(pct: int, msg: str) -> None:
+        if progress_cb is not None:
+            progress_cb(pct, msg)
+
     ccx_bin = _find_ccx_binary()
     if not ccx_bin:
         raise RuntimeError("CalculiX (ccx) binary not found. Verify solver installation.")
 
     run_dir = work_dir or tempfile.mkdtemp(prefix=f"fc_tensile_fea_{load_case}_")
     os.makedirs(run_dir, exist_ok=True)
+    _emit(8, f"Preparing CalculiX *NLGEOM load case '{load_case}' ({len(mesh.nodes)} nodes, {len(mesh.triangles)} S3 elements)...")
 
     tri_press_pa, spec = compute_triangle_load_pressures_pa(
         mesh,
@@ -687,17 +735,15 @@ def run_tensile_fea(
         wind_speed_m_s=wind_speed_m_s,
         custom_tri_pressure_pa=custom_tri_pressure_pa,
     )
+    p_min = float(np.min(tri_press_pa)) if len(tri_press_pa) else 0.0
+    p_max = float(np.max(tri_press_pa)) if len(tri_press_pa) else 0.0
+    _emit(18, f"Applied load distribution ({spec.name}, {spec.standard}): pressure range [{p_min:+.1f}, {p_max:+.1f}] Pa")
 
     job_name = "tensile_nlgeom"
     _write_calculix_tensile_deck(mesh, tri_press_pa, run_dir, job_name=job_name)
+    _emit(26, f"Wrote CalculiX *NLGEOM deck -> {os.path.join(run_dir, job_name + '.inp')}; launching {os.path.basename(ccx_bin)}...")
 
-    proc = subprocess.run(
-        [ccx_bin, job_name],
-        cwd=run_dir,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    rc, out_txt = _run_ccx_with_progress(ccx_bin, job_name, run_dir, progress_cb=progress_cb, pct_start=30, pct_end=76)
     frd_path = os.path.join(run_dir, f"{job_name}.frd")
     dat_path = os.path.join(run_dir, f"{job_name}.dat")
     disp_m, has_disp = _parse_frd_displacements(frd_path, len(mesh.nodes))
@@ -705,31 +751,27 @@ def run_tensile_fea(
 
     # If local fabric wrinkling caused a tight-tolerance Newton cutback, retry with
     # gentle CalculiX *CONTROLS wrinkling stabilization (standard for tensioned membranes!)
-    if proc.returncode != 0:
+    if rc != 0:
         inp_path = os.path.join(run_dir, f"{job_name}.inp")
         txt = open(inp_path, "r", encoding="utf-8").read()
         stabilized = txt.replace("0.015, 0.02", "0.04, 0.08").replace("0.02, 0.05", "0.05, 0.10")
         if stabilized != txt:
+            _emit(68, "Local membrane wrinkling cutback detected — retrying with *CONTROLS stabilization...")
             with open(inp_path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(stabilized)
-            proc = subprocess.run(
-                [ccx_bin, job_name],
-                cwd=run_dir,
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
+            rc, out_txt = _run_ccx_with_progress(ccx_bin, job_name, run_dir, progress_cb=progress_cb, pct_start=70, pct_end=82)
             disp_m, has_disp = _parse_frd_displacements(frd_path, len(mesh.nodes))
             reactions_raw = _parse_dat_reactions(dat_path)
 
-    converged = bool(proc.returncode == 0 and has_disp)
+    converged = bool(rc == 0 and has_disp)
     if not converged and not has_disp:
         raise RuntimeError(
-            f"CalculiX NLGEOM failed (rc={proc.returncode}): {(proc.stdout + proc.stderr)[-400:]}"
+            f"CalculiX NLGEOM failed (rc={rc}): {out_txt[-400:]}"
         )
 
     deformed_nodes = mesh.nodes + disp_m
     max_disp_mm = float(np.max(np.linalg.norm(disp_m, axis=1)) * 1000.0) if len(disp_m) else 0.0
+    _emit(86, f"CalculiX converged! Max deflection = {max_disp_mm:.1f} mm; recovering orthotropic warp/weft stresses & reactions...")
 
     # 1. Orthotropic membrane stresses, FoS, and wrinkling / slack-zone area %
     mat = get_membrane_material(mesh.material_id)
@@ -864,6 +906,7 @@ def run_tensile_fea(
         f"MaxDisp={max_disp_mm:.1f} mm | Cable={peak_cable_kn:.1f} kN ({max_cable_util:.0f}%) | "
         f"Wrinkled={wrinkled_pct:.1f}% | Ponding={'YES' if def_ponding_nodes else 'No'}"
     )
+    _emit(100, f"FEA Post-Processing Complete: {diag}")
 
     return TensileFeaResult(
         load_case=spec.name,
@@ -977,6 +1020,7 @@ def run_tensile_wind_cfd_and_fea(
     flow_direction: Tuple[float, float, float] = (1.0, 0.0, 0.0),
     cfd_iterations: int = 80,
     cfd_mesh_quality: int = 1,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> TensileFeaResult:
     """1-Click OpenFOAM 3D Wind-Tunnel CFD -> Pressure Cp Coupling -> CalculiX *NLGEOM FEA!
 
@@ -992,11 +1036,16 @@ def run_tensile_wind_cfd_and_fea(
     from femcfd.openfoam_case import CfdStudyConfig
     from femcfd.openfoam_runner import run_openfoam_cfd_study
 
+    def _emit(pct: int, msg: str) -> None:
+        if progress_cb is not None:
+            progress_cb(pct, msg)
+
     mesh = load_mesh_from_study(study)
     if mesh is None:
         raise ValueError("Active Tensile study has no serialized TensileMesh.")
 
     doc = study.Document
+    _emit(5, f"Stage 1/4: Building watertight aerodynamic canopy solid for {study.Label} (V={wind_speed_m_s:.1f} m/s)...")
     # Build a clean watertight aerodynamic canopy obstacle solid (1:100 scaled or true scale in mm)
     # Using a smooth convex-envelope canopy shell thickened vertically by 220 mm guarantees
     # fast, 100%-watertight OCCT boolean subtraction + Gmsh 3D meshing in < 5 seconds!
@@ -1052,6 +1101,7 @@ def run_tensile_wind_cfd_and_fea(
         canopy_obj.ViewObject.Visibility = False
 
     # Create OpenFOAM external wind tunnel domain around the canopy
+    _emit(15, "Stage 2/4: Generating 3D external wind-tunnel fluid volume & boundary patches...")
     dom = create_wind_tunnel_domain(
         doc,
         [canopy_obj],
@@ -1077,12 +1127,20 @@ def run_tensile_wind_cfd_and_fea(
         frontal_area_m2=dom.frontal_area_m2,
         char_length_m=dom.char_length_m,
     )
+    cfd_pct_state = [22]
+
+    def _cfd_log_cb(msg: str) -> None:
+        cfd_pct_state[0] = min(64, cfd_pct_state[0] + 6)
+        _emit(cfd_pct_state[0], f"[OpenFOAM] {msg}")
+
+    _emit(20, f"Running Gmsh 3D mesh + OpenFOAM simpleFoam ({cfd_iterations} iters, kOmegaSST)...")
     cfd_res = run_openfoam_cfd_study(
         doc,
         dom.fluid_object,
         cfg,
         patch_faces=dom.patch_faces,
         import_results=False,
+        progress_cb=_cfd_log_cb if progress_cb is not None else None,
     )
     if not cfd_res.converged:
         raise RuntimeError(f"OpenFOAM Wind CFD did not converge: {cfd_res.diagnostics}")
@@ -1094,6 +1152,7 @@ def run_tensile_wind_cfd_and_fea(
     # Convert CFD VTK meters back to full-scale tent meters:
     # Gmsh scaled mm -> m by 0.001, so CFD coordinate [m] = real_m * model_scale_mm_per_m * 0.001
     scale_cfd_to_real_m = 1000.0 / model_scale_mm_per_m
+    _emit(68, f"Stage 3/4: Sampling OpenFOAM surface pressure VTK ({os.path.basename(body_vtk)}) onto {len(mesh.triangles)} triangles...")
     tri_press_pa, cp_range = _sample_cfd_body_pressure_to_triangles(
         mesh,
         body_vtk,
@@ -1101,12 +1160,15 @@ def run_tensile_wind_cfd_and_fea(
         wind_speed_m_s=wind_speed_m_s,
         scale_to_m=scale_cfd_to_real_m,
     )
+    _emit(73, f"Mapped CFD wind pressure coefficients Cp=[{cp_range[0]:.2f}, {cp_range[1]:.2f}]; launching Stage 4/4 CalculiX *NLGEOM...")
 
+    fea_cb = (lambda p, m: _emit(74 + int(0.25 * max(0, min(100, p))), m)) if progress_cb is not None else None
     fea_res = run_tensile_fea(
         mesh,
         load_case="cfd_wind",
         wind_speed_m_s=wind_speed_m_s,
         custom_tri_pressure_pa=tri_press_pa,
+        progress_cb=fea_cb,
     )
     fea_res.cfd_drag_n = cfd_res.goals.drag_n * (scale_cfd_to_real_m**2)
     fea_res.cfd_lift_n = cfd_res.goals.lift_n * (scale_cfd_to_real_m**2)
@@ -1116,6 +1178,7 @@ def run_tensile_wind_cfd_and_fea(
         f"Drag={fea_res.cfd_drag_n / 1000.0:.2f} kN, Lift={fea_res.cfd_lift_n / 1000.0:.2f} kN"
     )
     _apply_fea_result_to_study(study, mesh, fea_res)
+    _emit(100, f"Coupled Wind CFD + FEA complete: {fea_res.diagnostics}")
     return fea_res
 
 
@@ -1169,6 +1232,7 @@ def run_tensile_fea_for_study(
     snow_sk_kn_m2: Optional[float] = None,
     wind_speed_m_s: Optional[float] = None,
     custom_tri_pressure_pa: Optional[np.ndarray] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> TensileFeaResult:
     """Run CalculiX *NLGEOM FEA on an active FreeCAD TensileStudy and apply results."""
     mesh = load_mesh_from_study(study)
@@ -1180,6 +1244,7 @@ def run_tensile_fea_for_study(
         snow_sk_kn_m2=snow_sk_kn_m2,
         wind_speed_m_s=wind_speed_m_s,
         custom_tri_pressure_pa=custom_tri_pressure_pa,
+        progress_cb=progress_cb,
     )
     _apply_fea_result_to_study(study, mesh, res)
     return res

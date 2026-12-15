@@ -519,6 +519,73 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
             self.assertGreater(res.peak_stretch_pct, 1.5)
             self.assertLess(res.peak_stretch_pct, 32.0)
 
+    def test_08_parametric_stretch_recompute_and_verbose_progress_callbacks(self):
+        import json
+        from tensile_core.form_finding import solve_form_finding
+        from tensile_core.patterning import generate_cutting_patterns
+        from tensile_core.presets import generate_preset
+        from tensile_core.wind_normatives import WindSnowCalcInput, calculate_tent_wind_snow_loads
 
+        # 1. Stretch tent parametric recompute must update BOTH canopy AND StretchRiggingAssembly
+        cfg = create_stretch_preset_config("vbridle_taut_15x20", apply_preset_defaults=True)
+        build_events = []
+        study, res0, _rig0 = build_stretch_tent_scene(
+            self.doc,
+            cfg,
+            study_name="TensileStudy",
+            progress_cb=lambda p, m: build_events.append((int(p), str(m))),
+        )
+        self.assertTrue(build_events, "Expected verbose progress events from build_stretch_tent_scene")
+        self.assertEqual(build_events[-1][0], 100)
+        self.assertGreaterEqual(len(build_events), 5)
 
+        surf0 = self.doc.getObject("TensileStudy_MembraneSurface")
+        poles0 = self.doc.getObject("Stretch_Poles")
+        self.assertIsNotNone(surf0)
+        self.assertIsNotNone(poles0)
+        area0 = float(json.loads(study.FormFindingSummaryJson)["surface_area_m2"])
+        self.assertGreater(area0, 300.0)
 
+        # Edit SpanX & SpanY directly on the FreeCAD study and recompute
+        study.SpanX = 24000.0
+        study.SpanY = 18000.0
+        self.doc.recompute()
+
+        surf1 = self.doc.getObject("TensileStudy_MembraneSurface")
+        poles1 = self.doc.getObject("Stretch_Poles")
+        self.assertIsNotNone(surf1)
+        self.assertIsNotNone(poles1)
+        # Canopy and 3D poles must scale together (never tiny canopy inside stale rigging!)
+        self.assertGreater(surf1.Shape.BoundBox.XLength, 22500.0)
+        self.assertGreater(poles1.Shape.BoundBox.XLength, 22000.0)
+        self.assertLess(abs(surf1.Shape.BoundBox.XLength - poles1.Shape.BoundBox.XLength), 3500.0)
+        area1 = float(json.loads(study.FormFindingSummaryJson)["surface_area_m2"])
+        self.assertGreater(area1, area0 + 80.0, "FormFindingSummaryJson area must refresh on stretch recompute")
+        cfg_after = StretchTentConfig.from_dict(json.loads(study.StretchConfigJSON))
+        self.assertAlmostEqual(cfg_after.width_m, 24.0, places=2)
+        self.assertAlmostEqual(cfg_after.length_m, 18.0, places=2)
+
+        # 2. Verify monotonic verbose progress callbacks across Wind/Snow, FDM+DR, Stretch DR, and Patterning
+        wind_events = []
+        w_res = calculate_tent_wind_snow_loads(
+            res0.mesh,
+            WindSnowCalcInput(country="CZ", wind_zone="CZ_II", snow_zone="CZ_II"),
+            progress_cb=lambda p, m: wind_events.append((int(p), str(m))),
+        )
+        self.assertGreater(w_res.qp_kn_m2, 0.2)
+        self.assertGreaterEqual(len(wind_events), 6)
+        self.assertEqual(wind_events[-1][0], 100)
+        self.assertTrue(all(wind_events[i][0] <= wind_events[i + 1][0] for i in range(len(wind_events) - 1)))
+
+        hypar = generate_preset("hypar", span_x_m=8.0, span_y_m=8.0, nx=10, ny=10)
+        ff_events = []
+        ff = solve_form_finding(hypar, progress_cb=lambda p, m: ff_events.append((int(p), str(m))))
+        self.assertGreater(ff.surface_area_m2, 45.0)
+        self.assertGreaterEqual(len(ff_events), 4)
+        self.assertEqual(ff_events[-1][0], 100)
+
+        pat_events = []
+        pat = generate_cutting_patterns(ff.mesh, seam_mode="geodesic", progress_cb=lambda p, m: pat_events.append((int(p), str(m))))
+        self.assertGreaterEqual(len(pat.panels), 2)
+        self.assertGreaterEqual(len(pat_events), 4)
+        self.assertEqual(pat_events[-1][0], 100)

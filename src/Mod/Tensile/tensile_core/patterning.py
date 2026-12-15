@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy import sparse
@@ -577,6 +577,7 @@ def generate_cutting_patterns(
     seam_mode: str = "geodesic",
     num_strips: Optional[int] = None,
     allowance: Optional[SeamAllowanceConfig] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> PatterningResult:
     """Slice a form-found TensileMesh into roll-width-safe strips, flatten via LSCM+ARAP,
     apply warp/weft compensation, add shop allowances/notches/patches & nest onto fabric roll.
@@ -594,6 +595,12 @@ def generate_cutting_patterns(
         mode = "radial"
     elif mode not in ("geodesic", "planar", "radial"):
         mode = "geodesic"
+    if progress_cb is not None:
+        progress_cb(
+            12,
+            f"Slicing {len(mesh.triangles)} triangles ({mode} seams) for {mat.name} "
+            f"(roll={roll_w_m:.2f} m, comp warp/weft={comp_w:.1f}%/{comp_f:.1f}%)...",
+        )
 
     # Build lookup of original cable & rigid boundary edges for edge allowance classification
     cable_node_set = set()
@@ -730,6 +737,12 @@ def generate_cutting_patterns(
             comps.append(np.asarray(comp, dtype=np.int32))
         return comps
 
+    if progress_cb is not None:
+        progress_cb(
+            36,
+            f"Sliced into {len(unique_strip_ids)} candidate panel strip(s) ({len(seam_polylines)} seam curves); "
+            f"running LSCM + ARAP flattening & compensation...",
+        )
     p_counter = 0
     for sid in unique_strip_ids:
         mask = strip_ids == sid
@@ -825,6 +838,8 @@ def generate_cutting_patterns(
     if panels:
         panels[-1].seam_match_labels = [lbl for lbl in panels[-1].seam_match_labels if not lbl.endswith(f"-P{len(panels) + 1:02d}")]
 
+    if progress_cb is not None:
+        progress_cb(72, f"Flattened {len(panels)} panels; generating corner patches & nesting on {roll_w_m:.2f} m fabric roll...")
     patches = _make_corner_patches(mesh, radius_mm=cfg.corner_patch_radius_mm)
     roll_len_mm, all_fit = _nest_panels_on_fabric_roll(panels, patches, roll_w_mm, gap_mm=cfg.panel_gap_mm)
 
@@ -841,6 +856,8 @@ def generate_cutting_patterns(
         f"| Net={total_net:.2f} m2, Cut={total_cut:.2f} m2, Waste={waste_pct:.1f}% "
         f"| MaxAreaErr={max_area_err:.2f}%"
     )
+    if progress_cb is not None:
+        progress_cb(100, f"Pattern nesting complete: {diag}")
 
     return PatterningResult(
         seam_mode=mode,
@@ -868,6 +885,7 @@ def generate_patterns_for_study(
     seam_mode: str = "geodesic",
     num_strips: Optional[int] = None,
     allowance: Optional[SeamAllowanceConfig] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> PatterningResult:
     """Run patterning on an active TensileStudy, persist summary JSON & draw 3D seam lines."""
     import FreeCAD
@@ -877,13 +895,18 @@ def generate_patterns_for_study(
     if mesh is None:
         raise ValueError("Active Tensile study has no serialized TensileMesh.")
 
-    res = generate_cutting_patterns(mesh, seam_mode=seam_mode, num_strips=num_strips, allowance=allowance)
+    pat_cb = (lambda p, m: progress_cb(int(0.88 * max(0, min(100, p))), m)) if progress_cb is not None else None
+    res = generate_cutting_patterns(
+        mesh, seam_mode=seam_mode, num_strips=num_strips, allowance=allowance, progress_cb=pat_cb
+    )
 
     if not hasattr(study, "PatternSummaryJson"):
         study.addProperty("App::PropertyString", "PatternSummaryJson", "Tensile", "Cutting pattern summary JSON")
     study.PatternSummaryJson = json.dumps(res.summary_dict())
 
     # Visualize 3D seam curves directly on the tent canopy in FreeCAD!
+    if progress_cb is not None:
+        progress_cb(95, f"Drawing {len(res.seam_polylines_3d_m)} 3D seam polylines in document...")
     doc = study.Document
     seam_wires = []
     for poly in res.seam_polylines_3d_m:
@@ -910,4 +933,6 @@ def generate_patterns_for_study(
             except Exception:
                 pass
     doc.recompute()
+    if progress_cb is not None:
+        progress_cb(100, res.diagnostics)
     return res

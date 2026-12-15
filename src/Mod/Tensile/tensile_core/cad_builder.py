@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import math
 from typing import Any, Dict, List, Optional, Tuple
@@ -17,6 +18,18 @@ from .mesh_model import TensileMesh
 
 # Re-entrancy guard keyed by (doc_name, study_name) so internal property syncs never recurse
 _SYNCING_STUDIES: set[Tuple[str, str]] = set()
+
+
+@contextmanager
+def _study_sync_guard(key: Tuple[str, str]):
+    """Reentrant guard around `_SYNCING_STUDIES` so nested syncs never unlock an outer caller."""
+    already = key in _SYNCING_STUDIES
+    _SYNCING_STUDIES.add(key)
+    try:
+        yield
+    finally:
+        if not already:
+            _SYNCING_STUDIES.discard(key)
 
 
 def _mm_vec(pt_m: np.ndarray | Tuple[float, float, float]):
@@ -306,8 +319,7 @@ def _ensure_study_properties(group) -> None:
 def _sync_parametric_props_from_mesh(study, mesh: TensileMesh, surf_desc: str, ff_result: Optional[FormFindingResult]) -> None:
     """Synchronize the study's parametric Data properties from a solved TensileMesh without re-triggering execute()."""
     key = (study.Document.Name, study.Name)
-    _SYNCING_STUDIES.add(key)
-    try:
+    with _study_sync_guard(key):
         p = mesh.params if isinstance(mesh.params, dict) else {}
         ptype = mesh.preset_type
 
@@ -403,8 +415,6 @@ def _sync_parametric_props_from_mesh(study, mesh: TensileMesh, surf_desc: str, f
         study.SurfaceRepresentation = surf_desc
         if ff_result is not None:
             study.FormFindingSummaryJson = json.dumps(ff_result.summary_dict())
-    finally:
-        _SYNCING_STUDIES.discard(key)
 
 
 def _regenerate_mesh_from_study_properties(study) -> Optional[TensileMesh]:
@@ -683,11 +693,8 @@ def set_calculation_mesh_visibility(study, visible: bool) -> None:
         return
     if hasattr(study, "ShowCalculationMesh"):
         key = (study.Document.Name, study.Name)
-        _SYNCING_STUDIES.add(key)
-        try:
+        with _study_sync_guard(key):
             study.ShowCalculationMesh = bool(visible)
-        finally:
-            _SYNCING_STUDIES.discard(key)
     apply_membrane_display_state(study)
 
 
@@ -697,11 +704,8 @@ def set_smooth_surface_mode(study, smooth: bool) -> None:
         return
     if hasattr(study, "SmoothNurbsSurface"):
         key = (study.Document.Name, study.Name)
-        _SYNCING_STUDIES.add(key)
-        try:
+        with _study_sync_guard(key):
             study.SmoothNurbsSurface = bool(smooth)
-        finally:
-            _SYNCING_STUDIES.discard(key)
     apply_membrane_display_state(study)
 
 
@@ -744,12 +748,56 @@ class ParametricTensileStudyProxy:
         if not getattr(obj, "TensileStudyType", ""):
             return
 
+        ptype = str(obj.TensileStudyType)
+        if ptype.startswith("stretch_") and hasattr(obj, "StretchConfigJSON") and obj.StretchConfigJSON:
+            from .stretch_tent import (
+                StretchTentConfig,
+                build_stretch_tent_scene,
+                reset_stretch_rigging_overrides,
+                solve_stretch_form_finding,
+            )
+
+            cfg = StretchTentConfig.from_dict(json.loads(obj.StretchConfigJSON))
+            sx_m = max(4.5, float(obj.SpanX.Value) / 1000.0)
+            sy_m = max(4.5, float(obj.SpanY.Value) / 1000.0)
+            hz_m = max(1.5, float(obj.HighPointZ.Value) / 1000.0)
+            lz_m = max(0.5, float(obj.LowPointZ.Value) / 1000.0)
+            old_w = max(1.0, cfg.width_m)
+            old_l = max(1.0, cfg.length_m)
+            old_max_h = max((p.height_m for p in cfg.poles), default=4.2)
+            footprint_changed = (abs(sx_m - old_w) > 0.05) or (abs(sy_m - old_l) > 0.05)
+            height_changed = (abs(hz_m - old_max_h) > 0.02) or (abs(lz_m - cfg.eave_height_m) > 0.02)
+            if footprint_changed or height_changed:
+                scale_x = sx_m / old_w
+                scale_y = sy_m / old_l
+                scale_h = hz_m / max(0.5, old_max_h)
+                cfg.width_m = sx_m
+                cfg.length_m = sy_m
+                cfg.eave_height_m = lz_m
+                for p in cfg.poles:
+                    p.x_m = round(p.x_m * scale_x, 3)
+                    p.y_m = round(p.y_m * scale_y, 3)
+                    p.height_m = round(max(lz_m + 0.35, p.height_m * scale_h), 3)
+                if footprint_changed:
+                    reset_stretch_rigging_overrides(cfg)
+            sres = solve_stretch_form_finding(cfg)
+            with _study_sync_guard(key):
+                build_stretch_tent_scene(
+                    obj.Document,
+                    cfg,
+                    stretch_res=sres,
+                    study_name=obj.Name,
+                    show_calculation_mesh=bool(getattr(obj, "ShowCalculationMesh", False)),
+                    recompute_doc=False,
+                )
+            return
+
         mesh = _regenerate_mesh_from_study_properties(obj)
         if mesh is None:
             return
 
         ff_result: Optional[FormFindingResult] = None
-        if getattr(obj, "AutoFormFind", True) and not str(obj.TensileStudyType).startswith("stretch_"):
+        if getattr(obj, "AutoFormFind", True):
             from .form_finding import solve_form_finding
 
             ff_result = solve_form_finding(mesh)
@@ -760,7 +808,7 @@ class ParametricTensileStudyProxy:
             obj,
             mesh,
             ff_result=ff_result,
-            build_cad_hardware=not str(obj.TensileStudyType).startswith("stretch_"),
+            build_cad_hardware=True,
             show_curvature_colors=bool(getattr(obj, "ShowCurvatureMap", False)),
         )
 
@@ -866,11 +914,8 @@ def _rebuild_study_children(
 
     if show_curvature_colors:
         key = (doc.Name, study.Name)
-        _SYNCING_STUDIES.add(key)
-        try:
+        with _study_sync_guard(key):
             study.ShowCurvatureMap = True
-        finally:
-            _SYNCING_STUDIES.discard(key)
 
     # 4. Structural Hardware CAD (Masts, Arches, Bale Rings, Flexible Poles, Cables, Anchor Baseplates)
     if build_cad_hardware:
@@ -989,6 +1034,7 @@ def create_or_update_tensile_study(
     build_cad_hardware: bool = True,
     show_curvature_colors: bool = False,
     show_calculation_mesh: Optional[bool] = None,
+    recompute_doc: bool = True,
 ):
     """Create or update a live parametric FreeCAD TensileStudy group.
 
@@ -1012,8 +1058,7 @@ def create_or_update_tensile_study(
     _ensure_study_properties(study)
 
     key = (doc.Name, study.Name)
-    _SYNCING_STUDIES.add(key)
-    try:
+    with _study_sync_guard(key):
         if show_calculation_mesh is not None:
             study.ShowCalculationMesh = bool(show_calculation_mesh)
         study.ShowCurvatureMap = bool(show_curvature_colors)
@@ -1025,13 +1070,9 @@ def create_or_update_tensile_study(
             build_cad_hardware=build_cad_hardware,
             show_curvature_colors=show_curvature_colors,
         )
-    finally:
-        _SYNCING_STUDIES.discard(key)
 
     # Recompute non-reentrantly so FreeCAD marks the group up-to-date cleanly
-    _SYNCING_STUDIES.add(key)
-    try:
-        doc.recompute()
-    finally:
-        _SYNCING_STUDIES.discard(key)
+    if recompute_doc:
+        with _study_sync_guard(key):
+            doc.recompute()
     return study

@@ -20,11 +20,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .cad_builder import create_or_update_tensile_study
+from .cad_builder import _study_sync_guard, create_or_update_tensile_study
 from .form_finding import FormFindingResult, _compute_curvatures_and_ponding, _measure_cable_geometry
 from .materials import get_membrane_material, get_pole_material
 from .mesh_model import CableChain, GuyCable, PoleChain, TensileMesh
@@ -2440,6 +2440,9 @@ def _run_knitted_dr_loop(
     max_iterations: int = 340,
     tol: float = 0.02,
     v_bridle_ties: Optional[List[Tuple[int, np.ndarray, float]]] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+    pct_start: int = 18,
+    pct_end: int = 58,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, np.ndarray], float, int]:
     """Core vectorized Dynamic Relaxation solver for J-shaped knitted stretch fabrics.
 
@@ -2643,7 +2646,20 @@ def _run_knitted_dr_loop(
         free_res = np.linalg.norm(f_unbal[~fixed_mask], axis=1)
         f_scale = max(float(np.mean(area0)) * max(fabric_model.prestress_min_kn_m * 3.0, 1.0), 0.5)
         residual_ratio = float(np.mean(free_res) / f_scale) if len(free_res) else 0.0
+        if progress_cb is not None and (it == 1 or it % 50 == 0):
+            pct = pct_start + int((pct_end - pct_start) * min(1.0, float(it) / float(max(max_iterations, 1))))
+            p_eps = float(np.percentile(tri_stretch_pct, 98.5)) if len(tri_stretch_pct) else 0.0
+            progress_cb(
+                pct,
+                f"Knitted DR iter {it}/{max_iterations}: residual={residual_ratio:.2e}, peak strain={p_eps:.1f}%",
+            )
         if it > 90 and residual_ratio < tol:
+            if progress_cb is not None:
+                p_eps = float(np.percentile(tri_stretch_pct, 98.5)) if len(tri_stretch_pct) else 0.0
+                progress_cb(
+                    pct_end,
+                    f"Knitted DR converged at iter {it}: residual={residual_ratio:.2e}, peak strain={p_eps:.1f}%",
+                )
             break
 
     return nodes, tri_stretch_pct, cap_forces_xyz, residual_ratio, iters_done
@@ -2870,6 +2886,7 @@ def solve_stretch_form_finding(
     max_iterations: int = 340,
     warm_nodes: Optional[np.ndarray] = None,
     live_preview: bool = False,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> StretchFormFindingResult:
     """Realistic semi-elastic 4-way/2-way knitted stretch-tent form-finding & stability simulator.
 
@@ -2882,12 +2899,23 @@ def solve_stretch_form_finding(
          corner guys, 1.5 m-inset closed-side Soldier Poles & 6000 daN Safety Storm Belts.
       5. Non-flat site terrain, nonlinear wind-gust pole-unload check & coupled rain ponding FSI check.
     """
+    _cb = None if live_preview else progress_cb
+
+    def _emit(pct: int, msg: str) -> None:
+        if _cb is not None:
+            _cb(pct, msg)
+
     mat = get_membrane_material(config.fabric_id)
     fmodel = get_knitted_fabric_model(config.fabric_id)
     terrain = config.terrain
     obstacles = config.obstacles or []
     stage = max(1, min(3, int(getattr(config, "rigging_stage", 3))))
     ga_overrides: Dict[str, Any] = dict(getattr(config, "ground_anchor_overrides", None) or {})
+    _emit(
+        5,
+        f"Building Stretch Tent '{config.preset_id}' ({config.width_m:.1f}×{config.length_m:.1f} m, "
+        f"{len(config.poles)} center poles, style={config.rigging_style}, stage={stage}/3)...",
+    )
 
     (
         ref_xy,
@@ -3177,6 +3205,11 @@ def solve_stretch_form_finding(
         if live_preview
         else max_iterations
     )
+    _emit(
+        14,
+        f"Solving 4-Way/2-Way Knitted Fabric DR ({n_nodes} nodes, {n_tris} tris, {eff_gsm:.0f} g/m², "
+        f"{'Inset Arches + Ø12 mm Rope' if config.catenary_boundary_rope else ('3-Leg V-Bridles' if use_v_bridles_phys else 'Unbridled Eaves')})...",
+    )
     nodes, tri_stretch_pct, cap_forces_xyz, residual_ratio, iters_done = _run_knitted_dr_loop(
         nodes_init=nodes,
         ref_xy=ref_xy,
@@ -3206,6 +3239,9 @@ def solve_stretch_form_finding(
         max_iterations=eff_max_iters,
         tol=0.02,
         v_bridle_ties=v_bridle_ties,
+        progress_cb=_cb,
+        pct_start=18,
+        pct_end=58,
     )
 
     # 1b. Heavy-Fabric Border Equilibrium (720 g/m² hanging droop vs V-Bridle vs Scalloped Inset Arches + Border Rope!)
@@ -3247,10 +3283,17 @@ def solve_stretch_form_finding(
         else {}
     )
     obstacle_warnings = check_obstacle_clearances(nodes, terrain, obstacles)
+    _emit(
+        64,
+        f"Knit Lock-Up: {knit_summary.get('locked_pct', 0.0):.0f}% wind-locked, "
+        f"{knit_summary.get('slack_pct', 0.0):.0f}% slack | Eave droop={border_eave_droop_mm:.0f} mm"
+        + (f", Inset arch rise=+{border_inset_arch_rise_mm:.0f} mm" if config.catenary_boundary_rope else ""),
+    )
 
     # 4. Nonlinear Wind Gust + Pole-Unload ("Pole Drop") Check!
     wind_gust_res: Optional[StretchWindGustResult] = None
     if (not live_preview) and config.run_wind_gust_check and stage > 1 and float(config.wind_gust_kmh) > 5.0:
+        _emit(70, f"Running Nonlinear Wind-Gust Pole-Unload Check ({config.wind_gust_kmh:.0f} km/h)...")
         v_ms = float(config.wind_gust_kmh) / 3.6
         q_pa = 0.5 * 1.225 * v_ms * v_ms
         # Net uplift suction (-0.55*q) + horizontal crosswind drag (+0.18*q) in kN/m^2
@@ -3326,10 +3369,12 @@ def solve_stretch_form_finding(
                 + ("ALL POLES LOADED & STABLE" if g_safe else ("UNLOAD/FLUTTER RISK: " + "; ".join(unload_risks) if unload_risks else f"excess billow ({max_defl_mm:.0f} mm — tighten toward Knit Lock-Up!)"))
             ),
         )
+        _emit(78, f"Wind Gust Result: {wind_gust_res.summary}")
 
     # 5. Coupled Priority-Flood Rainwater Ponding Dynamic Sag Check!
     ponding_res: Optional[StretchPondingResult] = None
     if (not live_preview) and config.run_ponding_check and stage > 1:
+        _emit(82, "Running Coupled Priority-Flood Rainwater Ponding FSI Check...")
         b_set = set(boundary_loop)
         # Apply an 18 mm cloudburst wet-sheet initiation load (0.18 kN/m^2):
         # steeply pitched canopies shed it completely (0 L trapped), whereas flat/depressed
@@ -4242,40 +4287,45 @@ def build_stretch_tent_scene(
     study_name: str = "TensileStudy",
     color_mode: str = "fabric",
     show_calculation_mesh: Optional[bool] = None,
+    recompute_doc: bool = True,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> Tuple[Any, StretchFormFindingResult, RiggingAssemblyResult]:
     """Build complete 3D FreeCAD stretch tent study, terrain/obstacles, rigging hardware, slip vectors & BOM."""
     import FreeCAD
     import Part
 
     if stretch_res is None:
-        stretch_res = solve_stretch_form_finding(config)
+        solve_cb = (lambda p, m: progress_cb(int(0.84 * max(0, min(100, p))), m)) if progress_cb is not None else None
+        stretch_res = solve_stretch_form_finding(config, progress_cb=solve_cb)
+
+    if progress_cb is not None:
+        progress_cb(87, f"Building smooth NURBS canopy surface & calculation mesh ({len(stretch_res.mesh.triangles)} tris)...")
 
     terrain = config.terrain
     obstacles = config.obstacles or []
     stage = max(1, min(3, int(getattr(config, "rigging_stage", 3))))
 
-    # Remove stale architectural CAD hardware & terrain from prior studies
-    for stale in (
-        f"{study_name}_MastsAndPoles",
-        f"{study_name}_Cables",
-        f"{study_name}_Anchors",
-        f"{study_name}_AnchorPlates",
-        "TensileRiggingAssembly",
-        "StretchRiggingAssembly",
-        "StretchSiteTerrain",
-    ):
-        old = doc.getObject(stale)
-        if old is not None:
-            if hasattr(old, "Group"):
-                for ch in list(old.Group):
-                    try:
-                        doc.removeObject(ch.Name)
-                    except Exception:
-                        pass
-            try:
-                doc.removeObject(old.Name)
-            except Exception:
-                pass
+    # Remove stale non-stretch architectural CAD hardware from prior studies (only safe outside doc.recompute)
+    if recompute_doc:
+        for stale in (
+            f"{study_name}_MastsAndPoles",
+            f"{study_name}_Cables",
+            f"{study_name}_Anchors",
+            f"{study_name}_AnchorPlates",
+            "TensileRiggingAssembly",
+        ):
+            old = doc.getObject(stale)
+            if old is not None:
+                if hasattr(old, "Group"):
+                    for ch in list(old.Group):
+                        try:
+                            doc.removeObject(ch.Name)
+                        except Exception:
+                            pass
+                try:
+                    doc.removeObject(old.Name)
+                except Exception:
+                    pass
 
     study = create_or_update_tensile_study(
         doc,
@@ -4284,20 +4334,34 @@ def build_stretch_tent_scene(
         study_name=study_name,
         build_cad_hardware=False,
         show_calculation_mesh=show_calculation_mesh,
+        recompute_doc=False,
     )
 
-    if not hasattr(study, "StretchConfigJSON"):
-        study.addProperty("App::PropertyString", "StretchConfigJSON", "Tensile", "Stretch tent parametric config JSON")
-    study.StretchConfigJSON = json.dumps(config.to_dict())
+    sync_key = (doc.Name, study.Name)
+    with _study_sync_guard(sync_key):
+        if not hasattr(study, "StretchConfigJSON"):
+            study.addProperty("App::PropertyString", "StretchConfigJSON", "Tensile", "Stretch tent parametric config JSON")
+        study.StretchConfigJSON = json.dumps(config.to_dict())
 
     _apply_stretch_viewport_colors(study, stretch_res, color_mode=color_mode)
 
+    if progress_cb is not None:
+        progress_cb(92, "Building 3D Freeform poles, mushroom tops, 500 mm patches, V-bridles, pegs & terrain...")
+
     # Optional 3D Site Terrain & Obstacles (Sloped Hillside, Rough Ground, Trees, Walls, Boulders)
     build_terrain_and_obstacles_3d(
-        doc, terrain, obstacles, config.width_m, config.length_m, guy_offset_m=config.guy_offset_m
+        doc,
+        terrain,
+        obstacles,
+        config.width_m,
+        config.length_m,
+        guy_offset_m=config.guy_offset_m,
+        allow_remove=recompute_doc,
     )
 
-    grp = doc.addObject("App::DocumentObjectGroup", "StretchRiggingAssembly")
+    grp = doc.getObject("StretchRiggingAssembly")
+    if grp is None:
+        grp = doc.addObject("App::DocumentObjectGroup", "StretchRiggingAssembly")
     grp.Label = f"Stretch Tent Rigging ({STRETCH_POLE_SYSTEMS[config.pole_system]['name'].split('(')[0].strip()})"
 
     psys = STRETCH_POLE_SYSTEMS.get(config.pole_system, STRETCH_POLE_SYSTEMS["alu_6005_t6"])
@@ -4649,16 +4713,23 @@ def build_stretch_tent_scene(
         fz = eval_terrain_z(fx, fy, terrain, obstacles)
         scale_fig_shapes.append(build_human_scale_figure_shape((fx, fy, fz)))
 
+    used_rig_names = set()
+
     def _add_comp(name: str, label: str, shapes: List[Any], rgb: Tuple[float, float, float], transp: int = 0) -> int:
         if not shapes:
             return 0
-        obj = doc.addObject("Part::Feature", name)
+        obj = doc.getObject(name)
+        if obj is None:
+            obj = doc.addObject("Part::Feature", name)
         obj.Label = label
         obj.Shape = Part.makeCompound(shapes)
-        grp.addObject(obj)
+        if obj not in grp.Group:
+            grp.addObject(obj)
+        used_rig_names.add(obj.Name)
         if FreeCAD.GuiUp and obj.ViewObject:
             obj.ViewObject.ShapeColor = rgb
             obj.ViewObject.Transparency = transp
+            obj.ViewObject.Visibility = True
         return len(shapes)
 
     created = 0
@@ -4714,6 +4785,22 @@ def build_stretch_tent_scene(
         created += _add_comp("Stretch_GroundSheet", gs_lbl, groundsheet_shapes, gs_rgb)
     if scale_fig_shapes:
         created += _add_comp("Stretch_ScaleFigure", "1.78 m Human Scale Reference Figure", scale_fig_shapes, (0.26, 0.46, 0.68))
+
+    # Remove (outside recompute) or clear & hide (inside recompute) obsolete rigging layers
+    for ch in list(getattr(grp, "Group", []) or []):
+        if ch.Name not in used_rig_names:
+            if recompute_doc:
+                try:
+                    doc.removeObject(ch.Name)
+                except Exception:
+                    pass
+            else:
+                try:
+                    ch.Shape = Part.Shape()
+                    if FreeCAD.GuiUp and ch.ViewObject is not None:
+                        ch.ViewObject.Visibility = False
+                except Exception:
+                    pass
 
     # Assemble Complete Authentic Freeform® SKU Rigging BOM (including Canopy Fabric & 3-Ply Hem Self-Weight)!
     bom: List[RiggingBOMItem] = []
@@ -5118,9 +5205,29 @@ def build_stretch_tent_scene(
         bom=bom,
     )
 
-    if not hasattr(study, "RiggingPlanJSON"):
-        study.addProperty("App::PropertyString", "RiggingPlanJSON", "Tensile", "Rigging BOM & ballast JSON")
-    study.RiggingPlanJSON = json.dumps(rig_res.to_dict())
-
-    doc.recompute()
+    with _study_sync_guard(sync_key):
+        if not hasattr(study, "RiggingPlanJSON"):
+            study.addProperty("App::PropertyString", "RiggingPlanJSON", "Tensile", "Rigging BOM & ballast JSON")
+        study.RiggingPlanJSON = json.dumps(rig_res.to_dict())
+        if recompute_doc:
+            doc.recompute()
+        else:
+            for gname in ("StretchRiggingAssembly", "StretchSiteTerrain"):
+                gobj = doc.getObject(gname)
+                if gobj is not None:
+                    for ch in list(getattr(gobj, "Group", []) or []):
+                        try:
+                            ch.purgeTouched()
+                        except Exception:
+                            pass
+                    try:
+                        gobj.purgeTouched()
+                    except Exception:
+                        pass
+    if progress_cb is not None:
+        progress_cb(
+            100,
+            f"3D Stretch Tent ready: {created} rigging parts, Area={stretch_res.ff_result.surface_area_m2:.1f} m², "
+            f"Peak Strain={stretch_res.peak_stretch_pct:.1f}%",
+        )
     return study, stretch_res, rig_res
