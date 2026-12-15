@@ -232,16 +232,55 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertLess(min_hem_z_off, cfg_off.eave_height_m - 0.10)
         self.assertIsNone(self.doc.getObject("Stretch_WindowBridles"))
 
-        # 2. Enable 3-Leg Window V-Bridles [4FS00020] -> pulls border taut, slashing gravity droop >= 65%!
+        # 2. Enable 3-Leg Window V-Bridles [4FS00020] -> stretches flanking border fabric OUTWARD & DOWNWARD
+        # directly in the direction of the V-bridle ropes toward the O-ring AND slashes gravity droop >= 65%!
         cfg_on = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
         cfg_on.use_window_v_bridles = True
         cfg_on.fabric_weight_g_m2 = 720.0
         _, res_on, rig_on = build_stretch_tent_scene(self.doc, cfg_on)
+        self.assertEqual(res_off.v_bridle_rope_stretch_mm, 0.0)
+        self.assertGreater(res_on.v_bridle_rope_stretch_mm, 180.0, "V-bridles must physically stretch border along ropes")
         self.assertLess(res_on.border_eave_droop_mm, 55.0)
         self.assertLess(res_on.border_eave_droop_mm, 0.35 * res_off.border_eave_droop_mm)
         self.assertGreater(res_on.max_peg_pullout_kgf, res_off.max_peg_pullout_kgf)
         self.assertIsNotNone(self.doc.getObject("Stretch_WindowBridles"))
         self.assertTrue(any("[4FS00020" in item.name for item in rig_on.bom))
+
+        # Check actual 3D geometry of V-bridled flanking border attachment points:
+        # must pull OUTWARD along the rope direction (relative to unbridled OFF!) AND DOWNWARD toward the O-ring!
+        vb_anchors = [ac for ac in res_on.anchor_checks if ac.o_ring_xyz_m is not None and ac.bridle_left_xyz_m is not None]
+        self.assertGreaterEqual(len(vb_anchors), 4)
+        hw = 0.5 * cfg_on.width_m
+        hl = 0.5 * cfg_on.length_m
+        outward_pulls = []
+        outward_vs_off = []
+        downward_pulls = []
+        for ac in vb_anchors:
+            top_z = float(ac.top_xyz_m[2])
+            px, py = float(ac.top_xyz_m[0]), float(ac.top_xyz_m[1])
+            ox, oy = float(ac.o_ring_xyz_m[0]), float(ac.o_ring_xyz_m[1])
+            r2d = math.hypot(ox - px, oy - py) or 1.0
+            ux, uy = (ox - px) / r2d, (oy - py) / r2d
+            for flank_pt in (ac.bridle_left_xyz_m, ac.bridle_right_xyz_m):
+                if flank_pt is None:
+                    continue
+                fx, fy, fz = float(flank_pt[0]), float(flank_pt[1]), float(flank_pt[2])
+                if ac.side == "south":
+                    outward_pulls.append(-fy - hl)
+                elif ac.side == "north":
+                    outward_pulls.append(fy - hl)
+                elif ac.side == "west":
+                    outward_pulls.append(-fx - hw)
+                elif ac.side == "east":
+                    outward_pulls.append(fx - hw)
+                ni = int(np.argmin(np.sum((res_on.mesh.nodes - np.array([fx, fy, fz])) ** 2, axis=1)))
+                p_on = res_on.mesh.nodes[ni]
+                p_off = res_off.mesh.nodes[ni]
+                outward_vs_off.append((p_on[0] - p_off[0]) * ux + (p_on[1] - p_off[1]) * uy)
+                downward_pulls.append(top_z - fz)
+        self.assertGreater(min(outward_pulls), 0.12, f"V-bridle ropes must stretch border outward (>0.12m), got {min(outward_pulls):.3f}m")
+        self.assertGreater(min(outward_vs_off), 0.20, f"V-bridle ropes must pull flanking border >=0.20m further outward than unbridled OFF, got {min(outward_vs_off):.3f}m")
+        self.assertGreater(min(downward_pulls), 0.20, f"V-bridle ropes must pull flanking border downward toward O-ring (>0.20m), got {min(downward_pulls):.3f}m")
 
         # 3. Fabric weight sensitivity: 900 g/m² hangs deeper and puts more dead-load on poles than 560 g/m²
         cfg_light = create_stretch_preset_config("tentbook_12x15", rigging_style="flying_canopy")
@@ -483,6 +522,26 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         cfg_vb = create_stretch_preset_config("vbridle_taut_15x20", apply_preset_defaults=True)
         self.assertTrue(cfg_vb.use_window_v_bridles)
         self.assertAlmostEqual(cfg_vb.fabric_weight_g_m2, 720.0, places=1)
+        self.assertEqual(len(cfg_vb.poles), 5, "15x20 must use authentic 5-pole Freeform quincunx (1K + 4Q)")
+
+        for pid_15x20 in (
+            "classic_15x20",
+            "modular_large_15x21",
+            "inset_arches_15x20",
+            "unbridled_hanging_15x20",
+            "stage_canopy_15x20",
+            "asymmetric_rigged_15x20",
+            "hillside_courtyard_15x20",
+        ):
+            c5 = create_stretch_preset_config(pid_15x20, apply_preset_defaults=True)
+            self.assertEqual(len(c5.poles), 5, f"{pid_15x20} must have 5 internal poles (1K + 4Q)")
+            self.assertEqual(sum(1 for p in c5.poles if p.role == "king"), 1)
+            self.assertEqual(sum(1 for p in c5.poles if p.role == "queen"), 4)
+
+        cfg_f450 = create_stretch_preset_config("grand_f450", apply_preset_defaults=True)
+        self.assertEqual(len(cfg_f450.poles), 9, "Grand F-450 must use 9 internal poles (3K + 6Q)")
+        cfg_cmp = create_stretch_preset_config("custom_multi_pole", apply_preset_defaults=True)
+        self.assertEqual(len(cfg_cmp.poles), 12, "Custom 30x22 multi-pole must start with 12 internal poles (4K + 8Q)")
 
         cfg_unb = create_stretch_preset_config("unbridled_hanging_15x20", apply_preset_defaults=True)
         self.assertFalse(cfg_unb.use_window_v_bridles)

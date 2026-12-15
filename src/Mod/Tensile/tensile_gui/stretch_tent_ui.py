@@ -2883,10 +2883,10 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
                 droop_txt = f"Inset +{arch_rise:.0f}mm | Rope {rope_kn:.1f}kN ({eave_droop:.0f}mm)"
         elif use_vb:
             droop_col = "#4ade80" if eave_droop < 65.0 else "#fbbf24"
-            saved_mm = max(0.0, raw_droop - eave_droop)
+            vb_stretch = float(getattr(res, "v_bridle_rope_stretch_mm", 0.0) or 0.0)
             droop_txt = (
-                f"{eave_droop:.0f} mm (V-Bridle Taut, -{saved_mm:.0f}mm)"
-                if saved_mm > 35.0
+                f"{eave_droop:.0f} mm (V-Bridle +{vb_stretch:.0f}mm rope stretch)"
+                if vb_stretch > 40.0
                 else f"{eave_droop:.0f} mm (V-Bridle)"
             )
         elif eave_droop >= 85.0:
