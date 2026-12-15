@@ -551,14 +551,18 @@ def analyze_pole_wrap_and_slip(
         dy = nodes[:, 1] - p.y_m
         r = np.hypot(dx, dy)
         ang = np.arctan2(dy, dx)
-        # Measure slope between cap and ring [0.75 m .. 2.2 m] around the pole
-        ring_mask = (r >= 0.70) & (r <= 2.40)
+        # Measure slope in the immediate cap-wrap zone [0.55 m .. 1.75 m] around the mushroom dome
+        # (fallback to 2.40 m only if empty on very coarse meshes so neighboring taller peaks 2+ m away never bias wrap!)
+        ring_near = (r >= 0.55) & (r <= 1.75)
+        ring_far = (r >= 0.55) & (r <= 2.40)
         sector_slopes: List[float] = []
         sector_az: List[float] = []
         for s_idx in range(8):
             az_c = -math.pi + (s_idx + 0.5) * (2.0 * math.pi / 8.0)
             da = np.abs(np.arctan2(np.sin(ang - az_c), np.cos(ang - az_c)))
-            in_sec = ring_mask & (da <= math.pi / 6.0)
+            in_sec = ring_near & (da <= math.pi / 6.0)
+            if not np.any(in_sec):
+                in_sec = ring_far & (da <= math.pi / 6.0)
             if np.any(in_sec):
                 # Downward slope angle (positive = fabric drops/overflows downward off cap!)
                 dz_drop = cap_z - nodes[in_sec, 2]

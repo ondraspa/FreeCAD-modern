@@ -818,8 +818,18 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                 ux_w, uy_w = (dx_w / d_w, dy_w / d_w) if d_w > 1e-4 else (1.0, 0.0)
                 lx_w, ly_w = -uy_w, ux_w
 
-                is_v_anchor = show_v_fork and ac.anchor_kind != "ground_tie" and d_w > 0.75 and not (
-                    ac.anchor_kind == "corner_45" and cfg.shape in ("f_series", "octa")
+                pegs_n = int(getattr(ac, "pegs_used", 2))
+                is_v_anchor = (
+                    show_v_fork
+                    and pegs_n == 2
+                    and ac.anchor_kind != "ground_tie"
+                    and d_w > 0.75
+                )
+                is_twin_plate = (
+                    (not show_v_fork)
+                    and cfg.anchor_system == "rebar_pegs_y25"
+                    and pegs_n == 2
+                    and ac.anchor_kind != "ground_tie"
                 )
                 if is_v_anchor:
                     j_x = ac.ground_xyz_m[0] - ux_w * 0.55
@@ -877,17 +887,30 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                     painter.setPen(QtCore.Qt.NoPen)
                     painter.drawEllipse(p_l, 2.2, 2.2)
                     painter.drawEllipse(p_r, 2.2, 2.2)
-                elif ac.anchor_kind == "corner_45":
+                elif is_twin_plate:
+                    p_l = self._world_to_px(ac.ground_xyz_m[0] - lx_w * 0.18, ac.ground_xyz_m[1] - ly_w * 0.18)
+                    p_r = self._world_to_px(ac.ground_xyz_m[0] + lx_w * 0.18, ac.ground_xyz_m[1] + ly_w * 0.18)
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#94a3b8"), 1.6))
+                    painter.drawLine(p_l, p_r)
+                    painter.setBrush(QtGui.QColor("#f97316"))
+                    painter.setPen(QtCore.Qt.NoPen)
+                    painter.drawEllipse(p_l, 2.0, 2.0)
+                    painter.drawEllipse(p_r, 2.0, 2.0)
+                elif pegs_n >= 4:
                     # 4-Peg Anchor Base Plate (4FS00260) square symbol
                     painter.setBrush(QtGui.QColor("#94a3b8"))
                     painter.setPen(QtGui.QPen(QtGui.QColor("#f8fafc"), 0.9))
                     painter.drawRect(QtCore.QRectF(pt_gnd.x() - 3.6, pt_gnd.y() - 3.6, 7.2, 7.2))
-                else:
-                    acol = QtGui.QColor("#fb7185") if ac.anchor_kind == "ground_tie" else QtGui.QColor("#38bdf8")
-                    arad = 2.3 if ac.anchor_kind == "ground_tie" else 2.8
-                    painter.setBrush(acol)
+                elif ac.anchor_kind == "ground_tie":
+                    painter.setBrush(QtGui.QColor("#fb7185"))
                     painter.setPen(QtCore.Qt.NoPen)
-                    painter.drawEllipse(pt_gnd, arad, arad)
+                    painter.drawEllipse(pt_gnd, 2.3, 2.3)
+                else:
+                    # Single Y25 peg or ballast block directly at anchor point
+                    acol = QtGui.QColor("#f97316") if pegs_n == 1 else QtGui.QColor("#38bdf8")
+                    painter.setBrush(acol)
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#ffffff"), 0.8))
+                    painter.drawEllipse(pt_gnd, 2.8, 2.8)
 
                 key_xy = (round(float(ac.ground_xyz_m[0]), 2), round(float(ac.ground_xyz_m[1]), 2))
                 if anc_xy_counts.get(key_xy, 0) >= 2 and ac.anchor_kind != "ground_tie":
@@ -1643,6 +1666,52 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.guy_sys_combo.addItem(gs_info["name"], gs_id)
         rig_form.addRow("Guy Lines:", self.guy_sys_combo)
 
+        peg_corner_row = QtWidgets.QHBoxLayout()
+        peg_corner_row.setSpacing(4)
+        self.pegs_per_guy_combo = QtWidgets.QComboBox()
+        self.pegs_per_guy_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.pegs_per_guy_combo.setMinimumContentsLength(8)
+        self.pegs_per_guy_combo.addItem("Pegs: Auto (V/Load)", "auto")
+        self.pegs_per_guy_combo.addItem("1 Peg / Rope", "one_peg")
+        self.pegs_per_guy_combo.addItem("2 Pegs / Rope", "two_pegs")
+        self.pegs_per_guy_combo.setToolTip(
+            "Choose 1 single Y25 rebar peg or 2 twin pegs (V-peg strap / pegging plate) on each guy rope or ratchet"
+        )
+        self.pegs_per_guy_combo.currentIndexChanged.connect(self._on_side_override_changed)
+
+        self.corner_mode_combo = QtWidgets.QComboBox()
+        self.corner_mode_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.corner_mode_combo.setMinimumContentsLength(10)
+        self.corner_mode_combo.addItem("Corners: Auto", "auto")
+        self.corner_mode_combo.addItem("1 Rope + 1 Peg", "single_rope_1peg")
+        self.corner_mode_combo.addItem("1 Rope + 2 Pegs", "single_rope_2peg")
+        self.corner_mode_combo.addItem("Dual 90° Ropes", "dual_ortho")
+        self.corner_mode_combo.setToolTip(
+            "Configure tent corners: single 45° diagonal rope with 1 peg or 2 pegs, or dual 90° ropes on raised corners"
+        )
+        self.corner_mode_combo.currentIndexChanged.connect(self._on_side_override_changed)
+        peg_corner_row.addWidget(self.pegs_per_guy_combo, 1)
+        peg_corner_row.addWidget(self.corner_mode_combo, 1)
+        rig_form.addRow("Pegs/Crn:", peg_corner_row)
+
+        outer_bay_row = QtWidgets.QHBoxLayout()
+        outer_bay_row.setSpacing(6)
+        self.outer_spacing_spin = QtWidgets.QDoubleSpinBox()
+        self.outer_spacing_spin.setRange(3.5, 6.0)
+        self.outer_spacing_spin.setSingleStep(0.5)
+        self.outer_spacing_spin.setDecimals(2)
+        self.outer_spacing_spin.setValue(5.0)
+        self.outer_spacing_spin.setSuffix(" m")
+        self.outer_spacing_spin.setToolTip(
+            "Outer pole separation along the perimeter rim (3.5–6.0 m). Outer poles always land directly on 500 mm rim patches, with V-bridles clipped to the immediate ±500 mm adjacent patches."
+        )
+        self.outer_spacing_spin.valueChanged.connect(self._on_side_override_changed)
+        rim_note = QtWidgets.QLabel("500 mm patches • V-bridle @ ±1 patch")
+        rim_note.setStyleSheet("color: #94a3b8; font-size: 10px;")
+        outer_bay_row.addWidget(self.outer_spacing_spin)
+        outer_bay_row.addWidget(rim_note, 1)
+        rig_form.addRow("Outer Bay:", outer_bay_row)
+
         sock_floor_row = QtWidgets.QHBoxLayout()
         sock_floor_row.setSpacing(4)
         self.pole_sock_combo = QtWidgets.QComboBox()
@@ -1673,7 +1742,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.v_bridle_chk = QtWidgets.QCheckBox("V-Bridles")
         self.v_bridle_chk.setChecked(True)
         self.v_bridle_chk.setToolTip(
-            "3-Leg Window V-Bridles [4FS00020] on outer poles pulling the heavy 720 g/m² fabric border taut to stop eave hang/droop"
+            "3-Leg Window V-Bridles [4FS00020] clipped to the ±500 mm rim patches directly next to each outer pole"
         )
         self.v_bridle_chk.toggled.connect(self._on_side_override_changed)
         self.storm_chk = QtWidgets.QCheckBox("Storm Belts")
@@ -2083,6 +2152,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             (self.sidewall_style_combo, getattr(c, "sidewall_style", "clear_pvc")),
             (self.stage_combo, int(c.rigging_stage)),
             (self.terrain_mode_combo, c.terrain.mode if c.terrain else "flat"),
+            (self.pegs_per_guy_combo, str(getattr(c, "pegs_per_guy", "auto") or "auto")),
+            (self.corner_mode_combo, str(getattr(c, "corner_guy_mode", "auto") or "auto")),
         ):
             idx = combo.findData(val)
             if idx >= 0:
@@ -2090,6 +2161,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.w_spin.setValue(c.width_m)
         self.l_spin.setValue(c.length_m)
         self.eave_spin.setValue(c.eave_height_m)
+        sp_bay_ui = float(getattr(c, "outer_pole_spacing_m", 0.0) or 0.0)
+        self.outer_spacing_spin.setValue(sp_bay_ui if sp_bay_ui >= 3.5 else 5.0)
         mat_default_gsm = float(get_membrane_material(c.fabric_id).weight_g_m2)
         eff_gsm_ui = float(c.fabric_weight_g_m2) if float(getattr(c, "fabric_weight_g_m2", 0.0)) > 1.0 else mat_default_gsm
         self.fabric_gsm_spin.setValue(eff_gsm_ui)
@@ -2192,6 +2265,10 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.pole_system = str(self.pole_sys_combo.currentData())
         c.anchor_system = str(self.anchor_sys_combo.currentData())
         c.guy_system = str(self.guy_sys_combo.currentData())
+        c.pegs_per_guy = str(self.pegs_per_guy_combo.currentData() or "auto")
+        c.corner_guy_mode = str(self.corner_mode_combo.currentData() or "auto")
+        sp_ui = float(self.outer_spacing_spin.value())
+        c.outer_pole_spacing_m = 0.0 if (c.shape == "f_series" and abs(sp_ui - 5.0) < 0.05) else sp_ui
         c.pole_sock_color = str(self.pole_sock_combo.currentData() or "none")
         c.include_groundsheet_deck = str(self.floor_deck_combo.currentData() or "none")
         c.sidewall_style = str(self.sidewall_style_combo.currentData() or "clear_pvc")

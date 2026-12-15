@@ -239,14 +239,14 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         cfg_on.fabric_weight_g_m2 = 720.0
         _, res_on, rig_on = build_stretch_tent_scene(self.doc, cfg_on)
         self.assertEqual(res_off.v_bridle_rope_stretch_mm, 0.0)
-        self.assertGreater(res_on.v_bridle_rope_stretch_mm, 180.0, "V-bridles must physically stretch border along ropes")
+        self.assertGreater(res_on.v_bridle_rope_stretch_mm, 120.0, "V-bridles must physically stretch adjacent ±500mm rim patch along ropes")
         self.assertLess(res_on.border_eave_droop_mm, 55.0)
         self.assertLess(res_on.border_eave_droop_mm, 0.35 * res_off.border_eave_droop_mm)
         self.assertGreater(res_on.max_peg_pullout_kgf, res_off.max_peg_pullout_kgf)
         self.assertIsNotNone(self.doc.getObject("Stretch_WindowBridles"))
         self.assertTrue(any("[4FS00020" in item.name for item in rig_on.bom))
 
-        # Check actual 3D geometry of V-bridled flanking border attachment points:
+        # Check actual 3D geometry of V-bridled flanking border attachment points (±500 mm patch right next to pole):
         # must pull OUTWARD along the rope direction (relative to unbridled OFF!) AND DOWNWARD toward the O-ring!
         vb_anchors = [ac for ac in res_on.anchor_checks if ac.o_ring_xyz_m is not None and ac.bridle_left_xyz_m is not None]
         self.assertGreaterEqual(len(vb_anchors), 4)
@@ -279,7 +279,8 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
                 outward_vs_off.append((p_on[0] - p_off[0]) * ux + (p_on[1] - p_off[1]) * uy)
                 downward_pulls.append(top_z - fz)
         self.assertGreater(min(outward_pulls), 0.12, f"V-bridle ropes must stretch border outward (>0.12m), got {min(outward_pulls):.3f}m")
-        self.assertGreater(min(outward_vs_off), 0.20, f"V-bridle ropes must pull flanking border >=0.20m further outward than unbridled OFF, got {min(outward_vs_off):.3f}m")
+        self.assertGreater(min(outward_vs_off), 0.11, f"V-bridle ropes must pull ±500mm flanking patch >=0.11m further outward than OFF, got {min(outward_vs_off):.3f}m")
+        self.assertGreater(float(np.mean(outward_vs_off)), 0.14, f"Mean V-bridle outward pull vs OFF must exceed 0.14m, got {float(np.mean(outward_vs_off)):.3f}m")
         self.assertGreater(min(downward_pulls), 0.20, f"V-bridle ropes must pull flanking border downward toward O-ring (>0.20m), got {min(downward_pulls):.3f}m")
 
         # 3. Fabric weight sensitivity: 900 g/m² hangs deeper and puts more dead-load on poles than 560 g/m²
@@ -939,5 +940,140 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertIsNotNone(gnd_obj)
         self.assertFalse(gnd_obj.Shape.isNull())
         self.assertGreater(gnd_obj.Shape.BoundBox.ZLength, 800.0, "Scanned 3D terrain surface must have >0.8 m vertical relief")
+
+    def test_11_500mm_rim_patches_adjacent_vbridle_spacing_and_peg_options(self):
+        import json
+
+        # 1. Outer poles sit directly ON a 500 mm rim patch & V-bridle legs clip onto the VERY NEXT (±1) patch!
+        for pid, style in (
+            ("tentbook_12x15", "flying_canopy"),
+            ("vbridle_taut_15x20", "flying_canopy"),
+            ("classic_15x20", "corners_down"),
+        ):
+            cfg = create_stretch_preset_config(pid, rigging_style=style)
+            cfg.use_window_v_bridles = True
+            res = solve_stretch_form_finding(cfg)
+            patches = res.perimeter_patches
+            self.assertGreaterEqual(len(patches), 100, f"{pid} should have >=100 500mm rim patches")
+
+            patch_pts = np.array([[p.x_m, p.y_m, p.z_m] for p in patches], dtype=float)
+            # Median consecutive rim patch spacing matches 500 mm unstretched (~500-600 mm stretched)
+            p_steps_mm = np.linalg.norm(np.roll(patch_pts, -1, axis=0) - patch_pts, axis=1) * 1000.0
+            med_step = float(np.median(p_steps_mm))
+            self.assertGreater(med_step, 460.0, f"{pid} median rim patch spacing too small: {med_step:.1f}mm")
+            self.assertLess(med_step, 620.0, f"{pid} median rim patch spacing too large: {med_step:.1f}mm")
+
+            # Every outer pole top sits directly ON a rim patch (< 2 mm)
+            sps = (res.mesh.params or {}).get("side_poles", [])
+            self.assertGreaterEqual(len(sps), 8)
+            for sd in sps:
+                p_xyz = np.array([sd["x_m"], sd["y_m"], sd["height_m"]], dtype=float)
+                dists = np.linalg.norm(patch_pts - p_xyz, axis=1)
+                idx_near = int(np.argmin(dists))
+                self.assertLess(
+                    float(dists[idx_near]) * 1000.0,
+                    2.0,
+                    f"{pid} outer pole {sd['pole_id']} not on rim patch (err={dists[idx_near]*1000.0:.2f}mm)",
+                )
+                self.assertIn(patches[idx_near].role, ("pole_patch", "corner_patch", "coupled_seam"))
+
+            # Every V-bridle flanking leg clips onto the exact immediately adjacent patch (±1 step!)
+            vb_acs = [
+                ac for ac in res.anchor_checks
+                if ac.o_ring_xyz_m is not None and ac.bridle_left_xyz_m is not None
+            ]
+            self.assertGreaterEqual(len(vb_acs), 4)
+            n_p = len(patches)
+            for ac in vb_acs:
+                p_idx = int(np.argmin(np.linalg.norm(patch_pts - np.array(ac.top_xyz_m), axis=1)))
+                for fp in (ac.bridle_left_xyz_m, ac.bridle_right_xyz_m):
+                    self.assertIsNotNone(fp)
+                    d_arr = np.linalg.norm(patch_pts - np.array(fp), axis=1)
+                    b_idx = int(np.argmin(d_arr))
+                    self.assertLess(float(d_arr[b_idx]) * 1000.0, 2.0, "V-bridle must clip directly onto a rim patch")
+                    step = min((b_idx - p_idx) % n_p, (p_idx - b_idx) % n_p)
+                    self.assertEqual(step, 1, f"{pid} V-bridle must attach to ±1 adjacent patch, got step={step}")
+                    self.assertEqual(patches[b_idx].role, "bridle_patch")
+                    dist_m = float(np.linalg.norm(np.array(fp) - np.array(ac.top_xyz_m)))
+                    self.assertGreater(dist_m, 0.40)
+                    self.assertLess(dist_m, 0.65)
+
+        # 2. Configurable outer pole spacing within 3.5-6.0 m (quantized cleanly onto 500 mm rim patches)
+        cfg_4m = create_stretch_preset_config("vbridle_taut_15x20", rigging_style="flying_canopy")
+        cfg_4m.outer_pole_spacing_m = 4.0
+        res_4m = solve_stretch_form_finding(cfg_4m)
+
+        cfg_5m = create_stretch_preset_config("vbridle_taut_15x20", rigging_style="flying_canopy")
+        cfg_5m.outer_pole_spacing_m = 5.0
+        res_5m = solve_stretch_form_finding(cfg_5m)
+
+        sps_4m = (res_4m.mesh.params or {}).get("side_poles", [])
+        sps_5m = (res_5m.mesh.params or {}).get("side_poles", [])
+        self.assertGreater(len(sps_4m), len(sps_5m), "4.0m spacing must place more outer poles than 5.0m spacing")
+
+        # On 18x24m tent, 3.5m vs 4.5m vs 6.0m spacing produces three distinct outer-pole densities
+        counts_18x24 = []
+        for bay_m in (3.5, 4.5, 6.0):
+            c_big = create_stretch_preset_config("vbridle_taut_15x20", rigging_style="flying_canopy")
+            c_big.width_m = 24.0
+            c_big.length_m = 18.0
+            c_big.outer_pole_spacing_m = bay_m
+            r_big = solve_stretch_form_finding(c_big)
+            counts_18x24.append(len((r_big.mesh.params or {}).get("side_poles", [])))
+        self.assertGreater(counts_18x24[0], counts_18x24[1])
+        self.assertGreater(counts_18x24[1], counts_18x24[2])
+
+        # 3. 1 Peg vs 2 Pegs per guy rope + 1 Peg & 1 Rope corners (flying_canopy AND f_600 corners_down)
+        cfg_1p = create_stretch_preset_config("vbridle_taut_15x20", rigging_style="flying_canopy")
+        cfg_1p.outer_pole_spacing_m = 4.0
+        cfg_1p.pegs_per_guy = "one_peg"
+        cfg_1p.corner_guy_mode = "single_rope_1peg"
+        cfg_1p.ground_anchor_overrides = {"south_1": {"x_m": -4.0, "y_m": -10.0, "pegs": 2}}
+
+        # Verify JSON round-trip preserves all new Phase 36 config fields & per-anchor peg override
+        cfg_rt = StretchTentConfig.from_dict(json.loads(json.dumps(cfg_1p.to_dict())))
+        self.assertAlmostEqual(cfg_rt.outer_pole_spacing_m, 4.0, places=2)
+        self.assertEqual(cfg_rt.pegs_per_guy, "one_peg")
+        self.assertEqual(cfg_rt.corner_guy_mode, "single_rope_1peg")
+        self.assertEqual(cfg_rt.ground_anchor_overrides["south_1"]["pegs"], 2)
+
+        # Clear per-anchor override to verify pure 1-peg scene first
+        cfg_pure_1p = create_stretch_preset_config("vbridle_taut_15x20", rigging_style="flying_canopy")
+        cfg_pure_1p.outer_pole_spacing_m = 4.0
+        cfg_pure_1p.pegs_per_guy = "one_peg"
+        cfg_pure_1p.corner_guy_mode = "single_rope_1peg"
+        _, res_1p, rig_1p = build_stretch_tent_scene(self.doc, cfg_pure_1p)
+        crn_1p = [ac for ac in res_1p.anchor_checks if ac.station_id.startswith("corner_")]
+        self.assertEqual(len(crn_1p), 4, "single_rope_1peg must put exactly 1 diagonal rope at each of the 4 corners")
+        self.assertEqual({ac.anchor_kind for ac in crn_1p}, {"corner_45"})
+        self.assertEqual({ac.pegs_used for ac in res_1p.anchor_checks}, {1})
+        self.assertIsNone(self.doc.getObject("Stretch_VPegStraps"))
+        self.assertIsNone(self.doc.getObject("Stretch_AnchorBasePlates"))
+        rebar_1p = sum(it.quantity for it in rig_1p.bom if "PEGC0001" in it.name)
+
+        # Compare against 2 pegs + dual 90° orthogonal raised corners
+        cfg_2p = create_stretch_preset_config("vbridle_taut_15x20", rigging_style="flying_canopy")
+        cfg_2p.outer_pole_spacing_m = 4.0
+        cfg_2p.pegs_per_guy = "two_pegs"
+        cfg_2p.corner_guy_mode = "dual_ortho"
+        _, res_2p, rig_2p = build_stretch_tent_scene(self.doc, cfg_2p)
+        crn_2p = [ac for ac in res_2p.anchor_checks if ac.station_id.startswith("corner_")]
+        self.assertEqual(len(crn_2p), 8, "dual_ortho flying canopy must place 2 orthogonal ropes per corner (8 total)")
+        self.assertEqual({ac.anchor_kind for ac in crn_2p}, {"corner_ortho_x", "corner_ortho_y"})
+        self.assertEqual({ac.pegs_used for ac in res_2p.anchor_checks}, {2})
+        self.assertIsNotNone(self.doc.getObject("Stretch_VPegStraps"))
+        rebar_2p = sum(it.quantity for it in rig_2p.bom if "PEGC0001" in it.name)
+        self.assertGreater(rebar_2p, rebar_1p + 18, "2-peg dual-ortho BOM must require significantly more rebar pegs")
+
+        # Verify single_rope_1peg also overrides 4-peg base plates on F-600 corners_down
+        cfg_f600_1p = create_stretch_preset_config("f_600", rigging_style="corners_down")
+        cfg_f600_1p.pegs_per_guy = "one_peg"
+        cfg_f600_1p.corner_guy_mode = "single_rope_1peg"
+        _, res_f600_1p, _ = build_stretch_tent_scene(self.doc, cfg_f600_1p)
+        crn_f = [ac for ac in res_f600_1p.anchor_checks if ac.station_id.startswith("corner_")]
+        self.assertEqual(len(crn_f), 4)
+        self.assertEqual({ac.pegs_used for ac in crn_f}, {1})
+        self.assertIsNone(self.doc.getObject("Stretch_AnchorBasePlates"))
+
 
 
