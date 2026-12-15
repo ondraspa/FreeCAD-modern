@@ -712,3 +712,173 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertEqual(s_free.kind, "none")
         self.assertEqual(s_free.pos_xy, (0.18, -0.14))
 
+    def test_10_scanned_terrain_coreldraw_rescale_and_autofit(self):
+        import json
+        import os
+        import struct
+        import tempfile
+        import numpy as np
+
+        from tensile_core.stretch_physics import SiteTerrainConfig, eval_terrain_z
+        from tensile_core.terrain_scan import (
+            ScannedTerrainData,
+            TerrainFitOptions,
+            auto_fit_tent_to_terrain,
+            eval_scanned_z,
+            generate_sample_scanned_terrain,
+            load_scanned_terrain_file,
+            rescale_terrain_by_target_dimension,
+            rescale_terrain_by_two_points,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Raw uncalibrated OBJ terrain scan (120 × 100 raw units, slope + hill bump)
+            obj_path = os.path.join(tmp, "site_raw.obj")
+            xs = np.linspace(0.0, 120.0, 25)
+            ys = np.linspace(0.0, 100.0, 21)
+            with open(obj_path, "w", encoding="utf-8") as f:
+                for y in ys:
+                    for x in xs:
+                        z = 0.08 * x + 0.03 * y + 1.2 * math.sin(0.06 * x)
+                        f.write(f"v {x:.4f} {y:.4f} {z:.4f}\n")
+
+            load_ev = []
+            scan = load_scanned_terrain_file(
+                obj_path,
+                up_axis="z",
+                progress_cb=lambda p, m: load_ev.append((int(p), str(m))),
+            )
+            self.assertEqual(load_ev[-1][0], 100)
+            self.assertAlmostEqual(scan.width_m, 120.0, places=1)
+            self.assertAlmostEqual(scan.length_m, 100.0, places=1)
+            relief_raw = scan.relief_m
+            self.assertGreater(relief_raw, 8.0)
+
+            # 2. CorelDRAW 2-Point Known Distance Scale: span (-20, 0) -> (+20, 0) = 40 raw units is really 12.0 m!
+            fac = rescale_terrain_by_two_points(scan, (-20.0, 0.0), (20.0, 0.0), 12.0, include_z_in_measure=False, scale_z=True)
+            self.assertAlmostEqual(fac, 0.30, places=4)
+            self.assertAlmostEqual(scan.width_m, 36.0, places=2)
+            self.assertAlmostEqual(scan.length_m, 30.0, places=2)
+            self.assertAlmostEqual(scan.relief_m, relief_raw * 0.30, places=2)
+            self.assertAlmostEqual(scan.total_scale_x, 0.30, places=4)
+            self.assertAlmostEqual(scan.total_scale_z, 0.30, places=4)
+
+            # 3. CorelDRAW Object Size Box: proportional lock (Width X -> 54.0 m => ×1.5 all axes)
+            fx, fy, fz = rescale_terrain_by_target_dimension(scan, "x", 54.0, lock_aspect=True)
+            self.assertAlmostEqual(fx, 1.5, places=3)
+            self.assertAlmostEqual(fy, 1.5, places=3)
+            self.assertAlmostEqual(fz, 1.5, places=3)
+            self.assertAlmostEqual(scan.width_m, 54.0, places=2)
+            self.assertAlmostEqual(scan.length_m, 45.0, places=2)
+
+            # Unlocked Relief Z edit scales ONLY Z, leaving X and Y untouched
+            w_before, l_before = scan.width_m, scan.length_m
+            fx2, fy2, fz2 = rescale_terrain_by_target_dimension(scan, "z", 2.40, lock_aspect=False)
+            self.assertAlmostEqual(fx2, 1.0, places=4)
+            self.assertAlmostEqual(fy2, 1.0, places=4)
+            self.assertAlmostEqual(scan.width_m, w_before, places=3)
+            self.assertAlmostEqual(scan.length_m, l_before, places=3)
+            self.assertAlmostEqual(scan.relief_m, 2.40, places=2)
+
+            # 4. Verify multi-format parsers: Binary STL, ASCII PLY, XYZ, and ESRI ASC DEM
+            stl_path = os.path.join(tmp, "patch_bin.stl")
+            tris = [
+                ((0.0, 0.0, 0.0), (20.0, 0.0, 1.5), (20.0, 16.0, 2.0)),
+                ((0.0, 0.0, 0.0), (20.0, 16.0, 2.0), (0.0, 16.0, 0.5)),
+            ]
+            with open(stl_path, "wb") as f:
+                f.write(b"Binary STL test" + b"\x00" * 65)
+                f.write(struct.pack("<I", len(tris)))
+                for v0, v1, v2 in tris:
+                    f.write(struct.pack("<12fH", 0, 0, 1, *v0, *v1, *v2, 0))
+            sc_stl = load_scanned_terrain_file(stl_path, up_axis="z")
+            self.assertAlmostEqual(sc_stl.width_m, 20.0, places=1)
+            self.assertAlmostEqual(sc_stl.length_m, 16.0, places=1)
+
+            ply_path = os.path.join(tmp, "patch.ply")
+            with open(ply_path, "w", encoding="utf-8") as f:
+                f.write("ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nend_header\n")
+                f.write("0 0 0\n18 0 1.2\n18 14 1.8\n0 14 0.4\n")
+            sc_ply = load_scanned_terrain_file(ply_path, up_axis="z")
+            self.assertAlmostEqual(sc_ply.width_m, 18.0, places=1)
+            self.assertAlmostEqual(sc_ply.length_m, 14.0, places=1)
+
+            asc_path = os.path.join(tmp, "dem.asc")
+            with open(asc_path, "w", encoding="utf-8") as f:
+                f.write("ncols 4\nnrows 3\nxllcorner 0\nyllcorner 0\ncellsize 5.0\nnodata_value -9999\n")
+                f.write("2.0 2.2 2.4 2.6\n1.0 1.2 1.4 1.6\n0.0 0.2 0.4 0.6\n")
+            sc_asc = load_scanned_terrain_file(asc_path)
+            self.assertAlmostEqual(sc_asc.width_m, 15.0, places=1)
+            self.assertAlmostEqual(sc_asc.length_m, 10.0, places=1)
+            self.assertAlmostEqual(sc_asc.relief_m, 2.6, places=2)
+
+            xyz_path = os.path.join(tmp, "cloud.xyz")
+            with open(xyz_path, "w", encoding="utf-8") as f:
+                f.write("# x, y, z\n-10, -8, 0.0\n10, -8, 1.0\n10, 8, 1.5\n-10, 8, 0.5\n")
+            sc_xyz = load_scanned_terrain_file(xyz_path, up_axis="z")
+            self.assertAlmostEqual(sc_xyz.width_m, 20.0, places=1)
+
+        # 5. JSON round-trip inside StretchTentConfig + unified eval_terrain_z evaluation
+        demo_scan = generate_sample_scanned_terrain("vineyard_hillside")
+        cfg = create_stretch_preset_config("classic_15x20", apply_preset_defaults=True)
+        cfg.terrain = SiteTerrainConfig(mode="scanned", scanned_terrain=demo_scan.to_dict())
+        rt_cfg = StretchTentConfig.from_dict(json.loads(json.dumps(cfg.to_dict())))
+        self.assertEqual(rt_cfg.terrain.mode, "scanned")
+        self.assertIsNotNone(rt_cfg.terrain.scanned_terrain)
+        self.assertAlmostEqual(
+            eval_terrain_z(4.0, 2.0, rt_cfg.terrain),
+            eval_scanned_z(4.0, 2.0, demo_scan),
+            places=3,
+        )
+
+        # 6. Automatic Fit Tent to Terrain ('level_horizon' + best-spot search)
+        fit_ev = []
+        res_lvl, fit_lvl = auto_fit_tent_to_terrain(
+            rt_cfg,
+            options=TerrainFitOptions(
+                eave_strategy="level_horizon",
+                min_headroom_m=2.25,
+                auto_find_best_footprint=True,
+                auto_adjust_guy_offsets=True,
+                snap_modular_poles=True,
+            ),
+            progress_cb=lambda p, m: fit_ev.append((int(p), str(m))),
+        )
+        self.assertEqual(fit_ev[-1][0], 100)
+        self.assertGreater(fit_lvl.outer_poles_adjusted, 0)
+        self.assertGreater(fit_lvl.center_poles_adjusted, 0)
+        self.assertGreaterEqual(fit_lvl.min_canopy_headroom_m, 2.0)
+
+        # Downhill outer poles must be taller than uphill outer poles in level_horizon mode!
+        outer_sched = [ps for ps in fit_lvl.pole_schedule if ps["role"] == "outer"]
+        low_gnd = min(outer_sched, key=lambda d: d["ground_z_m"])
+        high_gnd = max(outer_sched, key=lambda d: d["ground_z_m"])
+        self.assertGreater(
+            low_gnd["pole_height_m"],
+            high_gnd["pole_height_m"] + 0.2,
+            f"Downhill outer pole ({low_gnd}) must be taller than uphill pole ({high_gnd}) for level horizon eaves",
+        )
+
+        # 7. Automatic Fit ('follow_terrain') keeps outer pole lengths close to nominal eave height
+        cfg_f = create_stretch_preset_config("classic_15x20", apply_preset_defaults=True)
+        cfg_f.terrain = SiteTerrainConfig(mode="scanned", scanned_terrain=generate_sample_scanned_terrain("courtyard_terrace").to_dict())
+        res_fol, fit_fol = auto_fit_tent_to_terrain(
+            cfg_f,
+            options=TerrainFitOptions(eave_strategy="follow_terrain", min_headroom_m=2.20),
+        )
+        self.assertGreaterEqual(fit_fol.min_canopy_headroom_m, 2.0)
+
+        # 8. 3D FreeCAD scene builder generates valid SiteGroundSurface BSpline for scanned terrain
+        study, _res3d, _rig3d = build_stretch_tent_scene(
+            self.doc,
+            rt_cfg,
+            stretch_res=res_lvl,
+            study_name="TensileStudy",
+        )
+        self.assertIsNotNone(study)
+        gnd_obj = self.doc.getObject("SiteGroundSurface")
+        self.assertIsNotNone(gnd_obj)
+        self.assertFalse(gnd_obj.Shape.isNull())
+        self.assertGreater(gnd_obj.Shape.BoundBox.ZLength, 800.0, "Scanned 3D terrain surface must have >0.8 m vertical relief")
+
+

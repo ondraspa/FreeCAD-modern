@@ -26,6 +26,7 @@ SET(Tensile_Core_SRCS
     tensile_core/stretch_tent.py
     tensile_core/stretch_tentbook.py
     tensile_core/tent_snap.py
+    tensile_core/terrain_scan.py
 )
 
 SET(Tensile_Gui_SRCS
@@ -33,6 +34,7 @@ SET(Tensile_Gui_SRCS
     tensile_gui/progress_dialog.py
     tensile_gui/ui_panels.py
     tensile_gui/wind_rigging_ui.py
+    tensile_gui/terrain_scan_ui.py
     tensile_gui/stretch_tent_ui.py
     tensile_gui/stretch_live_dragger.py
     tensile_gui/commands.py

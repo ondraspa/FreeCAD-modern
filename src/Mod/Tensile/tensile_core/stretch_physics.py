@@ -248,22 +248,24 @@ SITE_TERRAIN_MODES: Dict[str, str] = {
     "sloped_hill": "Sloped Hillside (Configurable X/Y Grade)",
     "terraced_patio": "Terraced Patio / Retaining Wall Step",
     "rough_ground": "Rough Undulating Ground & Boulders",
+    "scanned": "Scanned 3D Terrain (OBJ / STL / PLY / XYZ)",
 }
 
 
 @dataclass
 class SiteTerrainConfig:
-    """Parametric 3D ground elevation model for rigging stretch tents on uneven / sloped sites."""
+    """Parametric or scanned 3D ground elevation model for rigging stretch tents on uneven / sloped sites."""
 
-    mode: str = "flat"  # "flat", "sloped_hill", "terraced_patio", "rough_ground"
+    mode: str = "flat"  # "flat", "sloped_hill", "terraced_patio", "rough_ground", "scanned"
     slope_x_pct: float = 0.0  # -20% .. +20%
     slope_y_pct: float = 0.0  # -20% .. +20%
     step_height_m: float = 0.0  # Retaining terrace drop (m)
     step_x_m: float = 0.0  # X coordinate of terrace step
     roughness_m: float = 0.0  # Undulating rough-ground amplitude (m)
+    scanned_terrain: Optional[Dict[str, Any]] = None  # Serialized ScannedTerrainData heightfield
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "mode": self.mode,
             "slope_x_pct": round(float(self.slope_x_pct), 2),
             "slope_y_pct": round(float(self.slope_y_pct), 2),
@@ -271,11 +273,19 @@ class SiteTerrainConfig:
             "step_x_m": round(float(self.step_x_m), 2),
             "roughness_m": round(float(self.roughness_m), 2),
         }
+        if self.scanned_terrain:
+            if hasattr(self.scanned_terrain, "to_dict"):
+                out["scanned_terrain"] = self.scanned_terrain.to_dict()
+            elif isinstance(self.scanned_terrain, dict):
+                out["scanned_terrain"] = dict(self.scanned_terrain)
+        return out
 
     @classmethod
     def from_dict(cls, d: Optional[Dict[str, Any]]) -> "SiteTerrainConfig":
         if not isinstance(d, dict):
             return cls()
+        raw_scan = d.get("scanned_terrain")
+        scan_dict = dict(raw_scan) if isinstance(raw_scan, dict) else None
         return cls(
             mode=str(d.get("mode", "flat")),
             slope_x_pct=float(d.get("slope_x_pct", 0.0)),
@@ -283,6 +293,7 @@ class SiteTerrainConfig:
             step_height_m=float(d.get("step_height_m", 0.0)),
             step_x_m=float(d.get("step_x_m", 0.0)),
             roughness_m=float(d.get("roughness_m", 0.0)),
+            scanned_terrain=scan_dict,
         )
 
 
@@ -341,7 +352,11 @@ def eval_terrain_z_array(
     if terrain is not None and terrain.mode != "flat":
         sx = float(terrain.slope_x_pct) / 100.0
         sy = float(terrain.slope_y_pct) / 100.0
-        if terrain.mode == "sloped_hill":
+        if terrain.mode == "scanned" and terrain.scanned_terrain:
+            from .terrain_scan import eval_scanned_z_array
+
+            z += eval_scanned_z_array(xy, terrain.scanned_terrain)
+        elif terrain.mode == "sloped_hill":
             z += sx * x + sy * y
         elif terrain.mode == "terraced_patio":
             z += sx * x + sy * y
@@ -793,12 +808,40 @@ def build_terrain_and_obstacles_3d(
     grp.Label = f"Site Terrain ({SITE_TERRAIN_MODES.get(terrain.mode if terrain else 'flat', 'Site')})"
     used_names = set()
 
-    # 1. Smooth B-Spline 3D Ground Surface covering the full guy-anchor plot + margin
+    # 1. Smooth B-Spline 3D Ground Surface covering the full guy-anchor plot + margin (or scanned extents)
     span_x = max(14.0, width_m + 2.0 * guy_offset_m + 4.0)
     span_y = max(14.0, length_m + 2.0 * guy_offset_m + 4.0)
+    x_lo, x_hi = -0.5 * span_x, 0.5 * span_x
+    y_lo, y_hi = -0.5 * span_y, 0.5 * span_y
     nx_g, ny_g = 18, 16
-    xs = np.linspace(-0.5 * span_x, 0.5 * span_x, nx_g)
-    ys = np.linspace(-0.5 * span_y, 0.5 * span_y, ny_g)
+    is_scanned = bool(terrain is not None and terrain.mode == "scanned" and terrain.scanned_terrain)
+    scan_label = "Site Ground Terrain"
+    if is_scanned:
+        from .terrain_scan import _as_scan_obj
+
+        sd = _as_scan_obj(terrain.scanned_terrain)
+        if sd is not None:
+            # Cover the tent plot and scanned terrain (clamped to +-60 m so massive scans stay detailed around tent)
+            c_rad = math.radians(float(sd.yaw_deg))
+            cc, ss = math.cos(c_rad), math.sin(c_rad)
+            corners_loc = [
+                (sd.x_min_m, sd.y_min_m),
+                (sd.x_max_m, sd.y_min_m),
+                (sd.x_max_m, sd.y_max_m),
+                (sd.x_min_m, sd.y_max_m),
+            ]
+            wx_vals = [sd.offset_x_m + cc * cx - ss * cy for cx, cy in corners_loc]
+            wy_vals = [sd.offset_y_m + ss * cx + cc * cy for cx, cy in corners_loc]
+            max_view = max(45.0, span_x * 1.35, span_y * 1.35)
+            x_lo = max(-max_view, min(x_lo, min(wx_vals)))
+            x_hi = min(max_view, max(x_hi, max(wx_vals)))
+            y_lo = max(-max_view, min(y_lo, min(wy_vals)))
+            y_hi = min(max_view, max(y_hi, max(wy_vals)))
+            nx_g, ny_g = 34, 34
+            scan_label = f"Scanned Terrain: {sd.source_name} ({sd.width_m:.1f}x{sd.length_m:.1f} m)"
+
+    xs = np.linspace(x_lo, x_hi, nx_g)
+    ys = np.linspace(y_lo, y_hi, ny_g)
     grid_vecs = []
     for y in ys:
         pts_row = np.column_stack([xs, np.full_like(xs, y)])
@@ -818,14 +861,21 @@ def build_terrain_and_obstacles_3d(
     g_obj = doc.getObject("SiteGroundSurface")
     if g_obj is None:
         g_obj = doc.addObject("Part::Feature", "SiteGroundSurface")
-    g_obj.Label = "Site Ground Terrain"
+    g_obj.Label = scan_label
     g_obj.Shape = bs.toShape()
     if g_obj not in grp.Group:
         grp.addObject(g_obj)
     used_names.add(g_obj.Name)
     if FreeCAD.GuiUp and g_obj.ViewObject is not None:
-        g_obj.ViewObject.ShapeColor = (0.34, 0.44, 0.28) if (terrain and terrain.mode != "terraced_patio") else (0.58, 0.56, 0.52)
-        g_obj.ViewObject.Transparency = 18
+        if is_scanned:
+            g_obj.ViewObject.ShapeColor = (0.38, 0.48, 0.32)
+            g_obj.ViewObject.Transparency = 14
+        elif terrain and terrain.mode == "terraced_patio":
+            g_obj.ViewObject.ShapeColor = (0.58, 0.56, 0.52)
+            g_obj.ViewObject.Transparency = 18
+        else:
+            g_obj.ViewObject.ShapeColor = (0.34, 0.44, 0.28)
+            g_obj.ViewObject.Transparency = 18
         g_obj.ViewObject.DisplayMode = "Shaded"
         g_obj.ViewObject.Visibility = True
 

@@ -13,6 +13,7 @@ from typing import List, Optional
 
 import FreeCAD
 import FreeCADGui
+import numpy as np
 from PySide import QtCore, QtGui, QtWidgets
 
 from tensile_core.cad_builder import (
@@ -28,6 +29,7 @@ from tensile_core.stretch_physics import (
     SITE_TERRAIN_MODES,
     SiteObstacleSpec,
     SiteTerrainConfig,
+    eval_terrain_z_array,
 )
 from tensile_core.stretch_sun_and_field import (
     SITE_LOCATIONS,
@@ -71,9 +73,15 @@ from tensile_core.tent_snap import (
     compute_tent_patch_alignment_snap,
     compute_tent_xy_snap,
 )
+from tensile_core.terrain_scan import (
+    ScannedTerrainData,
+    TerrainFitOptions,
+    auto_fit_tent_to_terrain,
+)
 
 from .progress_dialog import run_with_tensile_progress
 from .stretch_live_dragger import RigHandle3D, StretchLiveRiggingDragger
+from .terrain_scan_ui import ScannedTerrainDialog, _hypsometric_rgb, _pick_nice_step
 from .ui_panels import refresh_tensile_inspector_if_open
 
 
@@ -134,6 +142,8 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         self._active_patch_side: str = ""
         self._snap_xy: Optional[tuple] = None
         self._hud_msg: str = ""
+        self._terrain_cache_key: Optional[tuple] = None
+        self._terrain_cache_img: Optional[QtGui.QImage] = None
         self.setCursor(QtCore.Qt.PointingHandCursor)
 
     def set_snap_config(self, snap_config: TentSnapConfig) -> None:
@@ -521,6 +531,71 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                 return
         super().wheelEvent(event)
 
+    def _get_terrain_overlay_image(self, cfg: StretchTentConfig, pw: float, pl: float) -> Optional[QtGui.QImage]:
+        ter = getattr(cfg, "terrain", None)
+        if ter is None or ter.mode == "flat":
+            return None
+        scan = ter.scanned_terrain if isinstance(ter.scanned_terrain, dict) else None
+        scan_fp = (
+            (
+                scan.get("source_name"),
+                scan.get("x_min_m"),
+                scan.get("x_max_m"),
+                scan.get("y_min_m"),
+                scan.get("y_max_m"),
+                scan.get("offset_x_m"),
+                scan.get("offset_y_m"),
+                scan.get("offset_z_m"),
+                scan.get("yaw_deg"),
+                scan.get("total_scale_x"),
+                scan.get("total_scale_y"),
+                scan.get("total_scale_z"),
+            )
+            if scan
+            else None
+        )
+        key = (
+            ter.mode,
+            round(float(ter.slope_x_pct), 2),
+            round(float(ter.slope_y_pct), 2),
+            round(float(ter.step_height_m), 2),
+            round(float(ter.roughness_m), 2),
+            scan_fp,
+            round(float(pw), 2),
+            round(float(pl), 2),
+        )
+        if self._terrain_cache_key == key and self._terrain_cache_img is not None:
+            return self._terrain_cache_img
+
+        res_x, res_y = 96, 84
+        xs = np.linspace(-0.5 * pw, 0.5 * pw, res_x)
+        ys = np.linspace(0.5 * pl, -0.5 * pl, res_y)
+        XX, YY = np.meshgrid(xs, ys)
+        pts = np.column_stack([XX.ravel(), YY.ravel()])
+        Z = eval_terrain_z_array(pts, ter, None).reshape((res_y, res_x))
+        z_lo, z_hi = float(np.min(Z)), float(np.max(Z))
+        relief = max(1.0e-4, z_hi - z_lo)
+
+        cell_x = max(pw / max(1, res_x - 1), 1.0e-4)
+        cell_y = max(pl / max(1, res_y - 1), 1.0e-4)
+        dz_dy, dz_dx = np.gradient(Z, -cell_y, cell_x)
+        nx_v, ny_v, nz_v = -dz_dx * 1.5, -dz_dy * 1.5, np.ones_like(Z)
+        inv_l = 1.0 / np.sqrt(nx_v * nx_v + ny_v * ny_v + nz_v * nz_v)
+        shade = 0.62 + 0.50 * ((-0.55 * nx_v + 0.55 * ny_v + 0.63 * nz_v) * inv_l)
+
+        c_step = _pick_nice_step(relief, target_ticks=8)
+        band = np.floor((Z - z_lo) / max(c_step, 1.0e-5)).astype(np.int32)
+        contour = np.zeros_like(band, dtype=bool)
+        contour[1:, :] |= band[1:, :] != band[:-1, :]
+        contour[:, 1:] |= band[:, 1:] != band[:, :-1]
+
+        rgb = _hypsometric_rgb((Z - z_lo) / relief, shade, contour)
+        rgb_c = np.ascontiguousarray(rgb)
+        img = QtGui.QImage(rgb_c.data, res_x, res_y, res_x * 3, QtGui.QImage.Format_RGB888).copy()
+        self._terrain_cache_key = key
+        self._terrain_cache_img = img
+        return img
+
     def paintEvent(self, _event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
@@ -579,12 +654,20 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         sc, cx, cy = self._transform_params()
         w, l = cfg.width_m, cfg.length_m
 
-        # 1. Required Site Plot rectangle (dashed slate)
+        # 1. Required Site Plot rectangle (dashed slate) + subtle terrain elevation contour backdrop
         pw = self._result.plot_width_m if self._result else (w + 2.0 * cfg.guy_offset_m)
         pl = self._result.plot_length_m if self._result else (l + 2.0 * cfg.guy_offset_m)
         p_tl = self._world_to_px(-0.5 * pw, 0.5 * pl)
         p_br = self._world_to_px(0.5 * pw, -0.5 * pl)
         plot_rect = QtCore.QRectF(p_tl, p_br)
+
+        ter_img = self._get_terrain_overlay_image(cfg, pw, pl)
+        if ter_img is not None:
+            painter.save()
+            painter.setOpacity(0.42 if (cfg.terrain and cfg.terrain.mode == "scanned") else 0.30)
+            painter.drawImage(plot_rect, ter_img)
+            painter.restore()
+
         pen_plot = QtGui.QPen(QtGui.QColor("#64748b"), 1.2, QtCore.Qt.DashLine)
         painter.setPen(pen_plot)
         painter.setBrush(QtCore.Qt.NoBrush)
@@ -1738,7 +1821,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         seq_f.addRow("Stage:", self.stage_combo)
         l4.addWidget(seq_box)
 
-        ter_box = QtWidgets.QGroupBox("Non-Flat Site Terrain (Hillside / Terrace / Rough)")
+        ter_box = QtWidgets.QGroupBox("Non-Flat && Scanned 3D Site Terrain")
         ter_f = QtWidgets.QFormLayout(ter_box)
         ter_f.setVerticalSpacing(4)
         self.terrain_mode_combo = QtWidgets.QComboBox()
@@ -1778,6 +1861,44 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         rg_row.addWidget(self.step_h_spin)
         rg_row.addWidget(self.rough_spin)
         ter_f.addRow("Profile:", rg_row)
+
+        self.scan_status_lbl = QtWidgets.QLabel("Parametric ground — click 'Load Scan / Scale...' for OBJ/STL/PLY/XYZ.")
+        self.scan_status_lbl.setWordWrap(False)
+        self.scan_status_lbl.setFixedHeight(24)
+        self.scan_status_lbl.setStyleSheet(
+            "color: #93c5fd; background: #0f172a; border: 1px solid #334155; "
+            "border-radius: 4px; padding: 2px 6px; font-size: 11px;"
+        )
+        ter_f.addRow(self.scan_status_lbl)
+
+        scan_btn_row = QtWidgets.QHBoxLayout()
+        self.btn_load_scan = QtWidgets.QPushButton("Load Scan / Scale...")
+        self.btn_load_scan.setToolTip(
+            "Load scanned 3D terrain (OBJ, STL, PLY, XYZ, ASC or FreeCAD object) and rescale CorelDRAW-style by known real size"
+        )
+        self.btn_load_scan.setStyleSheet(
+            "background-color: #1d4ed8; color: #ffffff; border: 1px solid #3b82f6; font-weight: 600; padding: 4px 8px;"
+        )
+        self.btn_load_scan.clicked.connect(self._open_scanned_terrain_dialog)
+        self.fit_eave_combo = QtWidgets.QComboBox()
+        self.fit_eave_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.fit_eave_combo.setMinimumContentsLength(10)
+        self.fit_eave_combo.addItem("Level Eaves", "level_horizon")
+        self.fit_eave_combo.addItem("Follow Ground", "follow_terrain")
+        self.fit_eave_combo.addItem("Hybrid Drain", "hybrid_drainage")
+        scan_btn_row.addWidget(self.btn_load_scan, 1)
+        scan_btn_row.addWidget(self.fit_eave_combo, 1)
+        ter_f.addRow("Scan/Fit:", scan_btn_row)
+
+        self.btn_auto_fit_terrain = QtWidgets.QPushButton("Auto-Fit Tent to Terrain")
+        self.btn_auto_fit_terrain.setToolTip(
+            "Automatically fit center & outer pole heights, slope-compensated guy anchors, and verify canopy headroom on the active terrain"
+        )
+        self.btn_auto_fit_terrain.setStyleSheet(
+            "background-color: #15803d; color: #ffffff; border: 1px solid #22c55e; font-weight: 700; padding: 5px 10px;"
+        )
+        self.btn_auto_fit_terrain.clicked.connect(lambda: self._run_auto_fit_terrain())
+        ter_f.addRow(self.btn_auto_fit_terrain)
         l4.addWidget(ter_box)
 
         obs_box = QtWidgets.QGroupBox("Site Obstacles (Trees, Walls && Boulders)")
@@ -1798,7 +1919,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         obs_btns.addWidget(btn_clr_obs)
         obs_v.addLayout(obs_btns)
         self.obs_list = QtWidgets.QListWidget()
-        self.obs_list.setMaximumHeight(68)
+        self.obs_list.setMaximumHeight(52)
         obs_v.addWidget(self.obs_list)
         l4.addWidget(obs_box)
 
@@ -1989,6 +2110,10 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.slope_y_spin.setValue(c.terrain.slope_y_pct)
             self.step_h_spin.setValue(c.terrain.step_height_m)
             self.rough_spin.setValue(c.terrain.roughness_m)
+        is_scanned = bool(c.terrain is not None and c.terrain.mode == "scanned")
+        for w_p in (self.slope_x_spin, self.slope_y_spin, self.step_h_spin, self.rough_spin):
+            w_p.setEnabled(not is_scanned)
+        self._update_scan_status_label()
         self.gust_spin.setValue(c.wind_gust_kmh)
         self.sim_slip_chk.setChecked(c.simulate_pole_slip)
         self.gust_chk.setChecked(c.run_wind_gust_check)
@@ -2001,6 +2126,29 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self._sync_obstacle_list()
         self._update_plan_box_title()
         self._updating = False
+
+    def _update_scan_status_label(self):
+        ter = getattr(self._config, "terrain", None)
+        if ter is not None and ter.mode == "scanned" and ter.scanned_terrain:
+            sd = ScannedTerrainData.from_dict(ter.scanned_terrain)
+            if sd is not None:
+                short_name = sd.source_name.replace("Demo Scan — ", "")
+                if len(short_name) > 22:
+                    short_name = short_name[:20] + "…"
+                self.scan_status_lbl.setText(
+                    f"<b>{short_name}</b> • {sd.width_m:.1f}×{sd.length_m:.1f}m • ΔZ {sd.relief_m:.2f}m (×{sd.total_scale_x:.2f})"
+                )
+                self.scan_status_lbl.setToolTip(
+                    f"{sd.source_name}\nSize: {sd.width_m:.2f} × {sd.length_m:.2f} m | Relief: {sd.relief_m:.2f} m\n"
+                    f"Calibration: {sd.calibration_note}"
+                )
+                return
+        if ter is not None and ter.mode != "flat":
+            self.scan_status_lbl.setText(f"Parametric: {SITE_TERRAIN_MODES.get(ter.mode, ter.mode)}")
+            self.scan_status_lbl.setToolTip("Use Auto-Fit Tent to Terrain below to fit poles & guy anchors.")
+        else:
+            self.scan_status_lbl.setText("Flat ground — click 'Load Scan / Scale...' for OBJ/STL/PLY/XYZ.")
+            self.scan_status_lbl.setToolTip("Load a scanned 3D terrain mesh or point cloud and rescale CorelDRAW-style.")
 
     def _update_plan_box_title(self):
         n_k = sum(1 for p in self._config.poles if p.role == "king")
@@ -2058,6 +2206,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         c.border_rope_tension_kn = float(self.border_rope_kn_spin.value())
         c.include_storm_belts = self.storm_chk.isChecked()
         c.rigging_stage = int(self.stage_combo.currentData() or 3)
+        prev_scan = c.terrain.scanned_terrain if c.terrain is not None else None
         c.terrain = SiteTerrainConfig(
             mode=str(self.terrain_mode_combo.currentData() or "flat"),
             slope_x_pct=float(self.slope_x_spin.value()),
@@ -2065,6 +2214,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             step_height_m=float(self.step_h_spin.value()),
             step_x_m=0.0,
             roughness_m=float(self.rough_spin.value()),
+            scanned_terrain=prev_scan,
         )
         c.wind_gust_kmh = float(self.gust_spin.value())
         c.simulate_pole_slip = self.sim_slip_chk.isChecked()
@@ -2143,6 +2293,15 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             return
         self._preset_owned_site = False
         tmode = str(self.terrain_mode_combo.currentData() or "flat")
+        if tmode == "scanned" and not (self._config.terrain and self._config.terrain.scanned_terrain):
+            if not self._open_scanned_terrain_dialog():
+                self._updating = True
+                idx_f = self.terrain_mode_combo.findData(self._config.terrain.mode if self._config.terrain else "flat")
+                if idx_f >= 0:
+                    self.terrain_mode_combo.setCurrentIndex(idx_f)
+                self._updating = False
+            return
+
         self._updating = True
         if tmode == "sloped_hill" and abs(self.slope_x_spin.value()) < 0.5 and abs(self.slope_y_spin.value()) < 0.5:
             self.slope_x_spin.setValue(9.0)
@@ -2158,8 +2317,126 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.slope_y_spin.setValue(0.0)
             self.step_h_spin.setValue(0.0)
             self.rough_spin.setValue(0.0)
+        is_scanned = tmode == "scanned"
+        for w_p in (self.slope_x_spin, self.slope_y_spin, self.step_h_spin, self.rough_spin):
+            w_p.setEnabled(not is_scanned)
         self._updating = False
+        self._pull_config_from_ui()
+        self._update_scan_status_label()
         self._solve_and_update_3d(fit_view=True)
+
+    def _open_scanned_terrain_dialog(self) -> bool:
+        """Open the Scanned 3D Terrain Loader & CorelDRAW-Style Calibration dialog."""
+        self._pull_config_from_ui()
+        init_scan = (
+            ScannedTerrainData.from_dict(self._config.terrain.scanned_terrain)
+            if (self._config.terrain and self._config.terrain.scanned_terrain)
+            else None
+        )
+        pole_xy = [(p.x_m, p.y_m, p.role) for p in (self._config.poles or [])]
+        cur_strat = str(self.fit_eave_combo.currentData() or "level_horizon")
+        dlg = ScannedTerrainDialog(
+            initial_scan=init_scan,
+            tent_width_m=self._config.width_m,
+            tent_length_m=self._config.length_m,
+            pole_xy=pole_xy,
+            initial_eave_strategy=cur_strat,
+            parent=self,
+        )
+        if dlg.exec() != QtWidgets.QDialog.Accepted or dlg.scanned_terrain is None:
+            return False
+
+        self._preset_owned_site = False
+        if self._config.terrain is None:
+            self._config.terrain = SiteTerrainConfig()
+        self._config.terrain.mode = "scanned"
+        self._config.terrain.scanned_terrain = dlg.scanned_terrain.to_dict()
+        idx_s = self.fit_eave_combo.findData(dlg.selected_eave_strategy)
+        if idx_s >= 0:
+            self.fit_eave_combo.setCurrentIndex(idx_s)
+        self._sync_ui_from_config()
+
+        if dlg.auto_fit_requested:
+            self._run_auto_fit_terrain(
+                eave_strategy=dlg.selected_eave_strategy,
+                find_best_footprint=dlg.find_best_footprint_requested,
+            )
+        else:
+            self._warm_nodes = None
+            self._solve_and_update_3d(fit_view=True)
+        return True
+
+    def _run_auto_fit_terrain(
+        self,
+        eave_strategy: Optional[str] = None,
+        find_best_footprint: bool = False,
+        auto_close_progress: bool = False,
+    ):
+        """Automatically fit pole heights, eaves, and slope-compensated guy anchors to the active terrain."""
+        self._canvas_live_timer.stop()
+        self._spin_debounce_timer.stop()
+        self._pull_config_from_ui()
+        strat = str(eave_strategy or self.fit_eave_combo.currentData() or "level_horizon")
+        opts = TerrainFitOptions(
+            eave_strategy=strat,
+            auto_find_best_footprint=bool(find_best_footprint),
+            auto_adjust_guy_offsets=True,
+            snap_modular_poles=True,
+        )
+        color_mode = str(self.view_mode_combo.currentData() or "fabric")
+        show_calc = self.show_calc_mesh_chk.isChecked()
+        tmode = self._config.terrain.mode if self._config.terrain else "flat"
+
+        try:
+            def _do_fit(cb):
+                res_fit, fit_info = auto_fit_tent_to_terrain(
+                    self._config,
+                    options=opts,
+                    progress_cb=(lambda p, m: cb(int(0.82 * p), m)) if cb is not None else None,
+                )
+                study, res_out, rig_out = build_stretch_tent_scene(
+                    self._doc,
+                    self._config,
+                    stretch_res=res_fit,
+                    study_name="TensileStudy",
+                    color_mode=color_mode,
+                    show_calculation_mesh=show_calc,
+                    progress_cb=(lambda p, m: cb(82 + int(0.18 * p), m)) if cb is not None else None,
+                )
+                return study, res_out, rig_out, fit_info
+
+            study, res, rig, fit_info = run_with_tensile_progress(
+                "Auto-Fit Stretch Tent to 3D Terrain",
+                _do_fit,
+                parent=self,
+                subtitle=(
+                    f"Terrain: {SITE_TERRAIN_MODES.get(tmode, tmode)} | Strategy: {strat.replace('_', ' ')} | "
+                    f"Tent {self._config.width_m:.1f} × {self._config.length_m:.1f} m"
+                ),
+                auto_close=auto_close_progress,
+                summary_fn=lambda out: out[3].summary,
+            )
+
+            self._study = study
+            self._last_res = res
+            self._last_rig = rig
+            self._warm_nodes = res.mesh.nodes.copy()
+            self._sync_ui_from_config()
+            self.canvas.set_state(self._config, res, self._selected_pole_idx)
+            self._populate_metrics(res, rig)
+            self._refresh_sun_shade()
+            if self._dragger is not None:
+                self._dragger.set_data(self._config, res)
+            refresh_tensile_inspector_if_open()
+
+            if FreeCAD.GuiUp and FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.ActiveView:
+                FreeCADGui.ActiveDocument.ActiveView.viewIsometric()
+                FreeCADGui.ActiveDocument.ActiveView.fitAll()
+
+            warn_txt = f" | ⚠ {'; '.join(fit_info.warnings)}" if fit_info.warnings else ""
+            self.status_lbl.setText(f"{fit_info.summary}{warn_txt}")
+        except Exception as exc:
+            self.status_lbl.setText(f"Auto-Fit Terrain Error: {exc}")
 
     def _add_quick_obstacle(self, kind: str):
         n = len(self._config.obstacles) + 1
