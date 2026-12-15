@@ -250,6 +250,23 @@ class _CmdTensileLiveRigDragger:
         return True
 
 
+class _CmdTensilePresetGallery:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_StretchTent"),
+            "MenuText": "Tent Presets",
+            "ToolTip": "Browse all 30 Freeform Stretch Tent & Architectural Membrane presets (Modular, Inset Arches, V-Bridle 720 g/m², Octa-380, F-600/F-1000, Coupled Twin, Žižkov Multi-Pole, Hillside, Hypar, Conic, Dome)",
+        }
+
+    def Activated(self):
+        from .stretch_tent_ui import show_tent_preset_gallery
+
+        show_tent_preset_gallery(FreeCADGui.getMainWindow())
+
+    def IsActive(self):
+        return True
+
+
 class _CmdTensileInspector:
     def GetResources(self):
         return {
@@ -269,6 +286,7 @@ def register_tensile_commands() -> None:
     """Register all Tensile workbench GUI commands idempotently."""
     cmds = [
         ("Tensile_NewTent", _CmdTensileNewTent()),
+        ("Tensile_PresetGallery", _CmdTensilePresetGallery()),
         ("Tensile_StretchWorkspace", _CmdTensileStretchWorkspace()),
         ("Tensile_LiveRigDragger", _CmdTensileLiveRigDragger()),
         ("Tensile_FormFind", _CmdTensileFormFind()),

@@ -439,5 +439,86 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertEqual(cfg_rt.ground_anchor_overrides, {})
         self.assertEqual(cfg_rt.soldier_overrides, {})
 
+    def test_07_all_23_stretch_presets_and_signature_configs(self):
+        self.assertGreaterEqual(len(STRETCH_PRESETS), 23)
+        expected_ids = {
+            "modular_small_7_5x10",
+            "modular_medium_10_5x15",
+            "tentbook_12x15",
+            "classic_15x20",
+            "modular_large_15x21",
+            "inset_arches_12x15",
+            "inset_arches_15x20",
+            "vbridle_taut_15x20",
+            "unbridled_hanging_15x20",
+            "manta_110",
+            "octa_286",
+            "octa_380",
+            "grand_f450",
+            "f_600",
+            "f_1000",
+            "joined_twin_gutter",
+            "tentbook_12x30_coupled",
+            "zizkov_custom_venue_28x20",
+            "stage_canopy_15x20",
+            "enclosed_winter_12x15",
+            "asymmetric_rigged_15x20",
+            "hillside_courtyard_15x20",
+            "custom_multi_pole",
+        }
+        self.assertTrue(expected_ids.issubset(set(STRETCH_PRESETS.keys())))
+
+        for pid in STRETCH_PRESETS:
+            cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
+            self.assertEqual(cfg.preset_id, pid)
+            self.assertGreaterEqual(len(cfg.poles), 1, f"{pid} must have at least 1 internal pole")
+
+        # Verify signature properties of newly integrated showcase presets
+        cfg_inset = create_stretch_preset_config("inset_arches_12x15", apply_preset_defaults=True)
+        self.assertTrue(cfg_inset.catenary_boundary_rope)
+        self.assertAlmostEqual(cfg_inset.border_inset_pct, 8.5, places=1)
+        self.assertFalse(cfg_inset.use_window_v_bridles)
+        self.assertEqual(cfg_inset.rigging_style, "flying_canopy")
+
+        cfg_vb = create_stretch_preset_config("vbridle_taut_15x20", apply_preset_defaults=True)
+        self.assertTrue(cfg_vb.use_window_v_bridles)
+        self.assertAlmostEqual(cfg_vb.fabric_weight_g_m2, 720.0, places=1)
+
+        cfg_unb = create_stretch_preset_config("unbridled_hanging_15x20", apply_preset_defaults=True)
+        self.assertFalse(cfg_unb.use_window_v_bridles)
+        self.assertAlmostEqual(cfg_unb.fabric_weight_g_m2, 720.0, places=1)
+
+        cfg_ziz = create_stretch_preset_config("zizkov_custom_venue_28x20", apply_preset_defaults=True)
+        self.assertEqual(len(cfg_ziz.poles), 12)
+        self.assertEqual(sum(1 for p in cfg_ziz.poles if p.role == "king"), 4)
+        self.assertEqual(sum(1 for p in cfg_ziz.poles if p.role == "queen"), 8)
+        self.assertTrue(cfg_ziz.include_storm_belts)
+        self.assertEqual(cfg_ziz.include_groundsheet_deck, "timber_deck")
+
+        cfg_stage = create_stretch_preset_config("stage_canopy_15x20", apply_preset_defaults=True)
+        self.assertEqual(cfg_stage.rigging_style, "one_side_down")
+        self.assertIn("south_1", cfg_stage.perimeter_overrides)
+
+        cfg_win = create_stretch_preset_config("enclosed_winter_12x15", apply_preset_defaults=True)
+        self.assertEqual(cfg_win.rigging_style, "enclosed_sidewalls")
+        self.assertEqual(cfg_win.sidewall_style, "clear_pvc")
+
+        cfg_asym = create_stretch_preset_config("asymmetric_rigged_15x20", apply_preset_defaults=True)
+        self.assertIn("corner_sw", cfg_asym.perimeter_overrides)
+        self.assertIn("south_1", cfg_asym.ground_anchor_overrides)
+        self.assertGreaterEqual(len(cfg_asym.site_anchor_points), 2)
+
+        cfg_hill = create_stretch_preset_config("hillside_courtyard_15x20", apply_preset_defaults=True)
+        self.assertEqual(cfg_hill.terrain.mode, "sloped_hill")
+        self.assertEqual(len(cfg_hill.obstacles), 2)
+
+        # Solve signature site presets to confirm full 3D convergence
+        for sig_cfg in (cfg_ziz, cfg_asym, cfg_hill):
+            res = solve_stretch_form_finding(sig_cfg)
+            self.assertGreater(res.ff_result.surface_area_m2, 180.0)
+            self.assertGreater(res.peak_stretch_pct, 1.5)
+            self.assertLess(res.peak_stretch_pct, 32.0)
+
+
 
 

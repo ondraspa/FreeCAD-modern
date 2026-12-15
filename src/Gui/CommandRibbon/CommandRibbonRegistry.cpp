@@ -722,7 +722,9 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .title = "Tent & Rigging",
                 .commands = {
                     {"Tensile_NewTent", Large, "New Tent"},
+                    {"Tensile_PresetGallery", Large, "Tent Presets"},
                     {"Tensile_StretchWorkspace", Large, "Stretch Tent"},
+                    {"Tensile_LiveRigDragger", Large, "Live 3D Rig"},
                     {"Tensile_Inspector", Large, "Inspector"},
                     {"Tensile_BuildCAD", Large, "3D Steel"},
                     {"Tensile_RiggingBuilder", Large, "Rigging Sim"},

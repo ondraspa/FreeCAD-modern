@@ -28,6 +28,13 @@ from tensile_core.materials import (
     get_membrane_material,
 )
 from tensile_core.presets import PRESET_CATALOG, generate_from_custom_boundary, generate_preset
+from tensile_core.stretch_tent import (
+    STRETCH_PRESETS,
+    STRETCH_PRESET_CATEGORIES,
+    build_stretch_tent_scene,
+    create_stretch_preset_config,
+    solve_stretch_form_finding,
+)
 
 
 _INSPECTOR_DOCK: Optional["TensileInspectorDock"] = None
@@ -51,7 +58,7 @@ def _fit_view():
 
 
 class NewTentWizardDialog(QtWidgets.QDialog):
-    """Parametric wizard for creating any of the 5 tensile tent structure families."""
+    """Parametric wizard for creating all 5 architectural membrane families & all 23 Freeform stretch tents."""
 
     def __init__(self, parent=None):
         super().__init__(parent or FreeCADGui.getMainWindow())
@@ -75,8 +82,13 @@ class NewTentWizardDialog(QtWidgets.QDialog):
         form.setSpacing(7)
 
         self.preset_combo = QtWidgets.QComboBox()
+        self.preset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.preset_combo.setMinimumContentsLength(22)
         for key, title, family in PRESET_CATALOG:
             self.preset_combo.addItem(f"{title}  [{family}]", key)
+        for pid, pinfo in STRETCH_PRESETS.items():
+            cat_lbl = STRETCH_PRESET_CATEGORIES.get(str(pinfo.get("category", "modular")), "Stretch Tent")
+            self.preset_combo.addItem(f"{pinfo['name']}  [Stretch — {cat_lbl}]", f"stretch:{pid}")
         self.preset_combo.addItem("Custom Selected 3D Wire / Edges  [CAD Boundary]", "custom_boundary")
         self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
         form.addRow("Structure Type:", self.preset_combo)
@@ -242,6 +254,30 @@ class NewTentWizardDialog(QtWidgets.QDialog):
             self._select_combo_data(self.mat_combo, "ripstop_40d_silnylon")
             self._select_combo_data(self.cable_combo, "cable_dyneema_4")
             self._select_combo_data(self.pole_combo, "gfrp_pole_9_5")
+        elif isinstance(key, str) and key.startswith("stretch:"):
+            pid = key.split(":", 1)[1]
+            cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
+            self.span_x_spin.setValue(cfg.width_m)
+            self.span_y_spin.setValue(cfg.length_m)
+            self.high_z_spin.setValue(max((p.height_m for p in cfg.poles), default=5.0))
+            self.low_z_spin.setValue(cfg.eave_height_m)
+            self.count_spin.setValue(max(2, min(12, len(cfg.poles))))
+            self.prestress_spin.setValue(max(0.5, cfg.pre_stretch_pct * 0.15))
+            self._select_combo_data(self.mat_combo, cfg.fabric_id)
+
+    def build_stretch_config(self):
+        key = self.preset_combo.currentData()
+        if not (isinstance(key, str) and key.startswith("stretch:")):
+            return None
+        pid = key.split(":", 1)[1]
+        cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
+        cfg.width_m = float(self.span_x_spin.value())
+        cfg.length_m = float(self.span_y_spin.value())
+        cfg.eave_height_m = float(self.low_z_spin.value())
+        mat_id = self.mat_combo.currentData()
+        if isinstance(mat_id, str) and mat_id.startswith("stretch_"):
+            cfg.fabric_id = mat_id
+        return cfg
 
     def build_mesh(self):
         key = self.preset_combo.currentData()
@@ -431,8 +467,12 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         pf.setSpacing(6)
 
         self.preset_combo = QtWidgets.QComboBox()
+        self.preset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.preset_combo.setMinimumContentsLength(14)
         for key, title, _ in PRESET_CATALOG:
             self.preset_combo.addItem(title, key)
+        for pid, pinfo in STRETCH_PRESETS.items():
+            self.preset_combo.addItem(f"[Stretch] {pinfo['name']}", f"stretch:{pid}")
         pf.addRow("Preset:", self.preset_combo)
 
         self.mat_combo = QtWidgets.QComboBox()
@@ -452,8 +492,12 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         self.create_btn.clicked.connect(self.create_quick_preset)
         self.wizard_btn = QtWidgets.QPushButton("Wizard...")
         self.wizard_btn.clicked.connect(self.open_wizard)
+        self.gallery_btn = QtWidgets.QPushButton("Gallery (30)...")
+        self.gallery_btn.setToolTip("Browse all 30 categorized Freeform Stretch Tent & Architectural Membrane presets")
+        self.gallery_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_PresetGallery"))
         btn_row1.addWidget(self.create_btn)
         btn_row1.addWidget(self.wizard_btn)
+        btn_row1.addWidget(self.gallery_btn)
         pf.addRow(btn_row1)
         layout.addWidget(preset_box)
 
@@ -753,6 +797,14 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         dlg = NewTentWizardDialog(self)
         if dlg.exec() == QtWidgets.QDialog.Accepted:
             doc = _ensure_doc()
+            scfg = dlg.build_stretch_config()
+            if scfg is not None:
+                res = solve_stretch_form_finding(scfg)
+                self._last_ff = res.ff_result
+                build_stretch_tent_scene(doc, scfg, stretch_res=res)
+                self.refresh()
+                _fit_view()
+                return
             mesh = dlg.build_mesh()
             ff = solve_form_finding(mesh) if dlg.auto_ff_check.isChecked() else None
             self._last_ff = ff
@@ -763,6 +815,15 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
     def create_quick_preset(self):
         doc = _ensure_doc()
         key = self.preset_combo.currentData()
+        if isinstance(key, str) and key.startswith("stretch:"):
+            pid = key.split(":", 1)[1]
+            cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
+            res = solve_stretch_form_finding(cfg)
+            self._last_ff = res.ff_result
+            build_stretch_tent_scene(doc, cfg, stretch_res=res)
+            self.refresh()
+            _fit_view()
+            return
         mat_id = self.mat_combo.currentData()
         kwargs: Dict[str, Any] = {"material_id": mat_id, "prestress_kn_m": self.prestress_spin.value()}
         if key == "bending_active_tent":

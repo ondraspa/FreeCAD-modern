@@ -15,9 +15,15 @@ import FreeCAD
 import FreeCADGui
 from PySide import QtCore, QtGui, QtWidgets
 
-from tensile_core.cad_builder import get_active_tensile_study, set_calculation_mesh_visibility
+from tensile_core.cad_builder import (
+    create_or_update_tensile_study,
+    get_active_tensile_study,
+    set_calculation_mesh_visibility,
+)
+from tensile_core.form_finding import solve_form_finding
 from tensile_core.freeform_rigging_catalog import FREEFORM_POLE_SOCK_COLORS
 from tensile_core.materials import get_membrane_material
+from tensile_core.presets import PRESET_CATALOG, generate_preset
 from tensile_core.stretch_physics import (
     SITE_TERRAIN_MODES,
     SiteObstacleSpec,
@@ -39,6 +45,7 @@ from tensile_core.stretch_tent import (
     STRETCH_GUY_SYSTEMS,
     STRETCH_POLE_SYSTEMS,
     STRETCH_PRESETS,
+    STRETCH_PRESET_CATEGORIES,
     STRETCH_RIGGING_STYLES,
     StretchFormFindingResult,
     StretchPoleSpec,
@@ -769,18 +776,20 @@ class StretchPlanCanvas(QtWidgets.QWidget):
 _ACTIVE_STRETCH_WORKSPACE: Optional["StretchTentWorkspaceDialog"] = None
 
 
-def show_stretch_tent_workspace(parent=None) -> "StretchTentWorkspaceDialog":
+def show_stretch_tent_workspace(parent=None, preset_id: Optional[str] = None) -> "StretchTentWorkspaceDialog":
     """Open or raise the non-modal Stretch Tent Design Workspace alongside the 3D viewport."""
     global _ACTIVE_STRETCH_WORKSPACE
     if _ACTIVE_STRETCH_WORKSPACE is not None:
         try:
+            if preset_id:
+                _ACTIVE_STRETCH_WORKSPACE.load_preset(preset_id)
             _ACTIVE_STRETCH_WORKSPACE.show()
             _ACTIVE_STRETCH_WORKSPACE.raise_()
             _ACTIVE_STRETCH_WORKSPACE.activateWindow()
             return _ACTIVE_STRETCH_WORKSPACE
         except RuntimeError:
             _ACTIVE_STRETCH_WORKSPACE = None
-    dlg = StretchTentWorkspaceDialog(parent or FreeCADGui.getMainWindow())
+    dlg = StretchTentWorkspaceDialog(parent or FreeCADGui.getMainWindow(), initial_preset_id=preset_id)
     _ACTIVE_STRETCH_WORKSPACE = dlg
     dlg.show()
     dlg.raise_()
@@ -790,7 +799,7 @@ def show_stretch_tent_workspace(parent=None) -> "StretchTentWorkspaceDialog":
 class StretchTentWorkspaceDialog(QtWidgets.QDialog):
     """Integrated Freeform Stretch Tent Design Studio inside Mod/Tensile."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, initial_preset_id: Optional[str] = None):
         super().__init__(parent or FreeCADGui.getMainWindow())
         self.setObjectName("TensileStretchWorkspaceDialog")
         self.setWindowTitle("Freeform Stretch Tent Design Workspace")
@@ -802,7 +811,12 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         self._doc = FreeCAD.ActiveDocument or FreeCAD.newDocument("StretchTentProject")
         self._study = get_active_tensile_study(self._doc)
+        self._initial_preset_id = initial_preset_id
         self._config = self._load_initial_config()
+        self._preset_owned_site = bool(
+            STRETCH_PRESETS.get(self._config.preset_id, {}).get("default_terrain")
+            or STRETCH_PRESETS.get(self._config.preset_id, {}).get("default_obstacles")
+        )
         self._last_res: Optional[StretchFormFindingResult] = None
         self._last_rig = None
         self._warm_nodes = None
@@ -835,12 +849,23 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self.toggle_3d_dragger(True)
 
     def _load_initial_config(self) -> StretchTentConfig:
+        if getattr(self, "_initial_preset_id", None):
+            return create_stretch_preset_config(self._initial_preset_id, apply_preset_defaults=True)
         if self._study is not None and getattr(self._study, "StretchConfigJSON", ""):
             try:
                 return StretchTentConfig.from_dict(json.loads(self._study.StretchConfigJSON))
             except Exception:
                 pass
-        return create_stretch_preset_config("classic_15x20", rigging_style="corners_down")
+        return create_stretch_preset_config("classic_15x20", apply_preset_defaults=True)
+
+    def load_preset(self, preset_id: str) -> None:
+        """Load any Freeform Stretch Tent preset by ID and refresh 3D view & 2D plan."""
+        idx = self.preset_combo.findData(preset_id)
+        if idx >= 0:
+            self._updating = True
+            self.preset_combo.setCurrentIndex(idx)
+            self._updating = False
+        self._apply_preset_selection(preset_id)
 
     def _build_ui(self):
         root = QtWidgets.QVBoxLayout(self)
@@ -959,13 +984,20 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         f1 = QtWidgets.QFormLayout(t1)
         f1.setVerticalSpacing(6)
 
+        model_row = QtWidgets.QHBoxLayout()
+        model_row.setSpacing(4)
         self.preset_combo = QtWidgets.QComboBox()
         self.preset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.preset_combo.setMinimumContentsLength(14)
+        self.preset_combo.setMinimumContentsLength(12)
         for pid, pinfo in STRETCH_PRESETS.items():
             self.preset_combo.addItem(pinfo["name"], pid)
         self.preset_combo.currentIndexChanged.connect(self._on_preset_changed)
-        f1.addRow("Model:", self.preset_combo)
+        self.btn_preset_gallery = QtWidgets.QPushButton("Gallery...")
+        self.btn_preset_gallery.setToolTip("Open the categorized 30-Preset Tent & Stretch Membrane Gallery")
+        self.btn_preset_gallery.clicked.connect(self._open_preset_gallery)
+        model_row.addWidget(self.preset_combo, 1)
+        model_row.addWidget(self.btn_preset_gallery)
+        f1.addRow("Model:", model_row)
 
         dim_row = QtWidgets.QHBoxLayout()
         self.w_spin = QtWidgets.QDoubleSpinBox()
@@ -1675,23 +1707,28 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         if self._updating:
             return
         pid = str(self.preset_combo.currentData())
+        self._apply_preset_selection(pid)
+
+    def _apply_preset_selection(self, pid: str) -> None:
         old_terrain = self._config.terrain
         old_obs = list(self._config.obstacles)
+        spec = STRETCH_PRESETS.get(pid, STRETCH_PRESETS["modular_medium_10_5x15"])
+        preset_has_site = bool(spec.get("default_terrain") or spec.get("default_obstacles"))
         self._config = create_stretch_preset_config(
             preset_id=pid,
-            rigging_style=str(self.style_combo.currentData() or "corners_down"),
-            pole_system=str(self.pole_sys_combo.currentData() or "alu_6005_t6"),
-            anchor_system=str(self.anchor_sys_combo.currentData() or "rebar_pegs_y25"),
-            fabric_id=str(self.fabric_combo.currentData() or "stretch_v3_720"),
-            fabric_color=str(self.color_combo.currentData() or "chino_sand"),
+            apply_preset_defaults=True,
         )
-        self._config.terrain = old_terrain
-        self._config.obstacles = old_obs
+        if not preset_has_site and not self._preset_owned_site:
+            self._config.terrain = old_terrain
+            self._config.obstacles = old_obs
+        self._preset_owned_site = preset_has_site
         self._warm_nodes = None
-        reset_stretch_rigging_overrides(self._config)
         self._selected_pole_idx = 0
         self._sync_ui_from_config()
         self._solve_and_update_3d(fit_view=True)
+
+    def _open_preset_gallery(self):
+        show_tent_preset_gallery(self)
 
     def _on_rigging_style_changed(self):
         if self._updating:
@@ -1713,6 +1750,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
     def _on_terrain_mode_changed(self):
         if self._updating:
             return
+        self._preset_owned_site = False
         tmode = str(self.terrain_mode_combo.currentData() or "flat")
         self._updating = True
         if tmode == "sloped_hill" and abs(self.slope_x_spin.value()) < 0.5 and abs(self.slope_y_spin.value()) < 0.5:
@@ -2424,5 +2462,291 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
     def reject(self):
         self._cleanup_live_session()
         super().reject()
+
+
+# ---------------------------------------------------------------------------
+# Categorized 30-Preset Tent & Stretch Membrane Gallery Dialog
+# ---------------------------------------------------------------------------
+
+class TentPresetGalleryDialog(QtWidgets.QDialog):
+    """Filterable gallery of all 23 Freeform Stretch Tent presets + 7 Architectural/Camping Membranes."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent or FreeCADGui.getMainWindow())
+        self._parent_ws = parent if isinstance(parent, StretchTentWorkspaceDialog) else None
+        self.setObjectName("TentPresetGalleryDialog")
+        self.setWindowTitle("Tensile & Freeform Stretch Tent Preset Gallery (30 Presets)")
+        self.setMinimumSize(760, 520)
+        self.resize(820, 560)
+        self._entries: List[dict] = self._collect_entries()
+        self._build_ui()
+        self._populate_list()
+
+    @staticmethod
+    def _collect_entries() -> List[dict]:
+        entries: List[dict] = []
+        for pid, pinfo in STRETCH_PRESETS.items():
+            cat_id = str(pinfo.get("category", "modular"))
+            entries.append(
+                {
+                    "kind": "stretch",
+                    "id": pid,
+                    "title": str(pinfo["name"]),
+                    "category": cat_id,
+                    "category_label": STRETCH_PRESET_CATEGORIES.get(cat_id, "Stretch Tent"),
+                    "spec": pinfo,
+                }
+            )
+        for key, title, family in PRESET_CATALOG:
+            entries.append(
+                {
+                    "kind": "arch",
+                    "id": key,
+                    "title": f"{title} [{family}]",
+                    "category": "arch",
+                    "category_label": f"Architectural / Camping Membrane — {family}",
+                    "family": family,
+                }
+            )
+        return entries
+
+    def _build_ui(self):
+        root = QtWidgets.QVBoxLayout(self)
+        root.setSpacing(8)
+        root.setContentsMargins(12, 10, 12, 10)
+
+        hdr = QtWidgets.QLabel(
+            "<b>Complete Freeform Stretch Tent &amp; Tensile Membrane Preset Gallery</b><br>"
+            "<span style='color:#94a3b8'>One-click load Modular sizes, EN 13782 Tentbooks, Border Inset Arches, "
+            "720 g/m² V-Bridles, Octa-380 / F-600 / F-1000 Festival tents, Žižkov Multi-Pole, Hillside &amp; Architectural Membranes.</span>"
+        )
+        hdr.setWordWrap(True)
+        root.addWidget(hdr)
+
+        filt_row = QtWidgets.QHBoxLayout()
+        filt_row.setSpacing(6)
+        self.category_combo = QtWidgets.QComboBox()
+        total_cnt = len(self._entries)
+        self.category_combo.addItem(f"All Tents & Membranes ({total_cnt})", "all")
+        for cid, clbl in STRETCH_PRESET_CATEGORIES.items():
+            cnt = sum(1 for e in self._entries if e["category"] == cid)
+            self.category_combo.addItem(f"{clbl} ({cnt})", cid)
+        arch_cnt = sum(1 for e in self._entries if e["category"] == "arch")
+        self.category_combo.addItem(f"Architectural & Camping Membranes ({arch_cnt})", "arch")
+        self.category_combo.currentIndexChanged.connect(self._populate_list)
+
+        self.search_edit = QtWidgets.QLineEdit()
+        self.search_edit.setPlaceholderText("Filter presets (e.g. inset, 720, octa, f-600, twin, hillside, hypar)...")
+        self.search_edit.textChanged.connect(self._populate_list)
+
+        filt_row.addWidget(QtWidgets.QLabel("Category:"))
+        filt_row.addWidget(self.category_combo, 1)
+        filt_row.addWidget(self.search_edit, 1)
+        root.addLayout(filt_row)
+
+        split = QtWidgets.QHBoxLayout()
+        split.setSpacing(10)
+
+        self.preset_list = QtWidgets.QListWidget()
+        self.preset_list.setAlternatingRowColors(True)
+        self.preset_list.currentItemChanged.connect(self._on_item_changed)
+        self.preset_list.itemDoubleClicked.connect(self._on_double_click)
+        split.addWidget(self.preset_list, 5)
+
+        right_col = QtWidgets.QVBoxLayout()
+        right_col.setSpacing(8)
+        self.detail_lbl = QtWidgets.QLabel()
+        self.detail_lbl.setWordWrap(True)
+        self.detail_lbl.setAlignment(QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft)
+        self.detail_lbl.setStyleSheet(
+            "background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;"
+        )
+        self.detail_lbl.setMinimumWidth(290)
+        right_col.addWidget(self.detail_lbl, 1)
+
+        self.btn_build = QtWidgets.QPushButton("Build 3D Tent in Document")
+        self.btn_build.setMinimumHeight(34)
+        self.btn_build.setStyleSheet("font-weight:bold;")
+        self.btn_build.clicked.connect(self._on_build_clicked)
+
+        self.btn_studio = QtWidgets.QPushButton("Open in Stretch Studio + 3D Drag")
+        self.btn_studio.setMinimumHeight(36)
+        self.btn_studio.setStyleSheet("background:#0284c7;color:#ffffff;font-weight:bold;border-radius:5px;")
+        self.btn_studio.clicked.connect(self._on_open_studio_clicked)
+
+        btn_close = QtWidgets.QPushButton("Close")
+        btn_close.clicked.connect(self.reject)
+
+        right_col.addWidget(self.btn_build)
+        right_col.addWidget(self.btn_studio)
+        right_col.addWidget(btn_close)
+        split.addLayout(right_col, 4)
+
+        root.addLayout(split, 1)
+        self.status_lbl = QtWidgets.QLabel("")
+        root.addWidget(self.status_lbl)
+
+    def _populate_list(self):
+        cat = str(self.category_combo.currentData() or "all")
+        q = self.search_edit.text().strip().lower()
+        self.preset_list.clear()
+        for ent in self._entries:
+            if cat != "all" and ent["category"] != cat:
+                continue
+            if q:
+                hay = f"{ent['id']} {ent['title']} {ent['category_label']} {ent.get('spec', {}).get('description', '')}".lower()
+                if q not in hay:
+                    continue
+            prefix = "[Stretch]" if ent["kind"] == "stretch" else "[Membrane]"
+            it = QtWidgets.QListWidgetItem(f"{prefix}  {ent['title']}")
+            it.setData(QtCore.Qt.UserRole, ent)
+            self.preset_list.addItem(it)
+        if self.preset_list.count() > 0:
+            self.preset_list.setCurrentRow(0)
+        else:
+            self.detail_lbl.setText("<b>No matching presets.</b>")
+            self.btn_build.setEnabled(False)
+            self.btn_studio.setEnabled(False)
+
+    def _current_entry(self) -> Optional[dict]:
+        it = self.preset_list.currentItem()
+        if it is None:
+            return None
+        return it.data(QtCore.Qt.UserRole)
+
+    def _on_item_changed(self, current, _previous):
+        ent = current.data(QtCore.Qt.UserRole) if current is not None else None
+        if not ent:
+            return
+        self.btn_build.setEnabled(True)
+        if ent["kind"] == "stretch":
+            pid = ent["id"]
+            cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
+            spec = ent["spec"]
+            area = cfg.width_m * cfg.length_m
+            n_k = sum(1 for p in cfg.poles if p.role == "king")
+            n_q = sum(1 for p in cfg.poles if p.role == "queen")
+            edge_desc = (
+                f"Scalloped Inset Arches ({cfg.border_inset_pct:.1f}%) + Ø12 mm Border Rope ({cfg.border_rope_tension_kn:.1f} kN)"
+                if cfg.catenary_boundary_rope
+                else (
+                    "3-Leg Window V-Bridles [4FS00020] (Anti-Sag Borders)"
+                    if cfg.use_window_v_bridles
+                    else "Unbridled Eaves (Natural 720 g/m² Border Hang Reference)"
+                )
+            )
+            extras = []
+            if cfg.include_storm_belts:
+                extras.append("6000 daN Storm Belts")
+            if cfg.joined_units > 1:
+                extras.append(f"{cfg.joined_units} Joined Units + Waterproof Gutter")
+            if cfg.include_groundsheet_deck != "none":
+                extras.append(cfg.include_groundsheet_deck.replace("_", " ").title())
+            if cfg.perimeter_overrides or cfg.ground_anchor_overrides:
+                extras.append(f"Pre-Rigged Overrides ({len(cfg.perimeter_overrides)} poles, {len(cfg.ground_anchor_overrides)} pegs)")
+            if cfg.terrain and cfg.terrain.mode != "flat":
+                extras.append(f"Terrain: {cfg.terrain.mode} ({cfg.terrain.slope_x_pct:+.1f}% X)")
+            if cfg.obstacles:
+                extras.append(f"{len(cfg.obstacles)} Site Obstacles")
+            style_lbl = STRETCH_RIGGING_STYLES.get(cfg.rigging_style, (cfg.rigging_style, {}))[0]
+            self.detail_lbl.setText(
+                f"<h3 style='margin:0 0 6px 0;color:#38bdf8'>{ent['title']}</h3>"
+                f"<div style='color:#94a3b8;margin-bottom:8px'>{ent['category_label']}</div>"
+                f"<b>ID:</b> <code>{pid}</code><br>"
+                f"<b>Footprint:</b> {cfg.width_m:.1f} m × {cfg.length_m:.1f} m (~{area:.0f} m²) | Eave {cfg.eave_height_m:.2f} m<br>"
+                f"<b>Center Poles:</b> {n_k} King + {n_q} Queen ({len(cfg.poles)} internal)<br>"
+                f"<b>Rigging Style:</b> {style_lbl}<br>"
+                f"<b>Edge System:</b> {edge_desc}<br>"
+                f"<b>Fabric Weight:</b> {float(cfg.fabric_weight_g_m2) or 720.0:.0f} g/m² ({cfg.fabric_id})<br>"
+                + (f"<b>Included Kit:</b> {', '.join(extras)}<br>" if extras else "")
+                + f"<hr style='border-color:#334155'>"
+                + f"<span>{spec.get('description', '')}</span>"
+            )
+            self.btn_studio.setEnabled(True)
+            self.btn_studio.setToolTip("Open this preset inside Freeform Stretch Tent Studio with interactive 2D/3D rigging drag")
+        else:
+            key = ent["id"]
+            self.detail_lbl.setText(
+                f"<h3 style='margin:0 0 6px 0;color:#a78bfa'>{ent['title']}</h3>"
+                f"<div style='color:#94a3b8;margin-bottom:8px'>{ent['category_label']}</div>"
+                f"<b>ID:</b> <code>{key}</code><br>"
+                f"<b>Solver:</b> Hybrid Force Density Method (FDM) + Nonlinear Dynamic Relaxation (DR)<br>"
+                f"<b>Surface:</b> Parametric Smooth C2 NURBS + Hidden FEA Mesh<br>"
+                f"<b>Downstream:</b> CalculiX *NLGEOM FEA, Wind CFD &amp; Geodesic CNC Cutting Patterns<hr style='border-color:#334155'>"
+                f"Click <b>Build 3D Tent in Document</b> to solve and create this parametric architectural membrane study."
+            )
+            self.btn_studio.setEnabled(False)
+            self.btn_studio.setToolTip(
+                "Stretch Studio & Live 3D Rig Dragger target Freeform Stretch Tent presets; use 'Build 3D Tent in Document' for rigid architectural membranes."
+            )
+
+    def _on_double_click(self, _item):
+        ent = self._current_entry()
+        if ent is None:
+            return
+        if ent["kind"] == "stretch":
+            self._on_open_studio_clicked()
+        else:
+            self._on_build_clicked()
+
+    def _on_build_clicked(self):
+        ent = self._current_entry()
+        if ent is None:
+            return
+        doc = FreeCAD.ActiveDocument or FreeCAD.newDocument("TensileProject")
+        if ent["kind"] == "stretch":
+            pid = ent["id"]
+            if self._parent_ws is not None:
+                self._parent_ws.load_preset(pid)
+                self.status_lbl.setText(f"Loaded '{ent['title']}' into active Stretch Studio.")
+                self.accept()
+                return
+            cfg = create_stretch_preset_config(pid, apply_preset_defaults=True)
+            res = solve_stretch_form_finding(cfg)
+            build_stretch_tent_scene(doc, cfg, stretch_res=res, study_name="TensileStudy")
+            self.status_lbl.setText(f"Built 3D Stretch Tent '{ent['title']}' in {doc.Name}.")
+        else:
+            mesh = generate_preset(ent["id"])
+            ff = solve_form_finding(mesh)
+            create_or_update_tensile_study(doc, ff.mesh, ff_result=ff)
+            self.status_lbl.setText(f"Built 3D Membrane Tent '{ent['title']}' in {doc.Name}.")
+            try:
+                from .ui_panels import show_tensile_inspector
+
+                dock = show_tensile_inspector(False)
+                if dock is not None:
+                    dock.refresh()
+            except Exception:
+                pass
+        try:
+            view = FreeCADGui.ActiveDocument.ActiveView
+            if view:
+                view.viewIsometric()
+                view.fitAll()
+        except Exception:
+            pass
+        self.accept()
+
+    def _on_open_studio_clicked(self):
+        ent = self._current_entry()
+        if ent is None or ent["kind"] != "stretch":
+            return
+        pid = ent["id"]
+        if self._parent_ws is not None:
+            self._parent_ws.load_preset(pid)
+            self.accept()
+            return
+        self.accept()
+        ws = show_stretch_tent_workspace(FreeCADGui.getMainWindow(), preset_id=pid)
+        if ws is not None and FreeCAD.GuiUp and hasattr(ws, "toggle_3d_dragger"):
+            ws.toggle_3d_dragger(True)
+
+
+def show_tent_preset_gallery(parent=None) -> TentPresetGalleryDialog:
+    """Open the categorized 30-Preset Tent & Stretch Membrane Gallery dialog."""
+    dlg = TentPresetGalleryDialog(parent or FreeCADGui.getMainWindow())
+    dlg.exec()
+    return dlg
+
 
 
