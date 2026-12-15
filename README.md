@@ -471,6 +471,20 @@ flowchart LR
       Each bay between outer poles sweeps gracefully upward into a taut architectural arch (+353 mm rise at 9% inset / 3.0 kN rope) traced by the visible braided &Oslash;12 mm internal border rope and stainless apex exit cleats&mdash;tightening the internal rope pulls the 720 g/m&sup2; border razor-taut (15 mm sag) and transfers real chord tension into the outer guy anchors.
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_live_rigging_dragger_workspace.png" width="100%" alt="Non-modal Stretch Tent Studio alongside the 3D viewport showing interactive 2D/3D pole height handles, perimeter patch relocation, shared ground-anchor snap ring, and Live Solver controls">
+      <br><br>
+      <strong>Interactive 2D &amp; 3D Rigging Dragging &amp; Shared-Anchor Snapping</strong><br>
+      Open the non-modal <strong>Stretch Tent Workspace</strong> alongside the 3D viewport and directly drag any rigging part: lengthen or shorten internal King/Queen poles, pull low corners up into raised corner poles (<code>corner_sw</code>), slide outer perimeter poles between 500 mm webbing patches, tilt pole feet to adjust rake, or drag guy-line anchors across terrain with automatic 0.45 m magnetic snapping onto shared ground pegs or site bollards.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/tensile_live_rigging_handles_3d.png" width="100%" alt="3D viewport close-up of color-coded rigging drag handles (blue/amber height cones, teal webbing patch cubes, orange rake spheres, emerald ground pegs with cyan snap ring) and floating live DR HUD callout">
+      <br><br>
+      <strong>Warm-Started Real-Time Live Shape Solver &amp; 3D Viewport HUD</strong><br>
+      Dragging any 2D plan element or Coin3D viewport handle triggers a warm-started 28-iteration knitted Dynamic Relaxation pass (~65 ms) with &lt;1 ms shaded canopy and hardware preview updates plus a floating live HUD readout, before committing the full 340-iteration Smooth NURBS canopy and OCCT hardware assembly into a single undo transaction on release.
+    </td>
+  </tr>
 </table>
 
 ---

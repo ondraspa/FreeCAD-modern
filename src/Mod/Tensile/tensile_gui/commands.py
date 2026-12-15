@@ -223,10 +223,28 @@ class _CmdTensileStretchWorkspace:
         }
 
     def Activated(self):
-        from .stretch_tent_ui import StretchTentWorkspaceDialog
+        from .stretch_tent_ui import show_stretch_tent_workspace
 
-        dlg = StretchTentWorkspaceDialog(FreeCADGui.getMainWindow())
-        dlg.exec()
+        show_stretch_tent_workspace(FreeCADGui.getMainWindow())
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileLiveRigDragger:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_StretchTent"),
+            "MenuText": "Live 3D Rig Dragger",
+            "ToolTip": "Activate interactive 3D rigging drag handles and live shape solver (resize poles, slide perimeter patches, snap ground anchors)",
+        }
+
+    def Activated(self):
+        from .stretch_tent_ui import show_stretch_tent_workspace
+
+        dlg = show_stretch_tent_workspace(FreeCADGui.getMainWindow())
+        if hasattr(dlg, "toggle_3d_dragger"):
+            dlg.toggle_3d_dragger(True)
 
     def IsActive(self):
         return True
@@ -252,6 +270,7 @@ def register_tensile_commands() -> None:
     cmds = [
         ("Tensile_NewTent", _CmdTensileNewTent()),
         ("Tensile_StretchWorkspace", _CmdTensileStretchWorkspace()),
+        ("Tensile_LiveRigDragger", _CmdTensileLiveRigDragger()),
         ("Tensile_FormFind", _CmdTensileFormFind()),
         ("Tensile_BuildCAD", _CmdTensileBuildCAD()),
         ("Tensile_CurvatureMap", _CmdTensileCurvatureMap()),

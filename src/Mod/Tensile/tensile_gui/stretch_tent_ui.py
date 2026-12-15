@@ -47,10 +47,17 @@ from tensile_core.stretch_tent import (
     build_stretch_tent_scene,
     create_stretch_preset_config,
     generate_center_pole_grid,
+    move_stretch_ground_anchor,
+    move_stretch_internal_pole,
+    move_stretch_outer_pole_to_patch,
+    reset_stretch_rigging_overrides,
+    set_stretch_pole_height,
     solve_stretch_form_finding,
 )
 from tensile_core.stretch_tentbook import generate_en13782_tentbook
 from tensile_core.tensile_fea import run_tensile_fea_for_study
+
+from .stretch_live_dragger import RigHandle3D, StretchLiveRiggingDragger
 
 
 def _ws_qss() -> str:
@@ -74,23 +81,38 @@ def _ws_qss() -> str:
 # ---------------------------------------------------------------------------
 
 class StretchPlanCanvas(QtWidgets.QWidget):
-    """Interactive 2D top-down stretch tent plan showing footprint, guy plot, V-pegs, drag-to-move & unlimited center poles."""
+    """Interactive 2D top-down stretch tent plan supporting dragging of ALL rigging parts & live solver feedback."""
 
     poleSelected = QtCore.Signal(int)
     poleAdded = QtCore.Signal(float, float, str)
     poleMoved = QtCore.Signal(int, float, float)
+    riggingDraggedLive = QtCore.Signal(str)
+    riggingDragCommitted = QtCore.Signal(str)
+    riggingItemSelected = QtCore.Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(270, 240)
+        self.setMouseTracking(True)
         self._config: Optional[StretchTentConfig] = None
         self._result: Optional[StretchFormFindingResult] = None
         self._shade_snapshot: Optional[ShadeSnapshot] = None
         self._selected_idx: int = 0
+        self._selected_kind: str = "center_pole"
+        self._selected_id: str = ""
         self._add_mode: bool = False
         self._add_role: str = "king"
         self._dragging_idx: int = -1
+        self._drag_kind: str = ""
+        self._drag_target_id: str = ""
+        self._drag_extra: str = ""
+        self._drag_height_mode: bool = False
+        self._drag_start_px: Optional[QtCore.QPointF] = None
+        self._drag_start_h: float = 0.0
         self._drag_moved: bool = False
+        self._active_patch_side: str = ""
+        self._snap_xy: Optional[tuple] = None
+        self._hud_msg: str = ""
         self.setCursor(QtCore.Qt.PointingHandCursor)
 
     def set_state(
@@ -133,6 +155,81 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         sc, cx, cy = self._transform_params()
         return (pt.x() - cx) / sc, (cy - pt.y()) / sc
 
+    def _station_height_m(self, st_id: str) -> float:
+        if self._config is not None:
+            ov = (self._config.perimeter_overrides or {}).get(st_id)
+            if ov is not None and "height_m" in ov:
+                return float(ov["height_m"])
+        if self._result is not None and self._result.mesh is not None:
+            for sd in (self._result.mesh.params or {}).get("side_poles", []):
+                if (sd.get("station_id") or sd.get("pole_id")) == st_id:
+                    return float(sd.get("height_m", self._config.eave_height_m if self._config else 2.5))
+        return 0.35
+
+    def _hit_test_rigging(self, pos: QtCore.QPointF) -> tuple:
+        """Return (kind, idx, target_id, extra, current_h_m) or ('', -1, '', '', 0.0)."""
+        if self._config is None:
+            return "", -1, "", "", 0.0
+
+        best_i = -1
+        best_d = 14.0
+        for i, p in enumerate(self._config.poles):
+            pp = self._world_to_px(p.x_m, p.y_m)
+            d = math.hypot(pp.x() - pos.x(), pp.y() - pos.y())
+            if d < best_d:
+                best_d = d
+                best_i = i
+        if best_i >= 0:
+            p = self._config.poles[best_i]
+            return "center_pole", best_i, p.pole_id, p.role, float(p.height_m)
+
+        if self._result is not None:
+            sols = list(getattr(self._result, "soldier_poles", None) or [])
+            best_s = None
+            best_ds = 12.0
+            for sp in sols:
+                ps = self._world_to_px(sp.x_m, sp.y_m)
+                d = math.hypot(ps.x() - pos.x(), ps.y() - pos.y())
+                if d < best_ds:
+                    best_ds = d
+                    best_s = sp
+            if best_s is not None:
+                return "soldier_pole", -1, best_s.pole_id, best_s.edge_side, float(best_s.height_m)
+
+            # Outer perimeter poles & hem stations
+            seen_st = set()
+            best_st = ("", "", 0.0)
+            best_dst = 12.0
+            for ac in self._result.anchor_checks:
+                st_id = str(getattr(ac, "station_id", "") or "")
+                if not st_id or st_id in seen_st or ac.side == "coupled_seam":
+                    continue
+                seen_st.add(st_id)
+                pt = self._world_to_px(ac.top_xyz_m[0], ac.top_xyz_m[1])
+                d = math.hypot(pt.x() - pos.x(), pt.y() - pos.y())
+                if d < best_dst:
+                    best_dst = d
+                    best_st = (st_id, ac.side, self._station_height_m(st_id))
+            if best_st[0]:
+                return "outer_pole", -1, best_st[0], best_st[1], best_st[2]
+
+            # Ground anchors (pegs / V-peg forks / 4-peg corner plates)
+            best_ac = None
+            best_dg = 11.0
+            for ac in self._result.anchor_checks:
+                okey = str(getattr(ac, "override_key", "") or "")
+                if not okey:
+                    continue
+                pg = self._world_to_px(ac.ground_xyz_m[0], ac.ground_xyz_m[1])
+                d = math.hypot(pg.x() - pos.x(), pg.y() - pos.y())
+                if d < best_dg:
+                    best_dg = d
+                    best_ac = ac
+            if best_ac is not None:
+                return "ground_anchor", -1, str(best_ac.override_key), best_ac.anchor_id, float(best_ac.pullout_kgf)
+
+        return "", -1, "", "", 0.0
+
     def mousePressEvent(self, event):
         if self._config is None or event.button() != QtCore.Qt.LeftButton:
             return
@@ -144,44 +241,120 @@ class StretchPlanCanvas(QtWidgets.QWidget):
             self.poleAdded.emit(round(wx, 2), round(wy, 2), self._add_role)
             return
 
-        # Hit-test internal poles (click to select or drag to reposition!)
-        best_i = -1
-        best_d = 18.0
-        for i, p in enumerate(self._config.poles):
-            pp = self._world_to_px(p.x_m, p.y_m)
-            d = math.hypot(pp.x() - pos.x(), pp.y() - pos.y())
-            if d < best_d:
-                best_d = d
-                best_i = i
-        if best_i >= 0:
-            self._selected_idx = best_i
-            self._dragging_idx = best_i
-            self._drag_moved = False
-            self.poleSelected.emit(best_i)
-            self.update()
+        kind, idx, tid, extra, cur_h = self._hit_test_rigging(pos)
+        if not kind:
+            return
+        self._drag_kind = kind
+        self._dragging_idx = idx
+        self._drag_target_id = tid
+        self._drag_extra = extra
+        self._drag_start_h = cur_h
+        self._drag_start_px = pos
+        self._drag_height_mode = bool(event.modifiers() & QtCore.Qt.ShiftModifier) and kind != "ground_anchor"
+        self._drag_moved = False
+        self._selected_kind = kind
+        self._selected_id = tid
+        self._active_patch_side = extra if (kind == "outer_pole" and not self._drag_height_mode) else ""
+        self._snap_xy = None
+        if kind == "center_pole" and idx >= 0:
+            self._selected_idx = idx
+            self.poleSelected.emit(idx)
+        self.riggingItemSelected.emit(kind, tid)
+        self.update()
 
     def mouseMoveEvent(self, event):
-        if self._config is None or self._dragging_idx < 0 or self._dragging_idx >= len(self._config.poles):
-            return
         pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
+        if self._config is None or not self._drag_kind:
+            kind, _idx, tid, _ex, cur_h = self._hit_test_rigging(pos)
+            if kind:
+                self.setCursor(QtCore.Qt.SizeAllCursor)
+                if kind in ("center_pole", "soldier_pole", "outer_pole"):
+                    self.setToolTip(f"{tid} (H={cur_h:.2f}m) — Drag to move/slide, Shift+Drag or Wheel for height")
+                else:
+                    self.setToolTip(f"Anchor {tid} — Drag to relocate or snap within 0.45 m to peer peg")
+            else:
+                self.setCursor(QtCore.Qt.CrossCursor if self._add_mode else QtCore.Qt.PointingHandCursor)
+            return
+
+        if self._drag_height_mode and self._drag_start_px is not None:
+            dy_px = pos.y() - self._drag_start_px.y()
+            new_h = self._drag_start_h - dy_px * 0.025
+            applied_h = set_stretch_pole_height(self._config, self._drag_target_id, new_h, res=self._result)
+            self._drag_moved = True
+            self._hud_msg = f"{self._drag_target_id} H: {applied_h:.2f} m"
+            self.riggingDraggedLive.emit(self._hud_msg)
+            self.update()
+            return
+
         wx, wy = self._px_to_world(pos)
-        wx = max(-0.44 * self._config.width_m, min(0.44 * self._config.width_m, wx))
-        wy = max(-0.44 * self._config.length_m, min(0.44 * self._config.length_m, wy))
-        p = self._config.poles[self._dragging_idx]
-        p.x_m = round(wx, 2)
-        p.y_m = round(wy, 2)
-        self._drag_moved = True
+        if self._drag_kind == "center_pole" and 0 <= self._dragging_idx < len(self._config.poles):
+            cx, cy = move_stretch_internal_pole(self._config, self._drag_target_id, wx, wy)
+            self._drag_moved = True
+            self._hud_msg = f"{self._drag_target_id} @ ({cx:.2f}, {cy:.2f}) m"
+        elif self._drag_kind == "soldier_pole":
+            cx, cy = move_stretch_internal_pole(self._config, self._drag_target_id, wx, wy)
+            self._drag_moved = True
+            self._hud_msg = f"{self._drag_target_id} Soldier @ ({cx:.2f}, {cy:.2f}) m"
+        elif self._drag_kind == "outer_pole":
+            u_val, patch_lbl = move_stretch_outer_pole_to_patch(
+                self._config, self._drag_target_id, (wx, wy), res=self._result
+            )
+            self._drag_moved = True
+            self._hud_msg = f"{self._drag_target_id} -> {patch_lbl or f'u={u_val:.3f}'}"
+        elif self._drag_kind == "ground_anchor":
+            fx, fy, snap_id = move_stretch_ground_anchor(
+                self._config, self._drag_target_id, (wx, wy), res=self._result, snap_radius_m=0.45
+            )
+            self._snap_xy = (fx, fy) if snap_id else None
+            self._drag_moved = True
+            if snap_id:
+                self._hud_msg = f"SNAPPED -> {snap_id} @ ({fx:.2f}, {fy:.2f}) m"
+            else:
+                self._hud_msg = f"Anchor {self._drag_extra} @ ({fx:.2f}, {fy:.2f}) m"
+
+        self.riggingDraggedLive.emit(self._hud_msg)
         self.update()
 
     def mouseReleaseEvent(self, event):
-        if self._dragging_idx >= 0 and self._config is not None and self._dragging_idx < len(self._config.poles):
+        if self._drag_kind and self._config is not None:
+            kind = self._drag_kind
             idx = self._dragging_idx
             moved = self._drag_moved
+            height_mode = self._drag_height_mode
+            msg = self._hud_msg or f"Updated {self._drag_target_id}"
+            self._drag_kind = ""
             self._dragging_idx = -1
+            self._drag_target_id = ""
+            self._drag_height_mode = False
             self._drag_moved = False
+            self._active_patch_side = ""
+            self._snap_xy = None
+            self._hud_msg = ""
+            self.update()
             if moved:
-                p = self._config.poles[idx]
-                self.poleMoved.emit(idx, float(p.x_m), float(p.y_m))
+                if kind == "center_pole" and (not height_mode) and 0 <= idx < len(self._config.poles):
+                    p = self._config.poles[idx]
+                    self.poleMoved.emit(idx, float(p.x_m), float(p.y_m))
+                self.riggingDragCommitted.emit(msg)
+
+    def wheelEvent(self, event):
+        if self._config is None:
+            super().wheelEvent(event)
+            return
+        pos = event.position() if hasattr(event, "position") else QtCore.QPointF(event.pos())
+        kind, idx, tid, _ex, cur_h = self._hit_test_rigging(pos)
+        if kind in ("center_pole", "soldier_pole", "outer_pole"):
+            delta_steps = event.angleDelta().y() / 120.0
+            if abs(delta_steps) > 1e-3:
+                new_h = cur_h + (0.15 if delta_steps > 0 else -0.15)
+                applied = set_stretch_pole_height(self._config, tid, new_h, res=self._result)
+                if kind == "center_pole" and idx >= 0:
+                    self._selected_idx = idx
+                    self.poleSelected.emit(idx)
+                self.riggingDragCommitted.emit(f"{tid} H -> {applied:.2f} m (wheel)")
+                event.accept()
+                return
+        super().wheelEvent(event)
 
     def paintEvent(self, _event):
         painter = QtGui.QPainter(self)
@@ -320,7 +493,11 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                 nx, ny = float(patch.normal_xy[0]), float(patch.normal_xy[1])
                 p_in = self._world_to_px(px0, py0)
                 p_out = self._world_to_px(px0 + 0.34 * nx, py0 + 0.34 * ny)
-                if patch.role in ("pole_patch", "corner_patch", "coupled_seam"):
+                if self._active_patch_side and patch.side == self._active_patch_side and patch.role == "lug":
+                    painter.setBrush(QtGui.QColor("#22c55e"))
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#f0fdf4"), 1.0))
+                    painter.drawEllipse(p_in, 3.8, 3.8)
+                elif patch.role in ("pole_patch", "corner_patch", "coupled_seam"):
                     painter.setPen(QtGui.QPen(QtGui.QColor("#facc15"), 2.0))
                     painter.drawLine(p_in, p_out)
                     dot_col = "#38bdf8" if patch.role == "pole_patch" else "#f97316"
@@ -340,6 +517,11 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         # 4. Guy Ropes, 3-Leg Window V-Bridles, Freeform V-Peg Forks (4FS00043) & 4-Peg Anchor Plates (4FS00260)
         if self._result is not None:
             show_v_fork = bool(getattr(cfg, "use_v_peg_straps", True)) and cfg.anchor_system == "rebar_pegs_y25"
+            anc_xy_counts = {}
+            for ac in self._result.anchor_checks:
+                key_xy = (round(float(ac.ground_xyz_m[0]), 2), round(float(ac.ground_xyz_m[1]), 2))
+                anc_xy_counts[key_xy] = anc_xy_counts.get(key_xy, 0) + 1
+
             for ac in self._result.anchor_checks:
                 pt_top = self._world_to_px(ac.top_xyz_m[0], ac.top_xyz_m[1])
                 pt_gnd = self._world_to_px(ac.ground_xyz_m[0], ac.ground_xyz_m[1])
@@ -384,6 +566,20 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                     painter.setPen(QtGui.QPen(QtGui.QColor("#cbd5e1"), 1.3))
                     painter.drawLine(pt_top, pt_end)
 
+                st_id = str(getattr(ac, "station_id", "") or "")
+                st_ov = (cfg.perimeter_overrides or {}).get(st_id)
+                if st_ov is not None:
+                    h_ov = self._station_height_m(st_id)
+                    painter.setBrush(QtGui.QColor("#f59e0b"))
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#fef08a"), 1.5))
+                    painter.drawEllipse(pt_top, 4.6, 4.6)
+                    painter.setPen(QtGui.QColor("#fde047"))
+                    painter.drawText(
+                        QtCore.QRectF(pt_top.x() - 22, pt_top.y() - 16, 44, 12),
+                        QtCore.Qt.AlignCenter,
+                        f"{h_ov:.1f}m",
+                    )
+
                 if is_v_anchor:
                     p_l = self._world_to_px(ac.ground_xyz_m[0] - lx_w * 0.42, ac.ground_xyz_m[1] - ly_w * 0.42)
                     p_r = self._world_to_px(ac.ground_xyz_m[0] + lx_w * 0.42, ac.ground_xyz_m[1] + ly_w * 0.42)
@@ -405,6 +601,18 @@ class StretchPlanCanvas(QtWidgets.QWidget):
                     painter.setBrush(acol)
                     painter.setPen(QtCore.Qt.NoPen)
                     painter.drawEllipse(pt_gnd, arad, arad)
+
+                key_xy = (round(float(ac.ground_xyz_m[0]), 2), round(float(ac.ground_xyz_m[1]), 2))
+                if anc_xy_counts.get(key_xy, 0) >= 2 and ac.anchor_kind != "ground_tie":
+                    painter.setBrush(QtCore.Qt.NoBrush)
+                    painter.setPen(QtGui.QPen(QtGui.QColor("#22d3ee"), 1.6))
+                    painter.drawEllipse(pt_gnd, 7.2, 7.2)
+
+            if self._snap_xy is not None:
+                ps = self._world_to_px(self._snap_xy[0], self._snap_xy[1])
+                painter.setBrush(QtGui.QColor(34, 211, 238, 45))
+                painter.setPen(QtGui.QPen(QtGui.QColor("#22d3ee"), 2.0))
+                painter.drawEllipse(ps, 10.5, 10.5)
 
         # 4b. Over-Canopy 6000 daN Safety Storm Belts
         if self._result is not None and getattr(self._result, "storm_belts", None):
@@ -527,19 +735,29 @@ class StretchPlanCanvas(QtWidgets.QWidget):
         if self._add_mode:
             mode_txt = f"CLICK INSIDE TENT TO DROP {self._add_role.upper()} POLES (unlimited)"
         else:
-            mode_txt = f"Plot: {pw:.1f} × {pl:.1f} m  |  Drag poles or click +King/+Queen"
+            mode_txt = f"Plot: {pw:.1f} × {pl:.1f} m  |  Drag poles, patches & pegs  |  Wheel: Height"
         painter.drawText(8, 14, mode_txt)
+        y_sub = 19.0
         if cfg.terrain is not None and cfg.terrain.mode != "flat":
             t_badge = f"Site: {cfg.terrain.mode.replace('_', ' ').upper()}"
             if abs(cfg.terrain.slope_x_pct) > 0.1 or abs(cfg.terrain.slope_y_pct) > 0.1:
                 t_badge += f" ({cfg.terrain.slope_x_pct:+.0f}% X / {cfg.terrain.slope_y_pct:+.0f}% Y)"
             painter.setPen(QtGui.QColor("#86efac"))
-            painter.drawText(8, 26, t_badge)
+            painter.drawText(8, 27, t_badge)
+            y_sub = 31.0
+        if self._hud_msg:
+            hud_w = min(232.0, float(self.width()) - 16.0)
+            hud_rect = QtCore.QRectF(8.0, y_sub, hud_w, 17.0)
+            painter.setBrush(QtGui.QColor(15, 23, 42, 234))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#38bdf8"), 1.2))
+            painter.drawRoundedRect(hud_rect, 4.0, 4.0)
+            painter.setPen(QtGui.QColor("#f8fafc"))
+            painter.drawText(hud_rect.adjusted(6, 0, -6, 0), QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, self._hud_msg)
         painter.setPen(QtGui.QColor("#facc15"))
         legend_txt = (
-            "● King/Queen  ━ Inset Rope  ∧ V-Pegs  ■ 4FS00260"
+            "● Center/Outer/Soldier (Drag | Wheel H)  ━ Inset Rope  ∧ V-Pegs  ◉ Snap"
             if cfg.catenary_boundary_rope
-            else "● King/Queen  ● Side+V-Bridle  ∧ V-Pegs  ■ 4FS00260"
+            else "● Center/Outer/Soldier (Drag | Wheel H)  ∧ V-Pegs  ◉ Shared Snap"
         )
         painter.drawText(8, self.height() - 6, legend_txt)
 
@@ -548,6 +766,27 @@ class StretchPlanCanvas(QtWidgets.QWidget):
 # Dedicated Freeform Stretch Tent Design Workspace Dialog
 # ---------------------------------------------------------------------------
 
+_ACTIVE_STRETCH_WORKSPACE: Optional["StretchTentWorkspaceDialog"] = None
+
+
+def show_stretch_tent_workspace(parent=None) -> "StretchTentWorkspaceDialog":
+    """Open or raise the non-modal Stretch Tent Design Workspace alongside the 3D viewport."""
+    global _ACTIVE_STRETCH_WORKSPACE
+    if _ACTIVE_STRETCH_WORKSPACE is not None:
+        try:
+            _ACTIVE_STRETCH_WORKSPACE.show()
+            _ACTIVE_STRETCH_WORKSPACE.raise_()
+            _ACTIVE_STRETCH_WORKSPACE.activateWindow()
+            return _ACTIVE_STRETCH_WORKSPACE
+        except RuntimeError:
+            _ACTIVE_STRETCH_WORKSPACE = None
+    dlg = StretchTentWorkspaceDialog(parent or FreeCADGui.getMainWindow())
+    _ACTIVE_STRETCH_WORKSPACE = dlg
+    dlg.show()
+    dlg.raise_()
+    return dlg
+
+
 class StretchTentWorkspaceDialog(QtWidgets.QDialog):
     """Integrated Freeform Stretch Tent Design Studio inside Mod/Tensile."""
 
@@ -555,6 +794,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         super().__init__(parent or FreeCADGui.getMainWindow())
         self.setObjectName("TensileStretchWorkspaceDialog")
         self.setWindowTitle("Freeform Stretch Tent Design Workspace")
+        self.setWindowFlag(QtCore.Qt.Window, True)
+        self.setModal(False)
         self.setMinimumSize(780, 600)
         self.resize(810, 625)
         self.setStyleSheet(_ws_qss())
@@ -564,14 +805,34 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self._config = self._load_initial_config()
         self._last_res: Optional[StretchFormFindingResult] = None
         self._last_rig = None
+        self._warm_nodes = None
         self._last_shade: Optional[ShadeSnapshot] = None
         self._last_daily_shade: Optional[DailyShadeProfile] = None
         self._selected_pole_idx = 0
         self._updating = False
 
+        self._dragger = StretchLiveRiggingDragger(
+            config=self._config,
+            res=None,
+            on_live_update=self._on_3d_dragger_live,
+            on_commit_update=self._on_3d_dragger_commit,
+            on_selection_hint=self._on_3d_dragger_selected,
+        )
+        self._canvas_live_timer = QtCore.QTimer(self)
+        self._canvas_live_timer.setSingleShot(True)
+        self._canvas_live_timer.setInterval(35)
+        self._canvas_live_timer.timeout.connect(self._on_canvas_live_tick)
+
+        self._spin_debounce_timer = QtCore.QTimer(self)
+        self._spin_debounce_timer.setSingleShot(True)
+        self._spin_debounce_timer.setInterval(160)
+        self._spin_debounce_timer.timeout.connect(self._on_spin_debounce_tick)
+
         self._build_ui()
         self._sync_ui_from_config()
         self._solve_and_update_3d(fit_view=True)
+        if FreeCAD.GuiUp and self.drag_3d_btn.isChecked():
+            self.toggle_3d_dragger(True)
 
     def _load_initial_config(self) -> StretchTentConfig:
         if self._study is not None and getattr(self._study, "StretchConfigJSON", ""):
@@ -588,7 +849,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
 
         hdr = QtWidgets.QLabel(
             "<b>Freeform Stretch Tent Design Workspace</b> "
-            "<span style='color:#94a3b8'>— Unlimited Center Poles, Full Freeform® 3D Rigging Suite &amp; Knitted Lock-Up Physics</span>"
+            "<span style='color:#94a3b8'>— Unlimited Center Poles, Live 3D/2D Rigging Dragger &amp; Knitted Lock-Up Solver</span>"
         )
         hdr.setWordWrap(True)
         root.addWidget(hdr)
@@ -609,6 +870,9 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.canvas.poleSelected.connect(self._on_canvas_pole_selected)
         self.canvas.poleAdded.connect(self._on_canvas_pole_added)
         self.canvas.poleMoved.connect(self._on_canvas_pole_moved)
+        self.canvas.riggingDraggedLive.connect(self._on_canvas_rigging_dragged_live)
+        self.canvas.riggingDragCommitted.connect(self._on_canvas_rigging_committed)
+        self.canvas.riggingItemSelected.connect(self._on_canvas_item_selected)
         pl.addWidget(self.canvas, 1)
 
         plan_btns = QtWidgets.QHBoxLayout()
@@ -627,6 +891,30 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         plan_btns.addWidget(self.add_queen_btn)
         plan_btns.addWidget(self.del_pole_btn)
         pl.addLayout(plan_btns)
+
+        live_rig_row = QtWidgets.QHBoxLayout()
+        live_rig_row.setSpacing(5)
+        has_active_view = bool(
+            FreeCAD.GuiUp and FreeCADGui.ActiveDocument and getattr(FreeCADGui.ActiveDocument, "ActiveView", None)
+        )
+        self.drag_3d_btn = QtWidgets.QPushButton("3D Drag Handles")
+        self.drag_3d_btn.setCheckable(True)
+        self.drag_3d_btn.setChecked(has_active_view)
+        self.drag_3d_btn.setToolTip(
+            "Show interactive 3D drag cones/diamonds/pegs in viewport (height, patch slide, base rake, ground anchor snap)"
+        )
+        self.drag_3d_btn.toggled.connect(self.toggle_3d_dragger)
+        self.live_solver_chk = QtWidgets.QCheckBox("Live Solver")
+        self.live_solver_chk.setChecked(True)
+        self.live_solver_chk.setToolTip("Warm-started ~28-iteration knitted DR shape preview while dragging (<50 ms)")
+        self.live_solver_chk.toggled.connect(self._on_live_solver_toggled)
+        self.reset_rig_btn = QtWidgets.QPushButton("Reset Rig")
+        self.reset_rig_btn.setToolTip("Reset custom perimeter pole heights, patch slides, and ground anchor overrides")
+        self.reset_rig_btn.clicked.connect(self._reset_rigging_overrides)
+        live_rig_row.addWidget(self.drag_3d_btn, 1)
+        live_rig_row.addWidget(self.live_solver_chk)
+        live_rig_row.addWidget(self.reset_rig_btn)
+        pl.addLayout(live_rig_row)
 
         grid_row = QtWidgets.QHBoxLayout()
         grid_row.setSpacing(3)
@@ -683,13 +971,16 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.w_spin = QtWidgets.QDoubleSpinBox()
         self.w_spin.setRange(4.5, 60.0)
         self.w_spin.setSuffix(" m")
+        self.w_spin.valueChanged.connect(self._on_geometry_spin_changed)
         self.l_spin = QtWidgets.QDoubleSpinBox()
         self.l_spin.setRange(4.5, 60.0)
         self.l_spin.setSuffix(" m")
+        self.l_spin.valueChanged.connect(self._on_geometry_spin_changed)
         self.eave_spin = QtWidgets.QDoubleSpinBox()
         self.eave_spin.setRange(1.8, 4.8)
         self.eave_spin.setSingleStep(0.1)
         self.eave_spin.setSuffix(" m")
+        self.eave_spin.valueChanged.connect(self._on_geometry_spin_changed)
         dim_row.addWidget(QtWidgets.QLabel("W:"))
         dim_row.addWidget(self.w_spin)
         dim_row.addWidget(QtWidgets.QLabel("L:"))
@@ -774,6 +1065,7 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self.prestretch_spin.setToolTip(
             "Perimeter ratchet tension stretch driving knitted fabric into its ~18-22% stitch lock-up zone"
         )
+        self.prestretch_spin.valueChanged.connect(self._on_geometry_spin_changed)
         self.catenary_chk = QtWidgets.QCheckBox("Inset Arches + Border Rope")
         self.catenary_chk.setToolTip(
             "Scalloped little arches (insets) between outer poles with an internal Ø12 mm border rope stretched as needed"
@@ -1395,6 +1687,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         )
         self._config.terrain = old_terrain
         self._config.obstacles = old_obs
+        self._warm_nodes = None
+        reset_stretch_rigging_overrides(self._config)
         self._selected_pole_idx = 0
         self._sync_ui_from_config()
         self._solve_and_update_3d(fit_view=True)
@@ -1407,6 +1701,8 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         self._updating = True
         self._config.rigging_style = sid
         self._config.side_modes = dict(smodes)
+        self._warm_nodes = None
+        reset_stretch_rigging_overrides(self._config)
         for sname, cb in self.side_combos.items():
             idx = cb.findData(smodes.get(sname, "up"))
             if idx >= 0:
@@ -1522,7 +1818,152 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self._config.poles[idx].x_m = wx
             self._config.poles[idx].y_m = wy
             self._sync_selected_pole_fields()
-            self._solve_and_update_3d(fit_view=False)
+
+    def _on_canvas_item_selected(self, kind: str, target_id: str):
+        if kind == "center_pole":
+            for i, p in enumerate(self._config.poles):
+                if p.pole_id == target_id:
+                    self._selected_pole_idx = i
+                    self._sync_selected_pole_fields()
+                    break
+        self.status_lbl.setText(f"Selected {kind.replace('_', ' ')}: {target_id}")
+
+    def _on_canvas_rigging_dragged_live(self, hud_msg: str):
+        self._sync_selected_pole_fields()
+        self.status_lbl.setText(f"Live Drag: {hud_msg}")
+        if self.live_solver_chk.isChecked():
+            if not self._canvas_live_timer.isActive():
+                self._canvas_live_timer.start()
+
+    def _on_canvas_live_tick(self):
+        if not self.live_solver_chk.isChecked():
+            return
+        try:
+            res_live = solve_stretch_form_finding(
+                self._config,
+                warm_nodes=self._warm_nodes,
+                live_preview=True,
+            )
+            self._last_res = res_live
+            self._warm_nodes = res_live.mesh.nodes.copy()
+            self.canvas.set_state(self._config, res_live, self._selected_pole_idx)
+            self._populate_metrics(res_live, self._last_rig)
+            if self._dragger is not None and self._dragger.active:
+                self._dragger.config = self._config
+                self._dragger.res = res_live
+                self._dragger._last_nodes = self._warm_nodes
+                self._dragger.update_live_preview(res_live)
+        except Exception as exc:
+            self.status_lbl.setText(f"Live Solver Warning: {exc}")
+
+    def _on_canvas_rigging_committed(self, msg: str):
+        self._commit_rigging_change(msg)
+
+    def _on_live_solver_toggled(self, checked: bool):
+        if self._dragger is not None:
+            self._dragger.live_solver_enabled = bool(checked)
+
+    def toggle_3d_dragger(self, checked: bool):
+        self.drag_3d_btn.blockSignals(True)
+        self.drag_3d_btn.setChecked(bool(checked))
+        self.drag_3d_btn.blockSignals(False)
+        if self._dragger is None:
+            return
+        self._dragger.live_solver_enabled = bool(self.live_solver_chk.isChecked())
+        if checked:
+            self._dragger.set_data(self._config, self._last_res)
+            ok = self._dragger.attach(self._doc)
+            if ok:
+                self.status_lbl.setText(
+                    "3D Drag Handles active: drag pole cones (height), cyan floor discs (XY), teal diamonds (500mm patches), or green pegs (snap)."
+                )
+            else:
+                self.drag_3d_btn.blockSignals(True)
+                self.drag_3d_btn.setChecked(False)
+                self.drag_3d_btn.blockSignals(False)
+        else:
+            self._dragger.detach()
+            self.status_lbl.setText("3D Drag Handles hidden.")
+
+    def _reset_rigging_overrides(self):
+        reset_stretch_rigging_overrides(self._config)
+        self._warm_nodes = None
+        self._solve_and_update_3d(fit_view=False)
+        self.status_lbl.setText("Reset all perimeter pole heights, patch slides, soldier, and ground anchor overrides.")
+
+    def _on_geometry_spin_changed(self):
+        if self._updating or not self.live_solver_chk.isChecked():
+            return
+        self._spin_debounce_timer.start()
+
+    def _on_spin_debounce_tick(self):
+        self._warm_nodes = None
+        self._solve_and_update_3d(fit_view=False)
+
+    def _on_3d_dragger_selected(self, hit: RigHandle3D):
+        self._on_canvas_item_selected(
+            "center_pole" if hit.kind.startswith("center_pole") else hit.kind,
+            hit.target_id,
+        )
+
+    def _on_3d_dragger_live(self, res_live: StretchFormFindingResult, hud_msg: str):
+        self._last_res = res_live
+        self._warm_nodes = res_live.mesh.nodes.copy()
+        self._updating = True
+        self._sync_selected_pole_fields()
+        self._updating = False
+        self.canvas.set_state(self._config, res_live, self._selected_pole_idx)
+        self._populate_metrics(res_live, self._last_rig)
+        self.status_lbl.setText(hud_msg)
+
+    def _on_3d_dragger_commit(self, config: StretchTentConfig, res_full: StretchFormFindingResult, msg: str):
+        self._config = config
+        self._commit_rigging_change(msg, pre_solved=res_full)
+
+    def _commit_rigging_change(self, msg: str = "", pre_solved: Optional[StretchFormFindingResult] = None) -> None:
+        self._canvas_live_timer.stop()
+        self._spin_debounce_timer.stop()
+        try:
+            self._doc.openTransaction("Edit Stretch Tent Rigging")
+            res = (
+                pre_solved
+                if pre_solved is not None
+                else solve_stretch_form_finding(
+                    self._config,
+                    warm_nodes=self._warm_nodes,
+                    live_preview=False,
+                )
+            )
+            color_mode = str(self.view_mode_combo.currentData() or "fabric")
+            study, res, rig = build_stretch_tent_scene(
+                self._doc,
+                self._config,
+                stretch_res=res,
+                study_name="TensileStudy",
+                color_mode=color_mode,
+                show_calculation_mesh=self.show_calc_mesh_chk.isChecked(),
+            )
+            self._study = study
+            self._last_res = res
+            self._last_rig = rig
+            self._warm_nodes = res.mesh.nodes.copy()
+            self._doc.commitTransaction()
+
+            self._updating = True
+            self._sync_selected_pole_fields()
+            self._updating = False
+            self.canvas.set_state(self._config, res, self._selected_pole_idx)
+            self._populate_metrics(res, rig)
+            self._refresh_sun_shade()
+            if self._dragger is not None:
+                self._dragger.set_data(self._config, res)
+            self.status_lbl.setText(f"{msg} | {res.diagnostics}" if msg else res.diagnostics)
+        except Exception as exc:
+            try:
+                self._doc.abortTransaction()
+            except Exception:
+                pass
+            self.status_lbl.setText(f"Stretch Commit Error: {exc}")
 
     def _on_canvas_pole_added(self, wx: float, wy: float, role: str = "king"):
         if role == "king":
@@ -1605,10 +2046,12 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             _apply_stretch_viewport_colors(self._study, self._last_res, color_mode=mode)
 
     def _solve_and_update_3d(self, fit_view: bool = False):
+        self._canvas_live_timer.stop()
+        self._spin_debounce_timer.stop()
         self._pull_config_from_ui()
         self._update_plan_box_title()
         try:
-            res = solve_stretch_form_finding(self._config)
+            res = solve_stretch_form_finding(self._config, warm_nodes=self._warm_nodes, live_preview=False)
             color_mode = str(self.view_mode_combo.currentData() or "fabric")
             study, res, rig = build_stretch_tent_scene(
                 self._doc,
@@ -1621,9 +2064,12 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
             self._study = study
             self._last_res = res
             self._last_rig = rig
+            self._warm_nodes = res.mesh.nodes.copy()
             self.canvas.set_state(self._config, res, self._selected_pole_idx)
             self._populate_metrics(res, rig)
             self._refresh_sun_shade()
+            if self._dragger is not None:
+                self._dragger.set_data(self._config, res)
 
             if FreeCAD.GuiUp and FreeCADGui.ActiveDocument and FreeCADGui.ActiveDocument.ActiveView:
                 if fit_view:
@@ -1961,4 +2407,22 @@ class StretchTentWorkspaceDialog(QtWidgets.QDialog):
         except Exception as exc:
             self.status_lbl.setText(f"Tentbook Export Error: {exc}")
             return None
+
+    def _cleanup_live_session(self):
+        global _ACTIVE_STRETCH_WORKSPACE
+        self._canvas_live_timer.stop()
+        self._spin_debounce_timer.stop()
+        if getattr(self, "_dragger", None) is not None:
+            self._dragger.detach()
+        if _ACTIVE_STRETCH_WORKSPACE is self:
+            _ACTIVE_STRETCH_WORKSPACE = None
+
+    def closeEvent(self, event):
+        self._cleanup_live_session()
+        super().closeEvent(event)
+
+    def reject(self):
+        self._cleanup_live_session()
+        super().reject()
+
 

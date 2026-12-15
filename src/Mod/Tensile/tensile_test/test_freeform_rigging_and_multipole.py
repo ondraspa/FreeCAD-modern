@@ -2,9 +2,11 @@
 
 """Phase 30 unit tests: Official Freeform® Sketchfab 3D rigging hardware suite & unlimited center poles."""
 
+import math
 import unittest
 
 import FreeCAD
+import numpy as np
 
 from tensile_core.freeform_rigging_catalog import FREEFORM_POLE_SOCK_COLORS, FREEFORM_RIGGING_CATALOG
 from tensile_core.stretch_tent import (
@@ -14,8 +16,15 @@ from tensile_core.stretch_tent import (
     build_stretch_tent_scene,
     create_stretch_preset_config,
     generate_center_pole_grid,
+    move_stretch_ground_anchor,
+    move_stretch_internal_pole,
+    move_stretch_outer_pole_to_patch,
+    reset_stretch_rigging_overrides,
+    set_stretch_outer_pole_base_xy,
+    set_stretch_pole_height,
     solve_stretch_form_finding,
 )
+from tensile_gui.stretch_live_dragger import build_rig_handles
 
 
 class TestFreeformRiggingAndMultipole(unittest.TestCase):
@@ -295,5 +304,140 @@ class TestFreeformRiggingAndMultipole(unittest.TestCase):
         self.assertLess(res_tight.border_eave_droop_mm, 0.30 * res_loose.border_eave_droop_mm)
         self.assertGreater(res_tight.border_inset_arch_rise_mm, res_loose.border_inset_arch_rise_mm + 45.0)
         self.assertGreater(res_tight.max_peg_pullout_kgf, res_loose.max_peg_pullout_kgf)
+
+    def test_06_interactive_rigging_dragging_overrides_and_live_warm_solver(self):
+        cfg = create_stretch_preset_config("tentbook_12x15", rigging_style="corners_down")
+        cfg.site_anchor_points = [{"id": "WALL_BOLLARD", "x_m": 0.0, "y_m": -8.2}]
+        res0 = solve_stretch_form_finding(cfg)
+
+        # 1a. Incremental single-frame live drag (+0.35 m King pole) matches full equilibrium within < 6 cm
+        p0 = cfg.poles[0]
+        h0 = float(p0.height_m)
+        set_stretch_pole_height(cfg, p0.pole_id, h0 + 0.35, res=res0)
+        res_inc_live = solve_stretch_form_finding(cfg, warm_nodes=res0.mesh.nodes, live_preview=True)
+        res_inc_full = solve_stretch_form_finding(cfg)
+        self.assertIsNone(res_inc_live.wind_gust)
+        self.assertIsNone(res_inc_live.ponding)
+        self.assertLessEqual(res_inc_live.ff_result.dr_iterations, 28)
+        mean_inc_diff = float(np.mean(np.linalg.norm(res_inc_live.mesh.nodes - res_inc_full.mesh.nodes, axis=1)))
+        self.assertLess(mean_inc_diff, 0.06, f"Incremental warm live solve drifted {mean_inc_diff:.3f} m from full")
+
+        # 1b. Larger asymmetric King pole resize & XY reposition
+        applied_king_h = set_stretch_pole_height(cfg, p0.pole_id, h0 + 1.15, res=res0)
+        self.assertAlmostEqual(applied_king_h, round(h0 + 1.15, 3), places=2)
+        new_px, new_py = move_stretch_internal_pole(cfg, p0.pole_id, p0.x_m + 0.65, p0.y_m - 0.45)
+        self.assertNotAlmostEqual(new_px, 0.0, places=2)
+        res_warm1 = solve_stretch_form_finding(cfg, warm_nodes=res_inc_full.mesh.nodes, live_preview=True)
+        self.assertIsNone(res_warm1.wind_gust)
+        self.assertIsNone(res_warm1.ponding)
+        self.assertLessEqual(res_warm1.ff_result.dr_iterations, 28)
+
+        # 2. Lift low SW touchdown corner ("corner_sw") into an active outer corner pole
+        set_stretch_pole_height(cfg, "corner_sw", 2.35, res=res0)
+
+        # 3. Slide an outer south pole along 500 mm perimeter patches, resize it taller, and change foot rake
+        south_sps = [
+            sd for sd in (res0.mesh.params or {}).get("side_poles", [])
+            if str(sd.get("station_id", "")).startswith("south_")
+        ]
+        self.assertTrue(south_sps, "Expected at least one south outer pole on corners_down 12x15 tent")
+        sp_s0 = south_sps[0]
+        st_side = str(sp_s0["station_id"])
+        orig_sx = float(sp_s0["x_m"])
+        target_sx = orig_sx + (2.0 if orig_sx <= 0.0 else -2.0)
+        u_new, patch_lbl = move_stretch_outer_pole_to_patch(cfg, st_side, (target_sx, float(sp_s0["y_m"])), res=res0)
+        self.assertGreater(u_new, 0.0)
+        self.assertTrue(patch_lbl)
+        set_stretch_pole_height(cfg, st_side, 3.35, res=res0)
+        nrm = sp_s0["normal_xy"]
+        tilt_deg = set_stretch_outer_pole_base_xy(
+            cfg,
+            st_side,
+            (target_sx - float(nrm[0]) * 1.15, float(sp_s0["y_m"]) - float(nrm[1]) * 1.15),
+            (target_sx, float(sp_s0["y_m"])),
+            3.35,
+            (float(nrm[0]), float(nrm[1])),
+        )
+        self.assertGreater(tilt_deg, 15.0)
+
+        # 4. Drag two un-slid side-guy ground anchors: one snaps magnetically onto peer anchor, another onto site_anchor_points
+        side_acs = [
+            ac for ac in res0.anchor_checks
+            if ac.anchor_kind == "side_guy" and ac.override_key and ac.station_id != st_side
+        ]
+        self.assertGreaterEqual(len(side_acs), 3)
+        ac_src, ac_dst = side_acs[0], side_acs[1]
+        fx, fy, snap_id = move_stretch_ground_anchor(
+            cfg,
+            ac_src.override_key,
+            (ac_dst.ground_xyz_m[0] + 0.14, ac_dst.ground_xyz_m[1] - 0.12),
+            res=res0,
+            snap_radius_m=0.45,
+        )
+        self.assertEqual(snap_id, ac_dst.anchor_id)
+        self.assertAlmostEqual(fx, ac_dst.ground_xyz_m[0], places=2)
+        self.assertAlmostEqual(fy, ac_dst.ground_xyz_m[1], places=2)
+
+        ac_site = side_acs[2]
+        sx_b, sy_b, snap_site = move_stretch_ground_anchor(
+            cfg,
+            ac_site.override_key,
+            (0.18, -8.05),
+            res=res0,
+            snap_radius_m=0.45,
+        )
+        self.assertEqual(snap_site, "WALL_BOLLARD")
+        self.assertAlmostEqual(sx_b, 0.0, places=2)
+        self.assertAlmostEqual(sy_b, -8.2, places=2)
+
+        # 5. Chained multi-jump live warm-started solver vs full solver (< 12 cm over 15 m canopy)
+        res_live = solve_stretch_form_finding(cfg, warm_nodes=res_warm1.mesh.nodes, live_preview=True)
+        res_full = solve_stretch_form_finding(cfg)
+        self.assertIsNone(res_live.wind_gust)
+        self.assertIsNone(res_live.ponding)
+        self.assertLessEqual(res_live.ff_result.dr_iterations, 28)
+        mean_diff_m = float(np.mean(np.linalg.norm(res_live.mesh.nodes - res_full.mesh.nodes, axis=1)))
+        self.assertLess(mean_diff_m, 0.12, f"Warm live preview drifted {mean_diff_m:.3f} m from full solve")
+
+        # Verify deformed overrides propagated into 3D side_poles & anchor_checks
+        self.assertGreater(float(np.max(res_full.mesh.nodes[:, 2])), h0 + 0.75)
+        full_sp_map = {sd.get("station_id"): sd for sd in (res_full.mesh.params or {}).get("side_poles", [])}
+        self.assertIn("corner_sw", full_sp_map)
+        self.assertAlmostEqual(float(full_sp_map["corner_sw"]["height_m"]), 2.35, places=2)
+        sw_kinds = {ac.anchor_kind for ac in res_full.anchor_checks if ac.station_id == "corner_sw"}
+        self.assertIn("corner_ortho_x", sw_kinds)
+        self.assertIn("corner_ortho_y", sw_kinds)
+        self.assertIn(st_side, full_sp_map)
+        self.assertGreater(abs(float(full_sp_map[st_side]["x_m"]) - orig_sx), 0.35)
+        self.assertAlmostEqual(float(full_sp_map[st_side]["height_m"]), 3.35, places=2)
+        self.assertAlmostEqual(float(full_sp_map[st_side]["tilt_out_deg"]), tilt_deg, places=1)
+
+        ac_by_okey = {ac.override_key: ac for ac in res_full.anchor_checks}
+        self.assertAlmostEqual(ac_by_okey[ac_src.override_key].ground_xyz_m[0], ac_by_okey[ac_dst.override_key].ground_xyz_m[0], places=2)
+        self.assertAlmostEqual(ac_by_okey[ac_src.override_key].ground_xyz_m[1], ac_by_okey[ac_dst.override_key].ground_xyz_m[1], places=2)
+
+        # 6. Config JSON round-trip, headless 3D handle generation, and reset_stretch_rigging_overrides
+        cfg_rt = StretchTentConfig.from_dict(cfg.to_dict())
+        self.assertEqual(cfg_rt.perimeter_overrides, cfg.perimeter_overrides)
+        self.assertEqual(cfg_rt.ground_anchor_overrides, cfg.ground_anchor_overrides)
+        self.assertEqual(len(cfg_rt.site_anchor_points), 1)
+
+        handles = build_rig_handles(cfg_rt, res_full)
+        h_kinds = {h.kind for h in handles}
+        for req_k in (
+            "center_pole_height",
+            "center_pole_move",
+            "outer_pole_height",
+            "outer_pole_patch",
+            "outer_pole_base",
+            "ground_anchor",
+        ):
+            self.assertIn(req_k, h_kinds, f"Missing 3D rig handle kind {req_k}")
+
+        reset_stretch_rigging_overrides(cfg_rt)
+        self.assertEqual(cfg_rt.perimeter_overrides, {})
+        self.assertEqual(cfg_rt.ground_anchor_overrides, {})
+        self.assertEqual(cfg_rt.soldier_overrides, {})
+
 
 

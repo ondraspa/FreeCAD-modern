@@ -32,6 +32,7 @@ SET(Tensile_Gui_SRCS
     tensile_gui/ui_panels.py
     tensile_gui/wind_rigging_ui.py
     tensile_gui/stretch_tent_ui.py
+    tensile_gui/stretch_live_dragger.py
     tensile_gui/commands.py
 )
 

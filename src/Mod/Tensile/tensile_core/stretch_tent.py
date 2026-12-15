@@ -426,6 +426,7 @@ class StretchPoleSpec:
     edge_side: str = ""
     normal_xy: Tuple[float, float] = (0.0, 0.0)
     erection_order: int = 0
+    station_id: str = ""  # deterministic perimeter anchor/pole key (e.g. "south_1", "corner_sw")
 
     @property
     def dome_radius_m(self) -> float:
@@ -450,6 +451,7 @@ class StretchPoleSpec:
             "edge_side": self.edge_side,
             "normal_xy": [round(float(self.normal_xy[0]), 4), round(float(self.normal_xy[1]), 4)],
             "erection_order": int(self.erection_order),
+            "station_id": str(self.station_id),
         }
 
     @classmethod
@@ -467,6 +469,7 @@ class StretchPoleSpec:
             edge_side=str(d.get("edge_side", "")),
             normal_xy=(float(nxy[0]), float(nxy[1])),
             erection_order=int(d.get("erection_order", 0)),
+            station_id=str(d.get("station_id", "")),
         )
 
 
@@ -515,6 +518,11 @@ class StretchTentConfig:
     fabric_weight_g_m2: float = 0.0  # 0.0 = use active fabric GSM (720 g/m² for Freeform F3 Pro); or custom override
     border_inset_pct: float = 7.5  # Scalloped arch inset depth (% of outer pole bay span) when catenary_boundary_rope=True
     border_rope_tension_kn: float = 2.4  # Adjustable tension (kN) on internal Ø12 mm perimeter border rope
+    # Interactive 3D & 2D rigging drag overrides (station heights, patch relocation, custom ground anchors)
+    perimeter_overrides: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    ground_anchor_overrides: Dict[str, List[float]] = field(default_factory=dict)
+    soldier_overrides: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    site_anchor_points: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -555,10 +563,52 @@ class StretchTentConfig:
             "fabric_weight_g_m2": round(float(self.fabric_weight_g_m2), 1),
             "border_inset_pct": round(float(self.border_inset_pct), 2),
             "border_rope_tension_kn": round(float(self.border_rope_tension_kn), 2),
+            "perimeter_overrides": {
+                str(k): {str(pk): round(float(pv), 5) for pk, pv in v.items()}
+                for k, v in (self.perimeter_overrides or {}).items()
+            },
+            "ground_anchor_overrides": {
+                str(k): [round(float(v[0]), 3), round(float(v[1]), 3)]
+                for k, v in (self.ground_anchor_overrides or {}).items()
+                if len(v) >= 2
+            },
+            "soldier_overrides": {
+                str(k): {str(sk): round(float(sv), 3) for sk, sv in v.items()}
+                for k, v in (self.soldier_overrides or {}).items()
+            },
+            "site_anchor_points": [
+                {"id": str(pt.get("id", f"PT{i+1}")), "x_m": round(float(pt.get("x_m", 0.0)), 3), "y_m": round(float(pt.get("y_m", 0.0)), 3)}
+                for i, pt in enumerate(self.site_anchor_points or [])
+            ],
         }
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "StretchTentConfig":
+        raw_po = d.get("perimeter_overrides", {}) or {}
+        perim_ov = {
+            str(k): {str(pk): float(pv) for pk, pv in v.items()}
+            for k, v in raw_po.items()
+            if isinstance(v, dict)
+        }
+        raw_ga = d.get("ground_anchor_overrides", {}) or {}
+        ga_ov = {}
+        for k, v in raw_ga.items():
+            if isinstance(v, (list, tuple)) and len(v) >= 2:
+                ga_ov[str(k)] = [float(v[0]), float(v[1])]
+            elif isinstance(v, dict) and "x_m" in v and "y_m" in v:
+                ga_ov[str(k)] = [float(v["x_m"]), float(v["y_m"])]
+        raw_so = d.get("soldier_overrides", {}) or {}
+        sol_ov = {
+            str(k): {str(sk): float(sv) for sk, sv in v.items()}
+            for k, v in raw_so.items()
+            if isinstance(v, dict)
+        }
+        raw_sap = d.get("site_anchor_points", []) or []
+        sap_list = [
+            {"id": str(pt.get("id", f"PT{i+1}")), "x_m": float(pt.get("x_m", 0.0)), "y_m": float(pt.get("y_m", 0.0))}
+            for i, pt in enumerate(raw_sap)
+            if isinstance(pt, dict)
+        ]
         return cls(
             preset_id=str(d.get("preset_id", "modular_medium_10_5x15")),
             shape=str(d.get("shape", "rect")),
@@ -597,6 +647,10 @@ class StretchTentConfig:
             fabric_weight_g_m2=float(d.get("fabric_weight_g_m2", 0.0)),
             border_inset_pct=float(d.get("border_inset_pct", 7.5)),
             border_rope_tension_kn=float(d.get("border_rope_tension_kn", 2.4)),
+            perimeter_overrides=perim_ov,
+            ground_anchor_overrides=ga_ov,
+            soldier_overrides=sol_ov,
+            site_anchor_points=sap_list,
         )
 
 
@@ -645,6 +699,8 @@ class StretchAnchorLoadCheck:
     bridle_right_xyz_m: Optional[Tuple[float, float, float]] = None
     pole_id: str = ""
     erection_order: int = 0
+    station_id: str = ""
+    override_key: str = ""
 
 
 @dataclass
@@ -1065,23 +1121,30 @@ def _generate_closed_side_soldier_poles(
             candidates.append((sname, px, py, nrm))
 
     soldiers: List[StretchPoleSpec] = []
+    so_map = config.soldier_overrides or {}
     for sname, px, py, nrm in candidates:
         if any(math.hypot(px - sp.x_m, py - sp.y_m) < 1.85 for sp in soldiers):
             continue
         idx = len(soldiers) + 1
+        pid = f"SW{idx}"
+        ov = so_map.get(pid, {})
+        eff_px = max(-0.46 * w, min(0.46 * w, float(ov.get("x_m", px))))
+        eff_py = max(-0.46 * l, min(0.46 * l, float(ov.get("y_m", py))))
+        eff_h = max(0.8, min(5.5, float(ov.get("height_m", h_sol))))
         soldiers.append(
             StretchPoleSpec(
-                pole_id=f"SW{idx}",
+                pole_id=pid,
                 role="soldier",
-                x_m=round(px, 2),
-                y_m=round(py, 2),
-                height_m=h_sol,
+                x_m=round(eff_px, 2),
+                y_m=round(eff_py, 2),
+                height_m=round(eff_h, 2),
                 top_cap="rubber_dome_50",
                 base_type="rubber_foot",
                 tilt_out_deg=0.0,
                 edge_side=sname,
                 normal_xy=nrm,
                 erection_order=0,
+                station_id=pid,
             )
         )
     return soldiers
@@ -1105,6 +1168,25 @@ def _stretch_grid_dims(config: StretchTentConfig, nx: int = 24, ny: int = 18) ->
     return (nx, ny)
 
 
+def _find_free_boundary_node_for_u(
+    perim_u: float,
+    boundary_loop: List[int],
+    occupied_set: set,
+    exclude_set: set,
+) -> Optional[int]:
+    """Map normalized perimeter position perim_u in [0, 1) to nearest unoccupied boundary_loop node."""
+    n_b = len(boundary_loop)
+    if n_b == 0:
+        return None
+    target_pos = int(round((float(perim_u) % 1.0) * n_b)) % n_b
+    for step in range(n_b):
+        for cand_pos in ((target_pos,) if step == 0 else ((target_pos + step) % n_b, (target_pos - step) % n_b)):
+            nid_c = boundary_loop[cand_pos]
+            if nid_c not in occupied_set and nid_c not in exclude_set:
+                return nid_c
+    return boundary_loop[target_pos]
+
+
 def _build_flat_stretch_sheet(
     config: StretchTentConfig,
     nx: int = 24,
@@ -1118,14 +1200,16 @@ def _build_flat_stretch_sheet(
     List[Tuple[int, str, float, bool]],
     List[Tuple[int, float]],
     List[StretchPoleSpec],
+    Dict[int, str],
 ]:
     """Build flat unstressed sheet mesh (X0, triangles), boundary loop, perimeter side poles,
-    boundary anchor stations, extra transition fixed pins, and inset closed-side Soldier Poles.
+    boundary anchor stations, extra transition fixed pins, inset Soldier Poles, and node->station_id map.
     """
     w = float(config.width_m)
     l = float(config.length_m)
     eave_h = float(config.eave_height_m)
     shape = config.shape
+    perim_ov = config.perimeter_overrides or {}
 
     if shape == "octa":
         # Clean polar-ring octagon mesh (8 symmetrical entrance arches + 8 low corners)
@@ -1164,35 +1248,59 @@ def _build_flat_stretch_sheet(
 
         side_poles: List[StretchPoleSpec] = []
         boundary_anchors: List[Tuple[int, str, float, bool]] = []
+        station_id_map: Dict[int, str] = {}
         all_up = config.rigging_style in ("flying_canopy", "enclosed_sidewalls")
         use_swivel_base = bool(config.use_outer_swivel_bases or config.preset_id == "octa_380")
+        corner_nodes_octa = {outer_base + s * sub_per_sec for s in range(n_sectors)}
+        occupied_octa = set(corner_nodes_octa)
         for s in range(n_sectors):
             idx_corner = outer_base + s * sub_per_sec
+            st_c = f"sec{s+1}_corner"
+            ov_c = perim_ov.get(st_c, {})
+            z_corner_def = eave_h * 0.78 if all_up else 0.40
+            z_corner = max(0.12, min(6.5, float(ov_c["height_m"]))) if "height_m" in ov_c else z_corner_def
+            tilt_c = float(ov_c.get("tilt_out_deg", 11.0))
+
             idx_arch = outer_base + s * sub_per_sec + sub_per_sec // 2
-            z_corner = eave_h * 0.78 if all_up else 0.40
-            z_arch = eave_h
-            boundary_anchors.append((idx_corner, f"sec{s+1}_corner", z_corner, True))
-            boundary_anchors.append((idx_arch, f"sec{s+1}_arch", z_arch, False))
-            px, py = ref_xy[idx_arch]
-            nrm_a = _edge_outward_normal_xy(f"sec{s+1}_arch", idx_arch, ref_xy, boundary_loop, shape)
-            side_poles.append(
-                StretchPoleSpec(
-                    f"S{s+1}",
-                    "side",
-                    float(px),
-                    float(py),
-                    z_arch,
-                    "pvc_cap_apex_pin",
-                    "swivel_cup" if use_swivel_base else "rubber_foot",
-                    tilt_out_deg=11.0,
-                    edge_side=f"sec{s+1}_arch",
-                    normal_xy=nrm_a,
-                    erection_order=s + 1,
+            st_a = f"sec{s+1}_arch"
+            ov_a = perim_ov.get(st_a, {})
+            if "perim_u" in ov_a:
+                idx_cand = _find_free_boundary_node_for_u(
+                    float(ov_a["perim_u"]), boundary_loop, occupied_octa, corner_nodes_octa
                 )
-            )
-            if all_up:
+                if idx_cand is not None:
+                    idx_arch = idx_cand
+            occupied_octa.add(idx_arch)
+            z_arch = max(0.12, min(6.5, float(ov_a["height_m"]))) if "height_m" in ov_a else eave_h
+            tilt_a = float(ov_a.get("tilt_out_deg", 11.0))
+
+            boundary_anchors.append((idx_corner, st_c, z_corner, True))
+            station_id_map[idx_corner] = st_c
+            boundary_anchors.append((idx_arch, st_a, z_arch, False))
+            station_id_map[idx_arch] = st_a
+
+            if z_arch > 0.65:
+                px, py = ref_xy[idx_arch]
+                nrm_a = _edge_outward_normal_xy(st_a, idx_arch, ref_xy, boundary_loop, shape)
+                side_poles.append(
+                    StretchPoleSpec(
+                        f"S{s+1}",
+                        "side",
+                        float(px),
+                        float(py),
+                        z_arch,
+                        "pvc_cap_apex_pin",
+                        "swivel_cup" if use_swivel_base else "rubber_foot",
+                        tilt_out_deg=tilt_a,
+                        edge_side=st_a,
+                        normal_xy=nrm_a,
+                        erection_order=s + 1,
+                        station_id=st_a,
+                    )
+                )
+            if z_corner > 0.65:
                 cx_p, cy_p = ref_xy[idx_corner]
-                nrm_c = _edge_outward_normal_xy(f"sec{s+1}_corner", idx_corner, ref_xy, boundary_loop, shape)
+                nrm_c = _edge_outward_normal_xy(st_c, idx_corner, ref_xy, boundary_loop, shape)
                 side_poles.append(
                     StretchPoleSpec(
                         f"SC{s+1}",
@@ -1202,13 +1310,14 @@ def _build_flat_stretch_sheet(
                         z_corner,
                         "pvc_cap_apex_pin",
                         "swivel_cup" if use_swivel_base else "rubber_foot",
-                        tilt_out_deg=11.0,
-                        edge_side=f"sec{s+1}_corner",
+                        tilt_out_deg=tilt_c,
+                        edge_side=st_c,
                         normal_xy=nrm_c,
                         erection_order=n_sectors + s + 1,
+                        station_id=st_c,
                     )
                 )
-        return ref_xy, triangles, boundary_loop, [], side_poles, boundary_anchors, [], []
+        return ref_xy, triangles, boundary_loop, [], side_poles, boundary_anchors, [], [], station_id_map
 
     # Rectangular / Manta / Joined Twin / F-Series grid mesh
     nx, ny = _stretch_grid_dims(config, nx=nx, ny=ny)
@@ -1299,18 +1408,34 @@ def _build_flat_stretch_sheet(
             return 0.35 + (eave_h + 0.15 - 0.35) * arch_bell
         return eave_h + (0.15 if shape == "f_series" else 0.0)
 
-    anchor_map: Dict[int, Tuple[str, float, bool, bool]] = {}  # nid -> (side_name, z, is_corner, wants_pole)
+    def _side_for_loop_pos(pos_b: int) -> str:
+        if pos_b < nx:
+            return "south"
+        if pos_b < nx + ny:
+            return "east"
+        if pos_b < 2 * nx + ny:
+            return "north"
+        return "west"
+
+    default_tilt = 9.0 if shape == "f_series" else 11.0
+    # nid -> (station_id, side_name, z, is_corner, wants_pole, tilt_out_deg)
+    anchor_map: Dict[int, Tuple[str, str, float, bool, bool, float]] = {}
     extra_pin_map: Dict[int, float] = {}
 
     corners = [
-        (nid(0, 0), "south_west", _corner_z("south", "west")),
-        (nid(nx, 0), "south_east", _corner_z("south", "east")),
-        (nid(nx, ny), "north_east", _corner_z("north", "east")),
-        (nid(0, ny), "north_west", _corner_z("north", "west")),
+        (nid(0, 0), "corner_sw", "south_west", _corner_z("south", "west")),
+        (nid(nx, 0), "corner_se", "south_east", _corner_z("south", "east")),
+        (nid(nx, ny), "corner_ne", "north_east", _corner_z("north", "east")),
+        (nid(0, ny), "corner_nw", "north_west", _corner_z("north", "west")),
     ]
-    for cn, cname, cz in corners:
-        anchor_map[cn] = (cname, cz, True, cz > 1.2)
+    corner_node_ids = {cn for cn, _cid, _cn, _cz in corners}
+    for cn, st_id, cname, cz in corners:
+        ov_c = perim_ov.get(st_id, {})
+        eff_cz = max(0.12, min(6.5, float(ov_c["height_m"]))) if "height_m" in ov_c else cz
+        eff_tilt = float(ov_c.get("tilt_out_deg", default_tilt))
+        anchor_map[cn] = (st_id, cname, eff_cz, True, eff_cz > 0.65, eff_tilt)
 
+    relocated_pins_to_clear: List[int] = []
     for side_name, is_horiz, fixed_coord, stations, n_tot, span_len in [
         ("south", True, 0, ix_stations, nx, w),
         ("north", True, ny, ix_stations, nx, w),
@@ -1324,15 +1449,19 @@ def _build_flat_stretch_sheet(
             for k in range(1, n_tot):
                 idx = nid(k, fixed_coord) if is_horiz else nid(fixed_coord, k)
                 if k % tie_stride == 0:
-                    anchor_map[idx] = (side_name, 0.15, False, False)
+                    st_id = f"{side_name}_tie_{k}"
+                    ov = perim_ov.get(st_id, {})
+                    z_val = max(0.12, min(6.5, float(ov["height_m"]))) if "height_m" in ov else 0.15
+                    eff_tilt = float(ov.get("tilt_out_deg", default_tilt))
+                    anchor_map[idx] = (st_id, side_name, z_val, False, z_val > 0.65, eff_tilt)
                 else:
                     extra_pin_map[idx] = 0.15
         else:
             if mode == "arch" and shape != "f_series":
                 idx_c0 = nid(0, fixed_coord) if is_horiz else nid(fixed_coord, 0)
                 idx_c1 = nid(n_tot, fixed_coord) if is_horiz else nid(fixed_coord, n_tot)
-                z_c0 = anchor_map.get(idx_c0, ("", eave_h, True, False))[1]
-                z_c1 = anchor_map.get(idx_c1, ("", eave_h, True, False))[1]
+                z_c0 = anchor_map.get(idx_c0, ("", "", eave_h, True, False, default_tilt))[2]
+                z_c1 = anchor_map.get(idx_c1, ("", "", eave_h, True, False, default_tilt))[2]
                 if z_c0 < 1.0:
                     i_adj0 = nid(1, fixed_coord) if is_horiz else nid(fixed_coord, 1)
                     extra_pin_map[i_adj0] = min(eave_h, z_c0 + 0.38)
@@ -1345,25 +1474,58 @@ def _build_flat_stretch_sheet(
                 idx = nid(k, fixed_coord) if is_horiz else nid(fixed_coord, k)
                 frac = k / float(n_tot)
                 is_gut = shape == "joined_twin" and is_horiz and k == nx // 2
-                z_val = _edge_interior_z(side_name, frac, st_ord=st_ord, is_gutter_end=is_gut)
+                st_id = f"coupled_seam_{side_name}" if is_gut else f"{side_name}_{st_ord}"
                 sname_eff = "coupled_seam" if is_gut else side_name
+                ov = perim_ov.get(st_id, {})
+
+                if ("perim_u" in ov) and (not is_gut):
+                    cand = _find_free_boundary_node_for_u(
+                        float(ov["perim_u"]), boundary_loop, set(anchor_map.keys()), corner_node_ids
+                    )
+                    if cand is not None:
+                        idx = cand
+                        try:
+                            pos_b = boundary_loop.index(idx)
+                            sname_eff = _side_for_loop_pos(pos_b)
+                            relocated_pins_to_clear.extend(
+                                [
+                                    boundary_loop[pos_b],
+                                    boundary_loop[(pos_b - 1) % len(boundary_loop)],
+                                    boundary_loop[(pos_b + 1) % len(boundary_loop)],
+                                ]
+                            )
+                        except ValueError:
+                            pass
+
+                z_default = _edge_interior_z(side_name, frac, st_ord=st_ord, is_gutter_end=is_gut)
+                z_val = max(0.12, min(6.5, float(ov["height_m"]))) if "height_m" in ov else z_default
+                eff_tilt = float(ov.get("tilt_out_deg", default_tilt))
                 is_f_touchdown = (shape == "f_series") and (z_val <= 0.6)
-                anchor_map[idx] = (sname_eff, z_val, is_f_touchdown, (z_val > 1.2) and (not is_gut))
+                wants_pole = (z_val > 0.65) and (not is_gut)
+                if wants_pole and idx in extra_pin_map:
+                    del extra_pin_map[idx]
+                anchor_map[idx] = (st_id, sname_eff, z_val, is_f_touchdown, wants_pole, eff_tilt)
+
+    for ni_clr in relocated_pins_to_clear:
+        if ni_clr in extra_pin_map:
+            del extra_pin_map[ni_clr]
 
     side_poles: List[StretchPoleSpec] = []
     boundary_anchors: List[Tuple[int, str, float, bool]] = []
+    station_id_map: Dict[int, str] = {}
     # Number open side poles first (erection order 1..N_side), then corner poles
-    side_pole_nodes: List[Tuple[int, str, float, bool]] = []
-    for node_i, (sname, z_val, is_corner, wants_pole) in sorted(anchor_map.items()):
+    side_pole_nodes: List[Tuple[int, str, str, float, bool, float]] = []
+    for node_i, (st_id, sname, z_val, is_corner, wants_pole, tilt_d) in sorted(anchor_map.items()):
         boundary_anchors.append((node_i, sname, z_val, is_corner))
+        station_id_map[node_i] = st_id
         if wants_pole:
-            side_pole_nodes.append((node_i, sname, z_val, is_corner))
+            side_pole_nodes.append((node_i, st_id, sname, z_val, is_corner, tilt_d))
 
     use_swivel_outer = bool(
         config.use_outer_swivel_bases or config.pole_system == "square_pine" or shape == "f_series"
     )
-    ordered_pole_nodes = [t for t in side_pole_nodes if not t[3]] + [t for t in side_pole_nodes if t[3]]
-    for seq_idx, (node_i, sname, z_val, is_corner) in enumerate(ordered_pole_nodes, start=1):
+    ordered_pole_nodes = [t for t in side_pole_nodes if not t[4]] + [t for t in side_pole_nodes if t[4]]
+    for seq_idx, (node_i, st_id, sname, z_val, is_corner, tilt_d) in enumerate(ordered_pole_nodes, start=1):
         px, py = ref_xy[node_i]
         nrm = _edge_outward_normal_xy(sname, node_i, ref_xy, boundary_loop, shape)
         pole_tag = f"C{seq_idx}" if is_corner else f"S{seq_idx}"
@@ -1376,16 +1538,217 @@ def _build_flat_stretch_sheet(
                 float(z_val),
                 "pvc_cap_apex_pin",
                 "swivel_cup" if use_swivel_outer else "rubber_foot",
-                tilt_out_deg=9.0 if shape == "f_series" else 11.0,
+                tilt_out_deg=float(tilt_d),
                 edge_side=sname,
                 normal_xy=nrm,
                 erection_order=seq_idx,
+                station_id=st_id,
             )
         )
 
     extra_fixed_pins = [(ni, zv) for ni, zv in sorted(extra_pin_map.items()) if ni not in anchor_map]
     soldier_poles = _generate_closed_side_soldier_poles(config)
-    return ref_xy, triangles, boundary_loop, gutter_nodes, side_poles, boundary_anchors, extra_fixed_pins, soldier_poles
+    return (
+        ref_xy,
+        triangles,
+        boundary_loop,
+        gutter_nodes,
+        side_poles,
+        boundary_anchors,
+        extra_fixed_pins,
+        soldier_poles,
+        station_id_map,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Interactive 3D & 2D Rigging Part Manipulation Helpers
+# ---------------------------------------------------------------------------
+
+def set_stretch_pole_height(
+    config: StretchTentConfig,
+    target_id: str,
+    height_m: float,
+    res: Optional[StretchFormFindingResult] = None,
+) -> float:
+    """Shorten or lengthen an internal King/Queen pole, Soldier pole, or Perimeter pole/corner."""
+    for p in config.poles:
+        if p.pole_id == target_id:
+            h = max(1.4, min(9.5, float(height_m)))
+            p.height_m = round(h, 3)
+            return p.height_m
+
+    if target_id.startswith("SW"):
+        h = max(0.8, min(5.5, float(height_m)))
+        config.soldier_overrides.setdefault(target_id, {})["height_m"] = round(h, 3)
+        return round(h, 3)
+
+    station_id = target_id
+    if res is not None and getattr(res, "mesh", None) is not None:
+        for sp in (getattr(res.mesh, "params", None) or {}).get("side_poles", []):
+            if sp.get("pole_id") == target_id and sp.get("station_id"):
+                station_id = str(sp["station_id"])
+                break
+
+    h = max(0.15, min(6.5, float(height_m)))
+    config.perimeter_overrides.setdefault(station_id, {})["height_m"] = round(h, 3)
+    return round(h, 3)
+
+
+def move_stretch_internal_pole(
+    config: StretchTentConfig,
+    pole_id: str,
+    x_m: float,
+    y_m: float,
+) -> Tuple[float, float]:
+    """Reposition an internal King/Queen pole or Soldier pole within tent bounds."""
+    if config.shape == "octa":
+        r_lim = 0.44 * float(config.width_m)
+        r = math.hypot(float(x_m), float(y_m))
+        if r > r_lim and r > 1.0e-6:
+            cx, cy = float(x_m) * (r_lim / r), float(y_m) * (r_lim / r)
+        else:
+            cx, cy = float(x_m), float(y_m)
+    else:
+        cx = max(-0.45 * float(config.width_m), min(0.45 * float(config.width_m), float(x_m)))
+        cy = max(-0.45 * float(config.length_m), min(0.45 * float(config.length_m), float(y_m)))
+
+    cx = round(cx, 2)
+    cy = round(cy, 2)
+    for p in config.poles:
+        if p.pole_id == pole_id:
+            p.x_m = cx
+            p.y_m = cy
+            return cx, cy
+
+    if pole_id.startswith("SW"):
+        ov = config.soldier_overrides.setdefault(pole_id, {})
+        ov["x_m"] = cx
+        ov["y_m"] = cy
+    return cx, cy
+
+
+def move_stretch_outer_pole_to_patch(
+    config: StretchTentConfig,
+    station_id: str,
+    target_xy_m: Tuple[float, float],
+    res: Optional[StretchFormFindingResult] = None,
+) -> Tuple[float, str]:
+    """Slide/relocate an outer perimeter pole to the nearest 500 mm perimeter webbing patch anchoring point."""
+    if res is not None and res.mesh.edge_cables:
+        b_raw = res.mesh.edge_cables[0].node_indices
+        boundary_loop = b_raw[:-1] if len(b_raw) > 2 and b_raw[0] == b_raw[-1] else list(b_raw)
+        pts_xy = res.mesh.nodes[:, :2]
+        raw_sid_map = res.mesh.params.get("station_id_map", {}) or {}
+        occupied = {
+            int(k)
+            for k, v in raw_sid_map.items()
+            if str(v) != station_id
+        }
+        if config.shape == "octa":
+            corners = {boundary_loop[k] for k in range(0, len(boundary_loop), 4)}
+        else:
+            nx, ny = _stretch_grid_dims(config)
+            corners = {
+                0,
+                nx,
+                (ny + 1) * (nx + 1) - 1,
+                ny * (nx + 1),
+            }
+    else:
+        ref_xy, _, boundary_loop, _, _, boundary_anchors, _, _, sid_map = _build_flat_stretch_sheet(config)
+        pts_xy = ref_xy
+        occupied = {ni for ni, sid in sid_map.items() if sid != station_id}
+        corners = {ni for ni, _sn, _zv, is_c in boundary_anchors if is_c}
+
+    n_b = len(boundary_loop)
+    if n_b == 0:
+        return 0.0, ""
+    tx, ty = float(target_xy_m[0]), float(target_xy_m[1])
+    best_pos = 0
+    best_d2 = 1.0e12
+    for pos_i, ni in enumerate(boundary_loop):
+        if ni in corners or ni in occupied:
+            continue
+        dx = float(pts_xy[ni, 0]) - tx
+        dy = float(pts_xy[ni, 1]) - ty
+        d2 = dx * dx + dy * dy
+        if d2 < best_d2:
+            best_d2 = d2
+            best_pos = pos_i
+
+    perim_u = round(float(best_pos) / float(n_b), 5)
+    config.perimeter_overrides.setdefault(station_id, {})["perim_u"] = perim_u
+
+    patch_id = ""
+    if res is not None and getattr(res, "perimeter_patches", None):
+        ni_sel = boundary_loop[best_pos]
+        px, py = float(pts_xy[ni_sel, 0]), float(pts_xy[ni_sel, 1])
+        nearest = min(res.perimeter_patches, key=lambda ptc: math.hypot(ptc.x_m - px, ptc.y_m - py))
+        patch_id = nearest.patch_id
+    return perim_u, patch_id
+
+
+def set_stretch_outer_pole_base_xy(
+    config: StretchTentConfig,
+    station_id: str,
+    base_xy_m: Tuple[float, float],
+    top_xy_m: Tuple[float, float],
+    height_m: float,
+    normal_xy: Tuple[float, float],
+) -> float:
+    """Adjust an outer perimeter pole's outward rake/tilt angle by dragging its base foot radially."""
+    nmag = math.hypot(float(normal_xy[0]), float(normal_xy[1]))
+    nx_u, ny_u = (float(normal_xy[0]) / nmag, float(normal_xy[1]) / nmag) if nmag > 1.0e-6 else (1.0, 0.0)
+    proj = (float(top_xy_m[0]) - float(base_xy_m[0])) * nx_u + (float(top_xy_m[1]) - float(base_xy_m[1])) * ny_u
+    ratio = max(-0.26, min(0.47, proj / max(float(height_m), 0.8)))
+    tilt_deg = round(max(-15.0, min(28.0, math.degrees(math.asin(ratio)))), 1)
+    config.perimeter_overrides.setdefault(station_id, {})["tilt_out_deg"] = tilt_deg
+    return tilt_deg
+
+
+def move_stretch_ground_anchor(
+    config: StretchTentConfig,
+    override_key: str,
+    target_xy_m: Tuple[float, float],
+    res: Optional[StretchFormFindingResult] = None,
+    snap_radius_m: float = 0.45,
+) -> Tuple[float, float, str]:
+    """Relocate a perimeter guy / V-bridle ground anchor to a custom location or snap onto another anchoring point."""
+    tx, ty = float(target_xy_m[0]), float(target_xy_m[1])
+    best_dist = float(snap_radius_m)
+    snap_xy: Optional[Tuple[float, float]] = None
+    snap_id = ""
+
+    for pt in (config.site_anchor_points or []):
+        px, py = float(pt.get("x_m", 0.0)), float(pt.get("y_m", 0.0))
+        d = math.hypot(px - tx, py - ty)
+        if d < best_dist:
+            best_dist = d
+            snap_xy = (px, py)
+            snap_id = str(pt.get("id", "SiteAnchor"))
+
+    if res is not None:
+        for ac in res.anchor_checks:
+            if not ac.override_key or ac.override_key == override_key or ac.anchor_kind == "ground_tie":
+                continue
+            px, py = float(ac.ground_xyz_m[0]), float(ac.ground_xyz_m[1])
+            d = math.hypot(px - tx, py - ty)
+            if d < best_dist:
+                best_dist = d
+                snap_xy = (px, py)
+                snap_id = ac.anchor_id
+
+    gx, gy = snap_xy if snap_xy is not None else (round(tx, 2), round(ty, 2))
+    config.ground_anchor_overrides[override_key] = [round(gx, 3), round(gy, 3)]
+    return round(gx, 3), round(gy, 3), snap_id
+
+
+def reset_stretch_rigging_overrides(config: StretchTentConfig) -> None:
+    """Clear all interactive pole height, patch position, soldier, and ground anchor overrides."""
+    config.perimeter_overrides.clear()
+    config.ground_anchor_overrides.clear()
+    config.soldier_overrides.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -2150,9 +2513,53 @@ def _build_storm_belts(
     return belts
 
 
+def _extract_ga_xy(ov: Any) -> Optional[Tuple[float, float]]:
+    """Extract (x_m, y_m) from ground_anchor_overrides entry (accepts [x, y] list/tuple or {x_m, y_m} dict)."""
+    if isinstance(ov, (list, tuple)) and len(ov) >= 2:
+        return float(ov[0]), float(ov[1])
+    if isinstance(ov, dict) and "x_m" in ov and "y_m" in ov:
+        return float(ov["x_m"]), float(ov["y_m"])
+    return None
+
+
+def _resolve_station_guy_specs(
+    sname: str,
+    z_val: float,
+    is_corner: bool,
+    base_nrm: Tuple[float, float],
+    config: StretchTentConfig,
+    t_guy_kn: float,
+) -> List[Tuple[str, Tuple[float, float], float, bool, float]]:
+    """Return canonical [(anchor_kind, unit_dir_xy, dist_out_m, force_two_peg, t_kn), ...] for one hem station."""
+    guy_out = float(config.guy_offset_m)
+    specs_to_emit: List[Tuple[str, Tuple[float, float], float, bool, float]] = []
+    if sname == "coupled_seam":
+        specs_to_emit.append(("coupled_seam", base_nrm, max(1.5, guy_out), True, t_guy_kn * 1.15))
+    elif is_corner and z_val <= 1.0:
+        corner_dist = 0.95 if config.shape in ("f_series", "octa") else max(0.85, min(guy_out * 0.72, 2.15))
+        specs_to_emit.append(("corner_45", base_nrm, corner_dist, True, t_guy_kn * 1.05))
+    elif is_corner and z_val > 1.0:
+        if config.shape in ("rect", "joined_twin", "manta", "f_series") and any(k in sname for k in ("north", "south")):
+            ux = -1.0 if "west" in sname else 1.0
+            uy = -1.0 if "south" in sname else 1.0
+            specs_to_emit.append(("corner_ortho_x", (ux, 0.0), max(1.5, guy_out), True, t_guy_kn * 0.65))
+            specs_to_emit.append(("corner_ortho_y", (0.0, uy), max(1.5, guy_out), True, t_guy_kn * 0.65))
+        else:
+            ang0 = math.atan2(base_nrm[1], base_nrm[0])
+            for d_ang, tag in ((-0.39, "corner_ortho_x"), (0.39, "corner_ortho_y")):
+                specs_to_emit.append((tag, (math.cos(ang0 + d_ang), math.sin(ang0 + d_ang)), max(1.5, guy_out), True, t_guy_kn * 0.65))
+    elif z_val <= 0.6:
+        specs_to_emit.append(("ground_tie", base_nrm, 0.38, False, max(0.75, t_guy_kn * 0.55)))
+    else:
+        specs_to_emit.append(("side_guy", base_nrm, max(1.5, guy_out), False, t_guy_kn))
+    return specs_to_emit
+
+
 def solve_stretch_form_finding(
     config: StretchTentConfig,
     max_iterations: int = 340,
+    warm_nodes: Optional[np.ndarray] = None,
+    live_preview: bool = False,
 ) -> StretchFormFindingResult:
     """Realistic semi-elastic 4-way/2-way knitted stretch-tent form-finding & stability simulator.
 
@@ -2170,6 +2577,7 @@ def solve_stretch_form_finding(
     terrain = config.terrain
     obstacles = config.obstacles or []
     stage = max(1, min(3, int(getattr(config, "rigging_stage", 3))))
+    ga_overrides: Dict[str, Any] = dict(getattr(config, "ground_anchor_overrides", None) or {})
 
     (
         ref_xy,
@@ -2180,6 +2588,7 @@ def solve_stretch_form_finding(
         boundary_anchors,
         extra_fixed_pins,
         soldier_poles,
+        station_id_map,
     ) = _build_flat_stretch_sheet(config)
 
     inset_pct_cfg = max(0.0, min(16.0, float(getattr(config, "border_inset_pct", 7.5))))
@@ -2214,23 +2623,57 @@ def solve_stretch_form_finding(
     anchor_z_list = []
     fixed_map: Dict[int, np.ndarray] = {}
     anchor_labels: Dict[int, str] = {}
+    anchor_meta_by_ni: Dict[int, Tuple[str, float, bool]] = {
+        ni: (sname, z_rel, is_c) for ni, sname, z_rel, is_c in boundary_anchors
+    }
+    sp_by_station: Dict[str, StretchPoleSpec] = {sp.station_id: sp for sp in side_poles if sp.station_id}
     all_fixed_pins: List[Tuple[int, str, float, bool]] = list(boundary_anchors) + [
         (ni, "arch_hem", zv, False) for ni, zv in extra_fixed_pins
     ]
-    for ni, sname, z_rel, _is_c in all_fixed_pins:
+    n0_w = float(mat.default_prestress_warp_kn_m)
+    n0_f = float(mat.default_prestress_weft_kn_m)
+    for ni, sname, z_rel, is_c in all_fixed_pins:
         xy0 = ref_xy[ni]
         eff_z_rel = 0.15 if stage == 1 else z_rel
         drop_frac = max(0.0, min(1.0, (eave_h - eff_z_rel) / max(eave_h, 1.0)))
         pull_scale = pre_scale - 0.065 * drop_frac
-        ax = xy0[0] * pull_scale
-        ay = xy0[1] * pull_scale
+        ax = float(xy0[0] * pull_scale)
+        ay = float(xy0[1] * pull_scale)
+
+        # Subtle elastic edge coupling if the user relocated ground anchors for this station
+        if ga_overrides and ni in anchor_meta_by_ni:
+            st_id = station_id_map.get(ni, f"{sname}_{ni}")
+            base_nrm = _edge_outward_normal_xy(sname, ni, ref_xy, boundary_loop, config.shape)
+            sp_pre = sp_by_station.get(st_id)
+            if sp_pre is not None and math.hypot(sp_pre.normal_xy[0], sp_pre.normal_xy[1]) > 1e-6:
+                base_nrm = (float(sp_pre.normal_xy[0]), float(sp_pre.normal_xy[1]))
+            pre_specs = _resolve_station_guy_specs(sname, eff_z_rel, is_c, base_nrm, config, 1.5)
+            dx_sum, dy_sum, n_ov = 0.0, 0.0, 0
+            for a_kind, u_dir, dist_out, _ftp, _tkn in pre_specs:
+                ov_xy = _extract_ga_xy(ga_overrides.get(f"{st_id}:{a_kind}"))
+                if ov_xy is not None:
+                    def_gx = ax + u_dir[0] * dist_out
+                    def_gy = ay + u_dir[1] * dist_out
+                    dx_sum += ov_xy[0] - def_gx
+                    dy_sum += ov_xy[1] - def_gy
+                    n_ov += 1
+            if n_ov > 0:
+                dx_pull = (dx_sum / n_ov) * 0.055
+                dy_pull = (dy_sum / n_ov) * 0.055
+                d_mag = math.hypot(dx_pull, dy_pull)
+                if d_mag > 0.18:
+                    dx_pull *= 0.18 / d_mag
+                    dy_pull *= 0.18 / d_mag
+                ax += dx_pull
+                ay += dy_pull
+
         zg_anc = eval_terrain_z(ax, ay, terrain, obstacles)
         az = zg_anc + eff_z_rel
         nodes[ni, 0] = ax
         nodes[ni, 1] = ay
         nodes[ni, 2] = az
         fixed_map[ni] = nodes[ni].copy()
-        if ni in {b[0] for b in boundary_anchors}:
+        if ni in anchor_meta_by_ni:
             anchor_labels[ni] = f"Lug_{sname}_{ni}"
         anchor_xy_list.append([ax, ay])
         anchor_z_list.append(az)
@@ -2279,6 +2722,46 @@ def solve_stretch_form_finding(
     if gutter_nodes and stage > 1:
         for gi in gutter_nodes:
             nodes[gi, 2] = min(nodes[gi, 2], gut_z_target)
+
+    # Warm-start from previous equilibrated canopy during interactive dragging (<50 ms live updates)
+    if (
+        warm_nodes is not None
+        and isinstance(warm_nodes, np.ndarray)
+        and warm_nodes.shape == (n_nodes, 3)
+        and np.all(np.isfinite(warm_nodes))
+    ):
+        nodes_init_dr = warm_nodes.copy()
+        d_anchor = np.zeros((n_nodes, 3), dtype=np.float64)
+        w_sum = np.zeros(n_nodes, dtype=np.float64) + 1e-6
+        pts_all = nodes_init_dr[:, :2]
+        for fi, fxyz in fixed_map.items():
+            delta = fxyz - nodes_init_dr[fi]
+            if float(np.dot(delta, delta)) > 1e-8:
+                r2_f = np.sum((pts_all - nodes_init_dr[fi, :2]) ** 2, axis=1)
+                w_f = np.exp(-r2_f / (3.4 * 3.4))
+                d_anchor += w_f[:, None] * delta[None, :]
+                w_sum += w_f
+        nodes_init_dr += d_anchor / np.maximum(1.0, w_sum)[:, None]
+        for fi, fxyz in fixed_map.items():
+            nodes_init_dr[fi] = fxyz.copy()
+        nodes_init_dr[:, 2] = np.maximum(nodes_init_dr[:, 2], obs_floor_z)
+        if stage > 1:
+            for p, _r_p, r_c, z_cap_top, _mu in pole_contact_data:
+                r2 = (nodes_init_dr[:, 0] - p.x_m) ** 2 + (nodes_init_dr[:, 1] - p.y_m) ** 2
+                near_p = r2 <= max(r_c * r_c, 0.45)
+                if np.any(near_p):
+                    z_cur = float(np.max(nodes_init_dr[near_p, 2]))
+                else:
+                    idx_near = int(np.argmin(r2))
+                    z_cur = float(nodes_init_dr[idx_near, 2])
+                dz_pole = z_cap_top - z_cur
+                if abs(dz_pole) > 1.0e-4:
+                    sig2 = 1.4 if p.role == "soldier" else max(1.8, (0.19 * min(config.width_m, config.length_m)) ** 2)
+                    bell = np.exp(-r2 / sig2)
+                    nodes_init_dr[:, 2] += bell * dz_pole
+            for fi, fxyz in fixed_map.items():
+                nodes_init_dr[fi] = fxyz.copy()
+        nodes = nodes_init_dr
 
     # Precompute Constant Strain Triangle basis in flat unstressed sheet XY
     i0 = triangles[:, 0]
@@ -2338,6 +2821,10 @@ def solve_stretch_form_finding(
             g_out = max(1.5, float(config.guy_offset_m))
             gx_v = float(pt_p[0] + u_nrm[0] * g_out)
             gy_v = float(pt_p[1] + u_nrm[1] * g_out)
+            st_id_v = station_id_map.get(ni, f"{sname}_{ni}")
+            ov_v_xy = _extract_ga_xy(ga_overrides.get(f"{st_id_v}:side_guy"))
+            if ov_v_xy is not None:
+                gx_v, gy_v = ov_v_xy
             gz_v = eval_terrain_z(gx_v, gy_v, terrain, obstacles)
             # Elevated O-ring pull junction held near eave level by outer pole center bridle leg
             oring_pull = np.array(
@@ -2375,6 +2862,11 @@ def solve_stretch_form_finding(
         edge_rope_ea = 4.2
 
     # 1. Solve Nonlinear J-Shaped Knitted Equilibrium (with 720 g/m² gravity, V-Bridles or Internal Border Rope!)
+    eff_max_iters = (
+        min(max_iterations, 28 if warm_nodes is not None else 55)
+        if live_preview
+        else max_iterations
+    )
     nodes, tri_stretch_pct, cap_forces_xyz, residual_ratio, iters_done = _run_knitted_dr_loop(
         nodes_init=nodes,
         ref_xy=ref_xy,
@@ -2401,7 +2893,7 @@ def solve_stretch_form_finding(
         obs_floor_z=obs_floor_z,
         fabric_model=fmodel,
         prestress_scale=max(0.25, ratchet_frac),
-        max_iterations=max_iterations,
+        max_iterations=eff_max_iters,
         tol=0.02,
         v_bridle_ties=v_bridle_ties,
     )
@@ -2448,7 +2940,7 @@ def solve_stretch_form_finding(
 
     # 4. Nonlinear Wind Gust + Pole-Unload ("Pole Drop") Check!
     wind_gust_res: Optional[StretchWindGustResult] = None
-    if config.run_wind_gust_check and stage > 1 and float(config.wind_gust_kmh) > 5.0:
+    if (not live_preview) and config.run_wind_gust_check and stage > 1 and float(config.wind_gust_kmh) > 5.0:
         v_ms = float(config.wind_gust_kmh) / 3.6
         q_pa = 0.5 * 1.225 * v_ms * v_ms
         # Net uplift suction (-0.55*q) + horizontal crosswind drag (+0.18*q) in kN/m^2
@@ -2527,7 +3019,7 @@ def solve_stretch_form_finding(
 
     # 5. Coupled Priority-Flood Rainwater Ponding Dynamic Sag Check!
     ponding_res: Optional[StretchPondingResult] = None
-    if config.run_ponding_check and stage > 1:
+    if (not live_preview) and config.run_ponding_check and stage > 1:
         b_set = set(boundary_loop)
         # Apply an 18 mm cloudburst wet-sheet initiation load (0.18 kN/m^2):
         # steeply pitched canopies shed it completely (0 L trapped), whereas flat/depressed
@@ -2745,6 +3237,7 @@ def solve_stretch_form_finding(
         pt = nodes[ni]
         pt_xyz = (float(pt[0]), float(pt[1]), float(pt[2]))
         sp_match = node_sp_map.get(ni)
+        st_id = station_id_map.get(ni, f"{sname}_{ni}")
         base_nrm = _edge_outward_normal_xy(sname, ni, ref_xy, boundary_loop, config.shape)
         if sp_match is not None and math.hypot(sp_match.normal_xy[0], sp_match.normal_xy[1]) > 1e-6:
             base_nrm = (float(sp_match.normal_xy[0]), float(sp_match.normal_xy[1]))
@@ -2754,32 +3247,20 @@ def solve_stretch_form_finding(
         if z_val <= 0.4:
             t_guy_kn *= 0.85
 
-        specs_to_emit: List[Tuple[str, Tuple[float, float], float, bool, float]] = []
-        if sname == "coupled_seam":
-            specs_to_emit.append(("coupled_seam", base_nrm, max(1.5, guy_out), True, t_guy_kn * 1.15))
-        elif is_corner and z_val <= 1.0:
-            corner_dist = 0.95 if config.shape in ("f_series", "octa") else max(0.85, min(guy_out * 0.72, 2.15))
-            specs_to_emit.append(("corner_45", base_nrm, corner_dist, True, t_guy_kn * 1.05))
-        elif is_corner and z_val > 1.0:
-            if config.shape in ("rect", "joined_twin", "manta", "f_series") and any(k in sname for k in ("north", "south")):
-                ux = -1.0 if "west" in sname else 1.0
-                uy = -1.0 if "south" in sname else 1.0
-                specs_to_emit.append(("corner_ortho_x", (ux, 0.0), max(1.5, guy_out), True, t_guy_kn * 0.65))
-                specs_to_emit.append(("corner_ortho_y", (0.0, uy), max(1.5, guy_out), True, t_guy_kn * 0.65))
-            else:
-                ang0 = math.atan2(base_nrm[1], base_nrm[0])
-                for d_ang, tag in ((-0.39, "corner_ortho_x"), (0.39, "corner_ortho_y")):
-                    specs_to_emit.append((tag, (math.cos(ang0 + d_ang), math.sin(ang0 + d_ang)), max(1.5, guy_out), True, t_guy_kn * 0.65))
-        elif z_val <= 0.6:
-            specs_to_emit.append(("ground_tie", base_nrm, 0.38, False, max(0.75, t_guy_kn * 0.55)))
-        else:
-            specs_to_emit.append(("side_guy", base_nrm, max(1.5, guy_out), False, t_guy_kn))
+        specs_to_emit = _resolve_station_guy_specs(sname, z_val, is_corner, base_nrm, config, t_guy_kn)
 
         use_window_bridle = use_v_bridles_phys
         for a_kind, u_dir, dist_out, force_two_peg, t_kn in specs_to_emit:
             idx_a += 1
+            override_key = f"{st_id}:{a_kind}"
             gx = float(pt[0] + u_dir[0] * dist_out)
             gy = float(pt[1] + u_dir[1] * dist_out)
+            ga_ov_xy = _extract_ga_xy(ga_overrides.get(override_key))
+            if ga_ov_xy is not None:
+                gx, gy = ga_ov_xy
+                d_new = math.hypot(gx - float(pt[0]), gy - float(pt[1]))
+                lever_mult = max(0.85, min(1.45, dist_out / max(d_new, 0.35)))
+                t_kn = t_kn * (0.6 + 0.4 * lever_mult)
             gz = eval_terrain_z(gx, gy, terrain, obstacles)
             g_xyz = (gx, gy, gz)
 
@@ -2832,6 +3313,8 @@ def solve_stretch_form_finding(
                     bridle_right_xyz_m=b_right_xyz,
                     pole_id=sp_match.pole_id if sp_match is not None else "",
                     erection_order=sp_match.erection_order if sp_match is not None else 0,
+                    station_id=st_id,
+                    override_key=override_key,
                 )
             )
 
@@ -2876,6 +3359,7 @@ def solve_stretch_form_finding(
             "side_poles": [sp.to_dict() for sp in side_poles],
             "soldier_poles": [sp.to_dict() for sp in soldier_poles],
             "perimeter_patches": [ptch.to_dict() for ptch in perimeter_patches],
+            "station_id_map": {str(k): str(v) for k, v in station_id_map.items()},
             "gutter_nodes": gutter_nodes,
             "surface_grid": surface_grid,
         },
@@ -2891,7 +3375,12 @@ def solve_stretch_form_finding(
     hem_mass_kg = float(np.sum(b_rest)) * (0.55 * (eff_gsm / 720.0))
     fabric_mass_kg = surf_area * (eff_gsm / 1000.0) + hem_mass_kg
     fabric_weight_kn = fabric_mass_kg * 9.81 / 1000.0
-    k_g, k_h, anti_frac, ponding_nodes = _compute_curvatures_and_ponding(mesh)
+    if live_preview:
+        k_g = np.zeros(n_nodes, dtype=np.float64)
+        k_h = np.zeros(n_nodes, dtype=np.float64)
+        anti_frac, ponding_nodes = 0.75, []
+    else:
+        k_g, k_h, anti_frac, ponding_nodes = _compute_curvatures_and_ponding(mesh)
     c_lens, c_sags = _measure_cable_geometry(mesh)
 
     # 7. Pole Structural Compression (including exact 720 g/m² fabric dead-weight share), Euler Buckling & Slip
