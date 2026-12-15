@@ -282,15 +282,60 @@ class _CmdTensileStretchWorkspace:
         return True
 
 
+class _CmdTensileFormfinderStudio:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_FormfinderStudio"),
+            "MenuText": "Formfinder Studio",
+            "ToolTip": "Formfinder-style interactive parametric tensile membrane designer (drag high/low points, split edges, per-edge cable sag/beam/arch, smooth NURBS CAD without mesh clutter)",
+        }
+
+    def Activated(self):
+        from .formfinder_studio_ui import FormfinderStudioDialog
+
+        dlg = FormfinderStudioDialog(FreeCADGui.getMainWindow())
+        dlg.show()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdTensileMesher:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_Mesher"),
+            "MenuText": "Mesher (FEA / FEM / CFD)",
+            "ToolTip": "On-demand analysis mesher for pure parametric NURBS membranes & stretch tents: prepares Tensile FEA, Modern FEM Workbench studies, Open Wind-Tunnel CFD, and Closed Interior CFD",
+        }
+
+    def Activated(self):
+        from .tensile_mesher_ui import TensileMesherDialog
+
+        dlg = TensileMesherDialog(FreeCADGui.getMainWindow())
+        dlg.exec()
+
+    def IsActive(self):
+        return True
+
+
 class _CmdTensileLiveRigDragger:
     def GetResources(self):
         return {
             "Pixmap": _icon("Tensile_StretchTent"),
-            "MenuText": "Live 3D Rig Dragger",
-            "ToolTip": "Activate interactive 3D rigging drag handles and live shape solver (resize poles, slide perimeter patches, snap ground anchors)",
+            "MenuText": "Live 3D Dragger",
+            "ToolTip": "Activate interactive 3D drag handles (Formfinder membrane control points OR Stretch tent poles, patches & ground anchors)",
         }
 
     def Activated(self):
+        from tensile_core.cad_builder import get_active_tensile_study
+
+        study = get_active_tensile_study()
+        if study is not None and str(getattr(study, "TensileStudyType", "")) == "formfinder_membrane":
+            from .formfinder_live_dragger import toggle_formfinder_3d_dragger
+
+            toggle_formfinder_3d_dragger(study.Document, study)
+            return
+
         from .stretch_tent_ui import show_stretch_tent_workspace
 
         dlg = show_stretch_tent_workspace(FreeCADGui.getMainWindow())
@@ -337,12 +382,14 @@ def register_tensile_commands() -> None:
     """Register all Tensile workbench GUI commands idempotently."""
     cmds = [
         ("Tensile_NewTent", _CmdTensileNewTent()),
+        ("Tensile_FormfinderStudio", _CmdTensileFormfinderStudio()),
         ("Tensile_PresetGallery", _CmdTensilePresetGallery()),
         ("Tensile_StretchWorkspace", _CmdTensileStretchWorkspace()),
         ("Tensile_LiveRigDragger", _CmdTensileLiveRigDragger()),
         ("Tensile_FormFind", _CmdTensileFormFind()),
         ("Tensile_BuildCAD", _CmdTensileBuildCAD()),
         ("Tensile_CurvatureMap", _CmdTensileCurvatureMap()),
+        ("Tensile_Mesher", _CmdTensileMesher()),
         ("Tensile_WindCalculator", _CmdTensileWindCalculator()),
         ("Tensile_RiggingBuilder", _CmdTensileRiggingBuilder()),
         ("Tensile_RunFEA", _CmdTensileRunFEA()),

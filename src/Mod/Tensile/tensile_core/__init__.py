@@ -156,6 +156,36 @@ from .tensile_fea import (
     run_tensile_fea_for_study,
     run_tensile_wind_cfd_and_fea,
 )
+from .formfinder_studio import (
+    FORMFINDER_TEMPLATES,
+    FormfinderEdge,
+    FormfinderInteriorPoint,
+    FormfinderPoint,
+    FormfinderPointReaction,
+    FormfinderSolveResult,
+    FormfinderSpec,
+    add_formfinder_interior_point,
+    build_formfinder_scene,
+    create_formfinder_from_polygon,
+    create_formfinder_template,
+    delete_formfinder_point,
+    move_formfinder_point,
+    set_formfinder_edge_properties,
+    set_formfinder_point_height,
+    set_formfinder_point_role,
+    solve_formfinder_membrane,
+    split_formfinder_edge,
+)
+from .tensile_mesher import (
+    MESHER_TARGET_MODES,
+    TensileMeshConfig,
+    TensileMeshReport,
+    build_closed_interior_fluid_solid,
+    build_thickened_canopy_solid,
+    clear_tensile_analysis_mesh,
+    generate_tensile_analysis_mesh,
+    mesh_nurbs_surface,
+)
 from .wind_normatives import (
     CITY_PRESETS,
     COUNTRY_METADATA,

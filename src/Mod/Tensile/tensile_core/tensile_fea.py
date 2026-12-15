@@ -1193,7 +1193,19 @@ def _apply_fea_result_to_study(study, mesh: TensileMesh, fea_res: TensileFeaResu
     if FreeCAD.GuiUp:
         try:
             shell_obj = study.Document.getObject(f"{study.Name}_MembraneShell")
+            if shell_obj is None:
+                from .cad_builder import _build_membrane_shape
+
+                shell_obj = study.Document.addObject("Part::Feature", f"{study.Name}_MembraneShell")
+                shell_obj.Label = "Calculation Mesh (FEA / Form-Finding)"
+                shell_obj.Shape = _build_membrane_shape(mesh)
+                if shell_obj not in study.Group:
+                    study.addObject(shell_obj)
             if shell_obj is not None and shell_obj.ViewObject is not None:
+                surf_obj = study.Document.getObject(f"{study.Name}_MembraneSurface")
+                if surf_obj is not None and surf_obj.ViewObject is not None:
+                    surf_obj.ViewObject.Visibility = False
+                shell_obj.ViewObject.Visibility = True
                 mat = get_membrane_material(mesh.material_id)
                 allow_kn_m = mat.tensile_strength_warp_kn_m / max(mat.safety_factor_uls, 1.0)
                 face_colors = []

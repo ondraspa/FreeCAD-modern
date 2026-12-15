@@ -129,6 +129,8 @@ const std::unordered_map<std::string, std::vector<QString>>& commandAliasMap()
         {"FEM_ModernNewStudy", {QStringLiteral("fea"), QStringLiteral("stress analysis"), QStringLiteral("calculix"), QStringLiteral("static study")}},
         {"FEM_CfdNewStudy", {QStringLiteral("cfd"), QStringLiteral("fluid flow"), QStringLiteral("openfoam"), QStringLiteral("pipe flow"), QStringLiteral("wind tunnel")}},
         {"FEM_TopOptNewStudy", {QStringLiteral("topology optimization"), QStringLiteral("compliant mechanism"), QStringLiteral("piezo flexure")}},
+        {"Tensile_FormfinderStudio", {QStringLiteral("formfinder"), QStringLiteral("velaria"), QStringLiteral("parametric membrane"), QStringLiteral("tensile studio")}},
+        {"Tensile_Mesher", {QStringLiteral("tent mesher"), QStringLiteral("membrane mesh"), QStringLiteral("fea mesh"), QStringLiteral("cfd domain")}},
         {"Tensile_StretchWorkspace", {QStringLiteral("stretch tent"), QStringLiteral("freeform tent"), QStringLiteral("knitted fabric"), QStringLiteral("pole overflow")}},
         {"Tensile_NewTent", {QStringLiteral("tensile membrane"), QStringLiteral("hypar"), QStringLiteral("canopy"), QStringLiteral("shade sail")}},
         {"Tensile_WindCalculator", {QStringLiteral("wind load"), QStringLiteral("eurocode"), QStringLiteral("snow load")}},

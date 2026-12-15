@@ -262,6 +262,7 @@ def _ensure_study_properties(group) -> None:
         # Persistence & engineering summaries
         ("App::PropertyString", "TensileStudyType", "Tensile", "Preset structure family"),
         ("App::PropertyString", "TensileMeshJson", "Tensile", "Serialized TensileMesh JSON"),
+        ("App::PropertyString", "FormfinderSpecJSON", "Tensile", "Serialized Formfinder parametric membrane spec JSON"),
         ("App::PropertyString", "FormFindingSummaryJson", "Tensile", "Form-finding summary JSON"),
         ("App::PropertyString", "FeaSummaryJson", "Tensile", "Structural FEA summary JSON"),
         ("App::PropertyString", "PatternSummaryJson", "Tensile", "Cutting pattern summary JSON"),
@@ -275,13 +276,15 @@ def _ensure_study_properties(group) -> None:
         ("App::PropertyLength", "LowPointZ", "Form Geometry", "Low corner / eave anchor height"),
         ("App::PropertyFloat", "CableSagPct", "Form Geometry", "Perimeter catenary cable scallop sag (%)"),
         ("App::PropertyInteger", "PointOrBayCount", "Form Geometry", "Number of corners, masts, bays, arches, or hoops"),
-        # Live Form-Finding & Calculation Mesh controls
+        # Live Form-Finding & Mesher controls
         ("App::PropertyFloat", "PrestressWarp", "Form-Finding", "Membrane warp prestress (kN/m)"),
         ("App::PropertyFloat", "PrestressWeft", "Form-Finding", "Membrane weft prestress (kN/m)"),
         ("App::PropertyFloat", "InternalPressurePa", "Form-Finding", "Internal pneumatic pressure (Pa)"),
-        ("App::PropertyInteger", "MeshResolution", "Form-Finding", "Underlying calculation mesh density"),
+        ("App::PropertyInteger", "MeshResolution", "Form-Finding", "Underlying form-finding grid density"),
         ("App::PropertyBool", "AutoFormFind", "Form-Finding", "Automatically solve FDM+DR equilibrium on parameter change"),
-        # Display & Calculation Mesh Visibility (Mesh HIDDEN by default!)
+        ("App::PropertyBool", "PureParametricMode", "Form-Finding", "Keep pure smooth NURBS CAD surface without generating FEA/CFD mesh objects until Mesher is run"),
+        ("App::PropertyFloat", "AnalysisMeshTargetSizeMm", "Form-Finding", "Target element size (mm) for on-demand FEA / FEM / CFD mesher"),
+        # Display & Calculation Mesh Visibility (Mesh HIDDEN / omitted by default!)
         ("App::PropertyBool", "SmoothNurbsSurface", "Display", "Render smooth analytical NURBS membrane surface"),
         ("App::PropertyBool", "ShowCalculationMesh", "Display", "Show underlying FEA/form-finding calculation triangle mesh"),
         ("App::PropertyBool", "ShowHardware", "Display", "Show 3D masts, arches, cables & anchor plates"),
@@ -291,6 +294,7 @@ def _ensure_study_properties(group) -> None:
         ("App::PropertyInteger", "CalculationNodes", "Summary", "Calculation mesh node count"),
         ("App::PropertyInteger", "CalculationTriangles", "Summary", "Calculation mesh triangle count"),
         ("App::PropertyString", "SurfaceRepresentation", "Summary", "Active CAD surface representation"),
+        ("App::PropertyString", "AnalysisMeshStatus", "Summary", "On-demand FEA/FEM/CFD analysis mesh status"),
     ]
     defaults = {
         "SpanX": 8000.0,
@@ -304,10 +308,13 @@ def _ensure_study_properties(group) -> None:
         "InternalPressurePa": 0.0,
         "MeshResolution": 14,
         "AutoFormFind": True,
+        "PureParametricMode": False,
+        "AnalysisMeshTargetSizeMm": 450.0,
         "SmoothNurbsSurface": True,
         "ShowCalculationMesh": False,
         "ShowHardware": True,
         "ShowCurvatureMap": False,
+        "AnalysisMeshStatus": "Not Meshed (Pure Parametric NURBS)",
     }
     for ptype, pname, pgroup, pdoc in props:
         if not hasattr(group, pname):
@@ -556,6 +563,25 @@ def _regenerate_mesh_from_study_properties(study) -> Optional[TensileMesh]:
             pole_id=pol_id,
             prestress_kn_m=ps_w,
         )
+    elif ptype == "formfinder_membrane" and hasattr(study, "FormfinderSpecJSON") and study.FormfinderSpecJSON:
+        from .formfinder_studio import (
+            FormfinderSpec,
+            scale_formfinder_spec_to_bounds,
+            solve_formfinder_membrane,
+        )
+
+        spec = FormfinderSpec.from_dict(json.loads(study.FormfinderSpecJSON))
+        scale_formfinder_spec_to_bounds(spec, sx_m, sy_m, hz_m, lz_m, default_sag_pct=sag)
+        spec.prestress_warp_kn_m = ps_w
+        spec.prestress_weft_kn_m = ps_f
+        spec.internal_pressure_pa = p_int
+        spec.material_id = mat_id
+        spec.cable_id = cab_id
+        spec.pole_id = pol_id
+        spec.grid_density = max(6, min(22, res))
+        ff_res = solve_formfinder_membrane(spec, live_preview=False)
+        study.FormfinderSpecJSON = json.dumps(spec.to_dict())
+        return ff_res.mesh
     elif ptype.startswith("stretch_") and hasattr(study, "StretchConfigJSON") and study.StretchConfigJSON:
         from .stretch_tent import StretchTentConfig, solve_stretch_form_finding
 
@@ -609,6 +635,18 @@ def apply_membrane_display_state(
 
     if mesh is None:
         mesh = load_mesh_from_study(study)
+
+    # Lazily materialize calculation shell ONLY if user explicitly requests mesh/curvature/faceted view on a pure-parametric study
+    if (show_curv or show_calc_mesh or not smooth) and shell_obj is None and mesh is not None:
+        try:
+            shell_obj = doc.addObject("Part::Feature", f"{prefix}_MembraneShell")
+            shell_obj.Label = "Calculation Mesh (FEA / Form-Finding)"
+            shell_obj.Shape = _build_membrane_shape(mesh)
+            if shell_obj not in study.Group:
+                study.addObject(shell_obj)
+            shell_obj.purgeTouched()
+        except Exception:
+            shell_obj = None
 
     mat_rgb = (0.94, 0.95, 0.96)
     transp = 12
@@ -788,6 +826,38 @@ class ParametricTensileStudyProxy:
                     stretch_res=sres,
                     study_name=obj.Name,
                     show_calculation_mesh=bool(getattr(obj, "ShowCalculationMesh", False)),
+                    pure_parametric=bool(getattr(obj, "PureParametricMode", True)),
+                    recompute_doc=False,
+                )
+            return
+
+        if ptype == "formfinder_membrane" and hasattr(obj, "FormfinderSpecJSON") and obj.FormfinderSpecJSON:
+            from .formfinder_studio import (
+                FormfinderSpec,
+                build_formfinder_scene,
+                scale_formfinder_spec_to_bounds,
+                solve_formfinder_membrane,
+            )
+
+            spec = FormfinderSpec.from_dict(json.loads(obj.FormfinderSpecJSON))
+            sx_m = max(1.0, float(obj.SpanX.Value) / 1000.0)
+            sy_m = max(1.0, float(obj.SpanY.Value) / 1000.0)
+            hz_m = max(0.5, float(obj.HighPointZ.Value) / 1000.0)
+            lz_m = max(0.0, float(obj.LowPointZ.Value) / 1000.0)
+            sag = max(2.0, min(22.0, float(obj.CableSagPct)))
+            scale_formfinder_spec_to_bounds(spec, sx_m, sy_m, hz_m, lz_m, default_sag_pct=sag)
+            spec.prestress_warp_kn_m = max(0.05, float(obj.PrestressWarp))
+            spec.prestress_weft_kn_m = max(0.05, float(obj.PrestressWeft))
+            spec.internal_pressure_pa = max(0.0, float(obj.InternalPressurePa))
+            spec.grid_density = max(6, min(22, int(obj.MeshResolution)))
+            ff_sres = solve_formfinder_membrane(spec, live_preview=False)
+            with _study_sync_guard(key):
+                build_formfinder_scene(
+                    obj.Document,
+                    spec,
+                    solve_res=ff_sres,
+                    study_name=obj.Name,
+                    pure_parametric=bool(getattr(obj, "PureParametricMode", True)),
                     recompute_doc=False,
                 )
             return
@@ -810,6 +880,7 @@ class ParametricTensileStudyProxy:
             ff_result=ff_result,
             build_cad_hardware=True,
             show_curvature_colors=bool(getattr(obj, "ShowCurvatureMap", False)),
+            pure_parametric=bool(getattr(obj, "PureParametricMode", False)),
         )
 
     def onChanged(self, obj, prop: str) -> None:
@@ -875,8 +946,14 @@ def _rebuild_study_children(
     ff_result: Optional[FormFindingResult] = None,
     build_cad_hardware: bool = True,
     show_curvature_colors: bool = False,
+    pure_parametric: bool = False,
 ) -> None:
-    """Populate smooth NURBS membrane surface, hidden calculation mesh, and 3D hardware inside `study`."""
+    """Populate smooth NURBS membrane surface, optional calculation mesh, and 3D hardware inside `study`.
+
+    When ``pure_parametric=True`` and neither curvature overlay nor calculation-mesh display is
+    active, ONLY the smooth analytical NURBS CAD surface (`MembraneSurface`) and 3D structural
+    hardware are built — zero calculation mesh objects clutter the document until the Mesher runs!
+    """
     import FreeCAD
     import Part
 
@@ -895,26 +972,49 @@ def _rebuild_study_children(
     mem_surf_obj.Shape = smooth_shape
     _attach(mem_surf_obj)
 
-    # 2. Exact Faceted Calculation Mesh Shell (for FEA/CFD/Curvature/Patterning; HIDDEN by default!)
-    mem_brep_obj = doc.getObject(f"{prefix}_MembraneShell")
-    if mem_brep_obj is None:
-        mem_brep_obj = doc.addObject("Part::Feature", f"{prefix}_MembraneShell")
-    mem_brep_obj.Label = "Calculation Mesh (FEA / Form-Finding)"
-    mem_brep_obj.Shape = _build_membrane_shape(mesh)
-    _attach(mem_brep_obj)
+    need_calc_mesh = (
+        (not pure_parametric)
+        or bool(show_curvature_colors)
+        or bool(getattr(study, "ShowCalculationMesh", False))
+        or (not bool(getattr(study, "SmoothNurbsSurface", True)))
+    )
 
-    # 3. Optional Fast Tessellated Export Mesh (hidden by default)
-    mem_mesh_obj = _build_mesh_object(doc, f"{prefix}_MembraneMesh", mesh)
-    if mem_mesh_obj is not None:
-        mem_mesh_obj.Label = "Export Mesh (STL / OBJ)"
-        _attach(mem_mesh_obj)
+    if need_calc_mesh:
+        # 2. Exact Faceted Calculation Mesh Shell (for FEA/CFD/Curvature/Patterning; HIDDEN by default!)
+        mem_brep_obj = doc.getObject(f"{prefix}_MembraneShell")
+        if mem_brep_obj is None:
+            mem_brep_obj = doc.addObject("Part::Feature", f"{prefix}_MembraneShell")
+        mem_brep_obj.Label = "Calculation Mesh (FEA / Form-Finding)"
+        mem_brep_obj.Shape = _build_membrane_shape(mesh)
+        _attach(mem_brep_obj)
+
+        # 3. Optional Fast Tessellated Export Mesh (hidden by default)
+        mem_mesh_obj = _build_mesh_object(doc, f"{prefix}_MembraneMesh", mesh)
+        if mem_mesh_obj is not None:
+            mem_mesh_obj.Label = "Export Mesh (STL / OBJ)"
+            _attach(mem_mesh_obj)
 
     # Sync all live parametric Data properties & engineering summary readouts
     _sync_parametric_props_from_mesh(study, mesh, surf_desc, ff_result)
 
-    if show_curvature_colors:
-        key = (doc.Name, study.Name)
-        with _study_sync_guard(key):
+    key = (doc.Name, study.Name)
+    with _study_sync_guard(key):
+        if hasattr(study, "PureParametricMode"):
+            study.PureParametricMode = bool(pure_parametric)
+        if hasattr(study, "AnalysisMeshStatus"):
+            has_am = (
+                doc.getObject(f"{prefix}_AnalysisMesh") is not None
+                or doc.getObject(f"{prefix}_ModernFemStudy") is not None
+                or doc.getObject(f"{prefix}_CfdWindTunnelFluid") is not None
+                or doc.getObject(f"{prefix}_CfdInteriorFluid") is not None
+            )
+            if pure_parametric:
+                study.AnalysisMeshStatus = (
+                    "Out of Date — Re-Mesh Needed"
+                    if has_am
+                    else "Not Meshed (Pure Parametric NURBS)"
+                )
+        if show_curvature_colors:
             study.ShowCurvatureMap = True
 
     # 4. Structural Hardware CAD (Masts, Arches, Bale Rings, Flexible Poles, Cables, Anchor Baseplates)
@@ -1034,14 +1134,14 @@ def create_or_update_tensile_study(
     build_cad_hardware: bool = True,
     show_curvature_colors: bool = False,
     show_calculation_mesh: Optional[bool] = None,
+    pure_parametric: Optional[bool] = None,
     recompute_doc: bool = True,
 ):
     """Create or update a live parametric FreeCAD TensileStudy group.
 
-    By default renders a smooth C2 analytical NURBS membrane surface while keeping the
-    underlying FEA/form-finding calculation triangle mesh hidden (`ShowCalculationMesh = False`).
-    Editing SpanX, SpanY, HighPointZ, LowPointZ, CableSagPct, Prestress, or MeshResolution in
-    the FreeCAD Data tab or Inspector automatically re-solves equilibrium and updates the CAD model.
+    Supports both pure CAD-first parametric mode (`pure_parametric=True`, creating ONLY
+    the smooth analytical NURBS surface + 3D hardware until the dedicated Mesher runs)
+    and legacy eager calculation-mesh mode when `pure_parametric=False`.
     """
     import FreeCAD
 
@@ -1057,11 +1157,18 @@ def create_or_update_tensile_study(
     study.Label = f"Tensile — {mesh.preset_type.replace('_', ' ').title()}"
     _ensure_study_properties(study)
 
+    is_pure = (
+        bool(pure_parametric)
+        if pure_parametric is not None
+        else bool(getattr(study, "PureParametricMode", False))
+    )
+
     key = (doc.Name, study.Name)
     with _study_sync_guard(key):
         if show_calculation_mesh is not None:
             study.ShowCalculationMesh = bool(show_calculation_mesh)
         study.ShowCurvatureMap = bool(show_curvature_colors)
+        study.PureParametricMode = is_pure
         _rebuild_study_children(
             doc,
             study,
@@ -1069,6 +1176,7 @@ def create_or_update_tensile_study(
             ff_result=ff_result,
             build_cad_hardware=build_cad_hardware,
             show_curvature_colors=show_curvature_colors,
+            pure_parametric=is_pure,
         )
 
     # Recompute non-reentrantly so FreeCAD marks the group up-to-date cleanly

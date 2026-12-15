@@ -335,9 +335,11 @@ void ContextActionRegistry::registerDefaultRules()
     registerShortcutBar(ShortcutBarContext {
         .contextId = "Tensile",
         .commands = {
-            "Tensile_NewTent",
+            "Tensile_FormfinderStudio",
             "Tensile_StretchWorkspace",
+            "Tensile_NewTent",
             "Tensile_FormFind",
+            "Tensile_Mesher",
             "Tensile_BuildCAD",
             "Tensile_CurvatureMap",
             "Tensile_WindCalculator",

@@ -721,10 +721,11 @@ void CommandRibbonRegistry::registerDefaultContexts()
                 .id = "tensile_setup",
                 .title = "Tent & Rigging",
                 .commands = {
+                    {"Tensile_FormfinderStudio", Large, "Formfinder"},
+                    {"Tensile_StretchWorkspace", Large, "Stretch Tent"},
                     {"Tensile_NewTent", Large, "New Tent"},
                     {"Tensile_PresetGallery", Large, "Tent Presets"},
-                    {"Tensile_StretchWorkspace", Large, "Stretch Tent"},
-                    {"Tensile_LiveRigDragger", Large, "Live 3D Rig"},
+                    {"Tensile_LiveRigDragger", Large, "Live 3D Drag"},
                     {"Tensile_Inspector", Large, "Inspector"},
                     {"Tensile_BuildCAD", Large, "3D Steel"},
                     {"Tensile_RiggingBuilder", Large, "Rigging Sim"},
@@ -740,8 +741,9 @@ void CommandRibbonRegistry::registerDefaultContexts()
             },
             RibbonGroupDef {
                 .id = "tensile_analysis",
-                .title = "Wind & FEA",
+                .title = "Mesher, Wind & FEA",
                 .commands = {
+                    {"Tensile_Mesher", Large, "Mesher"},
                     {"Tensile_WindCalculator", Large, "Wind / Snow"},
                     {"Tensile_RunFEA", Large, "NLGEOM FEA"},
                     {"Tensile_WindCFD", Large, "Wind CFD"},

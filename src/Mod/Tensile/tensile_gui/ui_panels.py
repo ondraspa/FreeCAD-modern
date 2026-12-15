@@ -681,10 +681,21 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         norm_row1.addWidget(self.rig_btn)
         norm_l.addLayout(norm_row1)
 
-        self.stretch_ws_btn = QtWidgets.QPushButton("Freeform Stretch Tent Workspace...")
+        ws_row = QtWidgets.QHBoxLayout()
+        self.formfinder_ws_btn = QtWidgets.QPushButton("Formfinder Studio...")
+        self.formfinder_ws_btn.setStyleSheet("font-weight:bold;")
+        self.formfinder_ws_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_FormfinderStudio"))
+        self.stretch_ws_btn = QtWidgets.QPushButton("Stretch Tent Studio...")
         self.stretch_ws_btn.setStyleSheet("font-weight:bold;")
         self.stretch_ws_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_StretchWorkspace"))
-        norm_l.addWidget(self.stretch_ws_btn)
+        ws_row.addWidget(self.formfinder_ws_btn)
+        ws_row.addWidget(self.stretch_ws_btn)
+        norm_l.addLayout(ws_row)
+
+        self.mesher_btn = QtWidgets.QPushButton("Mesher → FEA / Modern FEM / Fluid CFD...")
+        self.mesher_btn.setStyleSheet("font-weight:bold; color:#10b981;")
+        self.mesher_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_Mesher"))
+        norm_l.addWidget(self.mesher_btn)
 
         self.norm_rep_btn = QtWidgets.QPushButton("Generate Normative Compliance Report (EU/CZ/ES)")
         self.norm_rep_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_ComplianceReport"))
@@ -740,8 +751,15 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
             self._syncing_ui = False
 
         surf_rep = str(getattr(study, "SurfaceRepresentation", "Smooth NURBS") or "Smooth NURBS")
+        pure_mode = bool(getattr(study, "PureParametricMode", False))
+        mesh_stat = str(getattr(study, "AnalysisMeshStatus", "") or "")
         mesh_state = "Visible" if bool(getattr(study, "ShowCalculationMesh", False)) else "Hidden"
         n_tris = int(getattr(study, "CalculationTriangles", 0))
+        mesh_line = (
+            f"CAD Mode: <b>Pure NURBS</b> ({mesh_stat or 'Not Meshed'})"
+            if pure_mode
+            else f"Calc Mesh: {n_tris} tris (<b>{mesh_state}</b>)"
+        )
         if getattr(study, "FormFindingSummaryJson", ""):
             try:
                 s = json.loads(study.FormFindingSummaryJson)
@@ -749,7 +767,7 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
                 self.ff_status.setText(
                     f"<b>{study.Label}</b><br>"
                     f"Surface: <b>{surf_rep}</b><br>"
-                    f"Calc Mesh: {n_tris} tris (<b>{mesh_state}</b>) | Area: <b>{s.get('surface_area_m2', 0):.1f} m&sup2;</b><br>"
+                    f"{mesh_line} | Area: <b>{s.get('surface_area_m2', 0):.1f} m&sup2;</b><br>"
                     f"Anticlastic: <b>{s.get('anticlastic_fraction', 0) * 100:.0f}%</b> | "
                     f"Residual: {s.get('residual_ratio', 0):.1e} | {warn}"
                 )
@@ -757,7 +775,7 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
                 pass
         else:
             self.ff_status.setText(
-                f"<b>{study.Label}</b><br>Surface: <b>{surf_rep}</b> | Calc Mesh: {n_tris} tris ({mesh_state})"
+                f"<b>{study.Label}</b><br>Surface: <b>{surf_rep}</b> | {mesh_line}"
             )
 
         if getattr(study, "FeaSummaryJson", ""):

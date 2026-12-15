@@ -4573,11 +4573,36 @@ def _apply_stretch_viewport_colors(
         return
     shell_obj = study.Document.getObject(f"{study.Name}_MembraneShell")
     surf_obj = study.Document.getObject(f"{study.Name}_MembraneSurface")
-    if shell_obj is None or shell_obj.ViewObject is None:
-        return
 
     show_mesh = bool(getattr(study, "ShowCalculationMesh", False))
     use_smooth = bool(getattr(study, "SmoothNurbsSurface", True)) and surf_obj is not None and surf_obj.ViewObject is not None
+
+    if color_mode == "fabric" and use_smooth and not show_mesh:
+        _, rgb = STRETCH_FABRIC_COLORS.get(stretch_res.config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
+        transp = 12 if stretch_res.config.fabric_color == "white_translucent" else 0
+        surf_obj.ViewObject.ShapeColor = rgb
+        surf_obj.ViewObject.Transparency = transp
+        surf_obj.ViewObject.DisplayMode = "Shaded"
+        surf_obj.ViewObject.Visibility = True
+        if shell_obj is not None and shell_obj.ViewObject is not None:
+            shell_obj.ViewObject.Visibility = False
+        return
+
+    if shell_obj is None:
+        try:
+            from .cad_builder import _build_membrane_shape
+
+            shell_obj = study.Document.addObject("Part::Feature", f"{study.Name}_MembraneShell")
+            shell_obj.Label = "Calculation Mesh (FEA / Form-Finding)"
+            shell_obj.Shape = _build_membrane_shape(stretch_res.mesh)
+            if shell_obj not in study.Group:
+                study.addObject(shell_obj)
+            shell_obj.purgeTouched()
+        except Exception:
+            shell_obj = None
+
+    if shell_obj is None or shell_obj.ViewObject is None:
+        return
 
     if color_mode == "knit_lockup" and len(stretch_res.tri_knit_zones) == len(shell_obj.Shape.Faces):
         # 0=Slack/Flutter (Blue), 1=Soft Shaping (Green), 2=Knit-Locked Wind-Stable (Gold), 3=Over-Stretched (Red)
@@ -4657,10 +4682,16 @@ def build_stretch_tent_scene(
     study_name: str = "TensileStudy",
     color_mode: str = "fabric",
     show_calculation_mesh: Optional[bool] = None,
+    pure_parametric: bool = True,
     recompute_doc: bool = True,
     progress_cb: Optional[Callable[[int, str], None]] = None,
 ) -> Tuple[Any, StretchFormFindingResult, RiggingAssemblyResult]:
-    """Build complete 3D FreeCAD stretch tent study, terrain/obstacles, rigging hardware, slip vectors & BOM."""
+    """Build complete 3D FreeCAD stretch tent study, terrain/obstacles, rigging hardware, slip vectors & BOM.
+
+    In default Pure Parametric CAD mode (`pure_parametric=True`), creates ONLY the smooth analytical
+    NURBS canopy (`MembraneSurface`) plus 3D Freeform rigging hardware — zero mesh objects are created
+    until the user runs the dedicated Tensile Mesher for FEA / Modern FEM / Fluid CFD.
+    """
     import FreeCAD
     import Part
 
@@ -4669,7 +4700,7 @@ def build_stretch_tent_scene(
         stretch_res = solve_stretch_form_finding(config, progress_cb=solve_cb)
 
     if progress_cb is not None:
-        progress_cb(87, f"Building smooth NURBS canopy surface & calculation mesh ({len(stretch_res.mesh.triangles)} tris)...")
+        progress_cb(87, "Building smooth analytical NURBS canopy surface (pure parametric CAD)...")
 
     terrain = config.terrain
     obstacles = config.obstacles or []
@@ -4697,6 +4728,7 @@ def build_stretch_tent_scene(
                 except Exception:
                     pass
 
+    eff_pure = bool(pure_parametric) and (not bool(show_calculation_mesh)) and (color_mode == "fabric")
     study = create_or_update_tensile_study(
         doc,
         stretch_res.mesh,
@@ -4704,6 +4736,7 @@ def build_stretch_tent_scene(
         study_name=study_name,
         build_cad_hardware=False,
         show_calculation_mesh=show_calculation_mesh,
+        pure_parametric=eff_pure,
         recompute_doc=False,
     )
 

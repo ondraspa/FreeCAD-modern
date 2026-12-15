@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="ffGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <path d="M10 18 Q32 28 54 12 Q44 36 52 50 Q30 40 12 52 Q20 34 10 18 Z" fill="url(#ffGrad)" fill-opacity="0.88" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M10 18 Q32 33 52 50 M54 12 Q32 33 12 52" fill="none" stroke="#e0f2fe" stroke-width="1.8" stroke-dasharray="3,2"/>
+  <circle cx="10" cy="18" r="4.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+  <circle cx="54" cy="12" r="4.5" fill="#f59e0b" stroke="#0f172a" stroke-width="1.8"/>
+  <circle cx="52" cy="50" r="4" fill="#38bdf8" stroke="#0f172a" stroke-width="1.8"/>
+  <circle cx="12" cy="52" r="4" fill="#38bdf8" stroke="#0f172a" stroke-width="1.8"/>
+  <circle cx="32" cy="31" r="4" fill="#ec4899" stroke="#0f172a" stroke-width="1.8"/>
+</svg>

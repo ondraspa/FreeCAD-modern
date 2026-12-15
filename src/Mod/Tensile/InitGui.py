@@ -25,6 +25,7 @@ class TensileWorkbench(FreeCADGui.Workbench):
 
         design_cmds = [
             "Tensile_NewTent",
+            "Tensile_FormfinderStudio",
             "Tensile_PresetGallery",
             "Tensile_StretchWorkspace",
             "Tensile_LiveRigDragger",
@@ -34,6 +35,7 @@ class TensileWorkbench(FreeCADGui.Workbench):
             "Tensile_CurvatureMap",
         ]
         sim_cmds = [
+            "Tensile_Mesher",
             "Tensile_WindCalculator",
             "Tensile_RunFEA",
             "Tensile_WindCFD",

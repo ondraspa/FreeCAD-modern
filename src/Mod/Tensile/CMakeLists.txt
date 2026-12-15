@@ -27,6 +27,8 @@ SET(Tensile_Core_SRCS
     tensile_core/stretch_tentbook.py
     tensile_core/tent_snap.py
     tensile_core/terrain_scan.py
+    tensile_core/formfinder_studio.py
+    tensile_core/tensile_mesher.py
 )
 
 SET(Tensile_Gui_SRCS
@@ -37,6 +39,9 @@ SET(Tensile_Gui_SRCS
     tensile_gui/terrain_scan_ui.py
     tensile_gui/stretch_tent_ui.py
     tensile_gui/stretch_live_dragger.py
+    tensile_gui/formfinder_live_dragger.py
+    tensile_gui/formfinder_studio_ui.py
+    tensile_gui/tensile_mesher_ui.py
     tensile_gui/commands.py
 )
 
@@ -52,11 +57,14 @@ SET(Tensile_Test_SRCS
     tensile_test/test_stretch_tentbook.py
     tensile_test/test_parametric_surface.py
     tensile_test/test_freeform_rigging_and_multipole.py
+    tensile_test/test_formfinder_and_mesher.py
 )
 
 SET(Tensile_Icon_SRCS
     Resources/icons/Tensile_Workbench.svg
     Resources/icons/Tensile_NewTent.svg
+    Resources/icons/Tensile_FormfinderStudio.svg
+    Resources/icons/Tensile_Mesher.svg
     Resources/icons/Tensile_StretchTent.svg
     Resources/icons/Tensile_FormFind.svg
     Resources/icons/Tensile_BuildCAD.svg
