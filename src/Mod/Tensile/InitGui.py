@@ -11,8 +11,11 @@ import FreeCADGui
 class TensileWorkbench(FreeCADGui.Workbench):
     """Architectural tent & tensile membrane engineering workbench."""
 
-    MenuText = "Tensile"
-    ToolTip = "Tent & Tensile Membrane Engineering: Form-Finding, Nonlinear FEA, Wind CFD & CNC Cutting Patterns"
+    MenuText = "Membrane (K3 / Formfinder)"
+    ToolTip = (
+        "Architectural Tensile Membrane & K3-Tent Workbench: "
+        "Formfinder Velarias, K3 Clear-Span Halls/Pagodas/Arcum/Domes, Geodesic Patterning, Mesher -> FEA/CFD"
+    )
 
     def __init__(self):
         mod_dir = os.path.join(FreeCAD.getHomePath(), "Mod", "Tensile")
@@ -24,15 +27,16 @@ class TensileWorkbench(FreeCADGui.Workbench):
         register_tensile_commands()
 
         design_cmds = [
-            "Tensile_NewTent",
             "Tensile_FormfinderStudio",
+            "Tensile_K3TentMacro",
+            "Tensile_NewTent",
             "Tensile_PresetGallery",
-            "Tensile_StretchWorkspace",
             "Tensile_LiveRigDragger",
             "Tensile_FormFind",
             "Tensile_BuildCAD",
             "Tensile_RiggingBuilder",
             "Tensile_CurvatureMap",
+            "Tensile_StretchWorkspace",
         ]
         sim_cmds = [
             "Tensile_Mesher",
@@ -53,6 +57,12 @@ class TensileWorkbench(FreeCADGui.Workbench):
 
     def Activated(self):
         try:
+            from tensile_gui.stretch_designer_dock import hide_stretch_designer_dock
+
+            hide_stretch_designer_dock()
+        except Exception:
+            pass
+        try:
             from tensile_gui.ui_panels import show_tensile_inspector
 
             show_tensile_inspector(True)
@@ -71,4 +81,86 @@ class TensileWorkbench(FreeCADGui.Workbench):
         return "Gui::PythonWorkbench"
 
 
+class StretchTentWorkbench(FreeCADGui.Workbench):
+    """Dedicated Freeform & RHI Stretch Tent Designer Workbench."""
+
+    MenuText = "Stretch Tent"
+    ToolTip = (
+        "Freeform & RHI Stretch Tent Designer (Drag-and-Drop Rigging, "
+        "Custom Fit Polygons, 1500 mm CMT Strips, Joining Gutters & EN 13782 Tent Book)"
+    )
+
+    def __init__(self):
+        mod_dir = os.path.join(FreeCAD.getHomePath(), "Mod", "Tensile")
+        self.Icon = os.path.join(mod_dir, "Resources", "icons", "StretchTent_Workbench.svg")
+
+    def Initialize(self):
+        from tensile_gui.commands import register_tensile_commands
+
+        register_tensile_commands()
+        self.appendToolbar(
+            "Stretch Tent Studio",
+            [
+                "Stretch_DesignerDock",
+                "Stretch_NewPreset",
+                "Stretch_CustomFitPolygon",
+                "Stretch_ConnectTent",
+                "Tensile_LiveRigDragger",
+                "Tensile_BuildCAD",
+                "Stretch_CmtSheet",
+                "Tensile_WindCalculator",
+                "Tensile_ComplianceReport",
+                "Tensile_Mesher",
+                "Tensile_RunFEA",
+                "Tensile_WindCFD",
+                "Tensile_StretchWorkspace",
+            ],
+        )
+        self.appendMenu(
+            "Stretch Tent",
+            [
+                "Stretch_DesignerDock",
+                "Stretch_NewPreset",
+                "Stretch_CustomFitPolygon",
+                "Stretch_ConnectTent",
+                "Stretch_CmtSheet",
+                "Tensile_LiveRigDragger",
+                "Tensile_BuildCAD",
+                "Tensile_PresetGallery",
+                "Tensile_WindCalculator",
+                "Tensile_ComplianceReport",
+                "Tensile_Mesher",
+                "Tensile_RunFEA",
+                "Tensile_WindCFD",
+                "Tensile_StretchWorkspace",
+            ],
+        )
+
+    def Activated(self):
+        try:
+            from tensile_gui.ui_panels import hide_tensile_inspector
+
+            hide_tensile_inspector()
+        except Exception:
+            pass
+        try:
+            from tensile_gui.stretch_designer_dock import show_stretch_designer_dock
+
+            show_stretch_designer_dock(True)
+        except Exception as exc:
+            FreeCAD.Console.PrintWarning(f"Stretch Tent designer dock open failed: {exc}\n")
+
+    def Deactivated(self):
+        try:
+            from tensile_gui.stretch_designer_dock import hide_stretch_designer_dock
+
+            hide_stretch_designer_dock()
+        except Exception:
+            pass
+
+    def GetClassName(self):
+        return "Gui::PythonWorkbench"
+
+
 FreeCADGui.addWorkbench(TensileWorkbench())
+FreeCADGui.addWorkbench(StretchTentWorkbench())

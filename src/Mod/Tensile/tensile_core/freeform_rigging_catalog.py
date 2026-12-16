@@ -467,6 +467,34 @@ def build_framed_clear_sidewall_shapes(
     valance_h_m = 0.20
     mullion_w_mm = 110.0
 
+    # Identify zippered doorway segments when v3_canopy_door_1 or v3_canopy_door_2 is selected
+    door_segs = set()
+    if sidewall_style in ("v3_canopy_door_1", "v3_canopy_door_2"):
+        # Group south/east/front candidate bays ordered around loop
+        side_bins: Dict[str, List[int]] = {"south": [], "east": [], "north": [], "west": []}
+        for k in range(len(loop_closed) - 1):
+            a_p = nodes[loop_closed[k]]
+            b_p = nodes[loop_closed[k + 1]]
+            tx_p, ty_p = float(b_p[0] - a_p[0]), float(b_p[1] - a_p[1])
+            nx_p, ny_p = ty_p, -tx_p
+            if abs(nx_p) >= abs(ny_p):
+                s_p = "east" if nx_p > 0.0 else "west"
+            else:
+                s_p = "north" if ny_p > 0.0 else "south"
+            if allowed_sides is None or len(allowed_sides) >= 4 or s_p in allowed_sides:
+                zga_p = float(terrain_z_fn(float(a_p[0]), float(a_p[1])))
+                if (float(a_p[2]) - zga_p) > 0.65:
+                    side_bins[s_p].append(k)
+        cand_sides = [s for s in ("south", "east", "north", "west") if side_bins[s]]
+        if cand_sides:
+            s1 = side_bins[cand_sides[0]]
+            door_segs.add(s1[len(s1) // 2])
+            if sidewall_style == "v3_canopy_door_2" and len(cand_sides) >= 2:
+                s2 = side_bins[cand_sides[1]]
+                door_segs.add(s2[len(s2) // 2])
+
+    is_solid_wall = sidewall_style in ("solid_fabric", "v3_canopy", "v3_canopy_door_1", "v3_canopy_door_2")
+
     # Walk around boundary loop segment-by-segment
     for k in range(len(loop_closed) - 1):
         a = nodes[loop_closed[k]]
@@ -495,10 +523,11 @@ def build_framed_clear_sidewall_shapes(
         vb_bot = FreeCAD.Vector(b[0] * 1000.0, b[1] * 1000.0, zgb * 1000.0)
         vb_sk = FreeCAD.Vector(b[0] * 1000.0, b[1] * 1000.0, zb_sk * 1000.0)
         va_sk = FreeCAD.Vector(a[0] * 1000.0, a[1] * 1000.0, za_sk * 1000.0)
-        try:
-            frame_shapes.append(Part.Face(Part.makePolygon([va_bot, vb_bot, vb_sk, va_sk, va_bot])))
-        except Exception:
-            pass
+        if k not in door_segs:
+            try:
+                frame_shapes.append(Part.Face(Part.makePolygon([va_bot, vb_bot, vb_sk, va_sk, va_bot])))
+            except Exception:
+                pass
 
         # 2. Top 200 mm matching-fabric laced eave valance
         za_val = max(za_sk, float(a[2]) - min(valance_h_m, max(0.05, ha * 0.22)))
@@ -512,11 +541,21 @@ def build_framed_clear_sidewall_shapes(
         except Exception:
             pass
 
-        # 3. Crystal-clear PVC vinyl window pane (or solid fabric body) between skirt & valance
-        if (za_val - za_sk) > 0.08 or (zb_val - zb_sk) > 0.08:
+        # 3. Crystal-clear PVC vinyl window pane, V3 solid fabric panel, or zippered doorway entrance
+        if k in door_segs:
+            # Zippered roll-up doorway rails left/right (mud-flap + panel omitted inside doorway opening!)
+            p0a = np.array([float(a[0]), float(a[1]), zga])
+            p1a = np.array([float(a[0]), float(a[1]), float(a[2])])
+            p0b = np.array([float(b[0]), float(b[1]), zgb])
+            p1b = np.array([float(b[0]), float(b[1]), float(b[2])])
+            for zp0, zp1 in ((p0a, p1a), (p0b, p1b)):
+                zrim = _aligned_cyl_mm(zp0, zp1, radius_mm=16.0)
+                if zrim is not None:
+                    frame_shapes.append(zrim)
+        elif (za_val - za_sk) > 0.08 or (zb_val - zb_sk) > 0.08:
             try:
                 pane = Part.Face(Part.makePolygon([va_sk, vb_sk, vb_vl, va_vl, va_sk]))
-                if sidewall_style == "solid_fabric":
+                if is_solid_wall:
                     frame_shapes.append(pane)
                 else:
                     glass_shapes.append(pane)
@@ -696,4 +735,49 @@ def build_internal_border_inset_rope_shapes(
             c_v = FreeCAD.Vector(float(pa[0]) * 1000.0, float(pa[1]) * 1000.0, float(pa[2]) * 1000.0 - 14.0)
             shapes.append(Part.makeTorus(26.0, 6.5, c_v, tvec))
     return shapes
+
+
+def build_keder_rail_shapes(
+    nodes_m: np.ndarray,
+    boundary_loop: List[int],
+    keder_edges: List[str],
+) -> List[Any]:
+    """Build 30×6 mm welded Black Keder (LC116000) & extruded Aluminium wall rail along specified edges."""
+    if not keder_edges or len(boundary_loop) < 3 or len(nodes_m) == 0:
+        return []
+
+    edge_set = {str(e).strip().lower() for e in keder_edges}
+    loop_clean = list(boundary_loop[:-1]) if boundary_loop[0] == boundary_loop[-1] else list(boundary_loop)
+    loop_closed = loop_clean + [loop_clean[0]]
+    cx = float(np.mean(nodes_m[:, 0]))
+    cy = float(np.mean(nodes_m[:, 1]))
+
+    shapes: List[Any] = []
+    for k in range(len(loop_closed) - 1):
+        a = nodes_m[loop_closed[k]]
+        b = nodes_m[loop_closed[k + 1]]
+        mx = 0.5 * (float(a[0]) + float(b[0])) - cx
+        my = 0.5 * (float(a[1]) + float(b[1])) - cy
+        tx, ty = float(b[0] - a[0]), float(b[1] - a[1])
+        nx_o, ny_o = ty, -tx
+        if abs(nx_o) < 1e-6 and abs(ny_o) < 1e-6:
+            nx_o, ny_o = mx, my
+        if abs(nx_o) >= abs(ny_o):
+            seg_side = "east" if nx_o > 0.0 else "west"
+        else:
+            seg_side = "north" if ny_o > 0.0 else "south"
+        if seg_side not in edge_set and "all" not in edge_set:
+            continue
+
+        pa = np.array([float(a[0]), float(a[1]), float(a[2])], dtype=np.float64)
+        pb = np.array([float(b[0]), float(b[1]), float(b[2])], dtype=np.float64)
+        # Welded 30 mm flat black keder welt flange + 14 mm aluminum rail channel
+        k_flap = _aligned_strap_mm(pa, pb, width_mm=34.0, thick_mm=8.0)
+        if k_flap is not None:
+            shapes.append(k_flap)
+        k_rail = _aligned_cyl_mm(pa, pb, radius_mm=16.0)
+        if k_rail is not None:
+            shapes.append(k_rail)
+    return shapes
+
 

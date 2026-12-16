@@ -333,12 +333,33 @@ void ContextActionRegistry::registerDefaultRules()
     });
 
     registerShortcutBar(ShortcutBarContext {
+        .contextId = "StretchTent",
+        .commands = {
+            "Stretch_DesignerDock",
+            "Stretch_NewPreset",
+            "Stretch_CustomFitPolygon",
+            "Stretch_ConnectTent",
+            "Stretch_CmtSheet",
+            "Tensile_LiveRigDragger",
+            "Tensile_Mesher",
+            "Tensile_WindCalculator",
+            "Tensile_ComplianceReport",
+            "Tensile_RunFEA",
+            "Tensile_WindCFD",
+            "Tensile_Inspector",
+            "Std_Measure",
+            "Std_ViewFitAll",
+        },
+    });
+
+    registerShortcutBar(ShortcutBarContext {
         .contextId = "Tensile",
         .commands = {
             "Tensile_FormfinderStudio",
-            "Tensile_StretchWorkspace",
+            "Tensile_K3TentMacro",
             "Tensile_NewTent",
             "Tensile_FormFind",
+            "Tensile_LiveRigDragger",
             "Tensile_Mesher",
             "Tensile_BuildCAD",
             "Tensile_CurvatureMap",
@@ -470,6 +491,9 @@ std::string ContextActionRegistry::shortcutContextForState(
     }
     if (activeWorkbench == "FemWorkbench") {
         return "FEM";
+    }
+    if (activeWorkbench == "StretchTentWorkbench") {
+        return "StretchTent";
     }
     if (activeWorkbench == "TensileWorkbench") {
         return "Tensile";

@@ -6,10 +6,9 @@ from __future__ import annotations
 
 import os
 
-import FreeCAD
 import FreeCADGui
 
-from .ui_panels import NewTentWizardDialog, show_tensile_inspector
+from .ui_panels import show_tensile_inspector
 
 
 _ICON_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "Resources", "icons")
@@ -336,6 +335,17 @@ class _CmdTensileLiveRigDragger:
             toggle_formfinder_3d_dragger(study.Document, study)
             return
 
+        try:
+            from .stretch_live_dragger import start_stretch_live_rigging_session
+            from .stretch_designer_dock import show_stretch_designer_dock
+
+            if study is not None and bool(getattr(study, "StretchConfigJSON", "")):
+                show_stretch_designer_dock(True)
+                start_stretch_live_rigging_session()
+                return
+        except Exception:
+            pass
+
         from .stretch_tent_ui import show_stretch_tent_workspace
 
         dlg = show_stretch_tent_workspace(FreeCADGui.getMainWindow())
@@ -351,7 +361,7 @@ class _CmdTensilePresetGallery:
         return {
             "Pixmap": _icon("Tensile_StretchTent"),
             "MenuText": "Tent Presets",
-            "ToolTip": "Browse all 30 Freeform Stretch Tent & Architectural Membrane presets (Modular, Inset Arches, V-Bridle 720 g/m², Octa-380, F-600/F-1000, Coupled Twin, Žižkov Multi-Pole, Hillside, Hypar, Conic, Dome)",
+            "ToolTip": "Browse all 35 Freeform Stretch Tent, RHI SF50, Žižkov Custom Fit & Architectural Membrane presets",
         }
 
     def Activated(self):
@@ -367,8 +377,8 @@ class _CmdTensileInspector:
     def GetResources(self):
         return {
             "Pixmap": _icon("Tensile_Inspector"),
-            "MenuText": "Inspector",
-            "ToolTip": "Show or dock the Tensile Membrane Engineering Inspector",
+            "MenuText": "Membrane Studio",
+            "ToolTip": "Open the docked Membrane Studio (Formfinder Velarias, K3-Tent Macros, Patterning & Mesher)",
         }
 
     def Activated(self):
@@ -378,11 +388,121 @@ class _CmdTensileInspector:
         return True
 
 
+class _CmdTensileK3TentMacro:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Tensile_K3TentMacro"),
+            "MenuText": "K3-Tent Macros",
+            "ToolTip": "Create European K3-Tent parametric structures (Clear-Span Keder Hall, Pagoda Peak, Curved Arcum Hall, Geodesic Dome)",
+        }
+
+    def Activated(self):
+        dock = show_tensile_inspector(True)
+        dock._build_k3_macro_quick()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdStretchDesignerDock:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Stretch_DesignerDock"),
+            "MenuText": "Stretch Studio Dock",
+            "ToolTip": "Show or focus the docked Freeform & RHI Stretch Tent Studio (drag-and-drop poles, Keder rails, sidewalls & CMT strips)",
+        }
+
+    def Activated(self):
+        from .stretch_designer_dock import show_stretch_designer_dock
+
+        show_stretch_designer_dock(True)
+
+    def IsActive(self):
+        return True
+
+
+class _CmdStretchNewPreset:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("StretchTent_Workbench"),
+            "MenuText": "Build Preset Tent",
+            "ToolTip": "Focus the Stretch Tent Preset browser & solve the active Freeform/RHI/F-Series/Custom-Fit tent in 3D",
+        }
+
+    def Activated(self):
+        from .stretch_designer_dock import show_stretch_designer_dock
+
+        dock = show_stretch_designer_dock(True)
+        if dock is not None:
+            dock._rebuild_3d_tent()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdStretchCustomFitPolygon:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Stretch_CustomFit"),
+            "MenuText": "Custom Fit Polygon",
+            "ToolTip": "Edit exact custom-fit trapezoid / 5-pt pentagon corner coordinates (mm) and 30×6 mm Black Keder wall edges",
+        }
+
+    def Activated(self):
+        from .stretch_designer_dock import show_stretch_designer_dock
+
+        dock = show_stretch_designer_dock(True)
+        if dock is not None:
+            dock._open_custom_poly_dialog()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdStretchConnectTent:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Stretch_ConnectTent"),
+            "MenuText": "Connect 2nd Tent",
+            "ToolTip": "Couple an adjacent Freeform stretch tent along East/West/North/South using Waterproof Half-Pipe Joining Gutter V3",
+        }
+
+    def Activated(self):
+        from .stretch_designer_dock import show_stretch_designer_dock
+
+        dock = show_stretch_designer_dock(True)
+        if dock is not None:
+            dock._apply_palette_action("connect_tent", 0.0, 0.0, "east")
+
+    def IsActive(self):
+        return True
+
+
+class _CmdStretchCmtSheet:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("Stretch_CmtSheet"),
+            "MenuText": "2-Page CMT Sheet",
+            "ToolTip": "Open & export 2-Page Freeform CMT Engineering Sheet (Dimensions, SKU BOM, and 1500 mm Welded Roll-Strip Layout)",
+        }
+
+    def Activated(self):
+        from .stretch_designer_dock import show_stretch_designer_dock
+
+        dock = show_stretch_designer_dock(True)
+        if dock is not None:
+            dock._open_cmt_dialog()
+
+    def IsActive(self):
+        return True
+
+
 def register_tensile_commands() -> None:
-    """Register all Tensile workbench GUI commands idempotently."""
+    """Register all Stretch Tent & Tensile Membrane workbench GUI commands idempotently."""
     cmds = [
         ("Tensile_NewTent", _CmdTensileNewTent()),
         ("Tensile_FormfinderStudio", _CmdTensileFormfinderStudio()),
+        ("Tensile_K3TentMacro", _CmdTensileK3TentMacro()),
         ("Tensile_PresetGallery", _CmdTensilePresetGallery()),
         ("Tensile_StretchWorkspace", _CmdTensileStretchWorkspace()),
         ("Tensile_LiveRigDragger", _CmdTensileLiveRigDragger()),
@@ -398,6 +518,11 @@ def register_tensile_commands() -> None:
         ("Tensile_ExportCNC", _CmdTensileExportCNC()),
         ("Tensile_ComplianceReport", _CmdTensileComplianceReport()),
         ("Tensile_Inspector", _CmdTensileInspector()),
+        ("Stretch_DesignerDock", _CmdStretchDesignerDock()),
+        ("Stretch_NewPreset", _CmdStretchNewPreset()),
+        ("Stretch_CustomFitPolygon", _CmdStretchCustomFitPolygon()),
+        ("Stretch_ConnectTent", _CmdStretchConnectTent()),
+        ("Stretch_CmtSheet", _CmdStretchCmtSheet()),
     ]
     for name, instance in cmds:
         if name not in FreeCADGui.listCommands():

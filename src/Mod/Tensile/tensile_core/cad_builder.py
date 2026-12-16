@@ -878,7 +878,7 @@ class ParametricTensileStudyProxy:
             obj,
             mesh,
             ff_result=ff_result,
-            build_cad_hardware=True,
+            build_cad_hardware=not ptype.startswith("k3_"),
             show_curvature_colors=bool(getattr(obj, "ShowCurvatureMap", False)),
             pure_parametric=bool(getattr(obj, "PureParametricMode", False)),
         )

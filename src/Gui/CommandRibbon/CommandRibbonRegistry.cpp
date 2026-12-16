@@ -714,20 +714,20 @@ void CommandRibbonRegistry::registerDefaultContexts()
     // or when the active document contains a Tensile study; otherwise Tensile stays in "+ More").
     registerTab(RibbonTabDef {
         .id = "tensile_design",
-        .title = "Tensile",
+        .title = "Membrane",
         .workbenchName = "TensileWorkbench",
         .groups = {
             RibbonGroupDef {
                 .id = "tensile_setup",
-                .title = "Tent & Rigging",
+                .title = "Formfinder & K3-Tent",
                 .commands = {
                     {"Tensile_FormfinderStudio", Large, "Formfinder"},
-                    {"Tensile_StretchWorkspace", Large, "Stretch Tent"},
+                    {"Tensile_K3TentMacro", Large, "K3-Tent"},
                     {"Tensile_NewTent", Large, "New Tent"},
-                    {"Tensile_PresetGallery", Large, "Tent Presets"},
+                    {"Tensile_PresetGallery", Large, "Presets"},
                     {"Tensile_LiveRigDragger", Large, "Live 3D Drag"},
-                    {"Tensile_Inspector", Large, "Inspector"},
-                    {"Tensile_BuildCAD", Large, "3D Steel"},
+                    {"Tensile_Inspector", Large, "Studio Dock"},
+                    {"Tensile_BuildCAD", Large, "3D Frame"},
                     {"Tensile_RiggingBuilder", Large, "Rigging Sim"},
                 },
             },
@@ -751,7 +751,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
             },
             RibbonGroupDef {
                 .id = "tensile_fab",
-                .title = "CNC & Norm Report",
+                .title = "K3 CNC & Norm Report",
                 .commands = {
                     {"Tensile_GeneratePatterns", Large, "Patterns"},
                     {"Tensile_ExportCNC", Large, "Export CNC"},
@@ -761,10 +761,58 @@ void CommandRibbonRegistry::registerDefaultContexts()
         },
     });
 
+    registerTab(RibbonTabDef {
+        .id = "stretch_tent_design",
+        .title = "Stretch Tent",
+        .workbenchName = "StretchTentWorkbench",
+        .groups = {
+            RibbonGroupDef {
+                .id = "stretch_design",
+                .title = "Design & Fit",
+                .commands = {
+                    {"Stretch_DesignerDock", Large, "Studio Dock"},
+                    {"Stretch_NewPreset", Large, "Build Tent"},
+                    {"Stretch_CustomFitPolygon", Large, "Custom Fit"},
+                    {"Stretch_ConnectTent", Large, "Connect 2nd"},
+                    {"Tensile_PresetGallery", Large, "All Presets"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "stretch_rigging",
+                .title = "Rigging & Terrain",
+                .commands = {
+                    {"Tensile_LiveRigDragger", Large, "Live 3D Drag"},
+                    {"Tensile_BuildCAD", Large, "Rebuild 3D"},
+                    {"Tensile_StretchWorkspace", Large, "Analyzer Win"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "stretch_cmt_eng",
+                .title = "CMT & Normatives",
+                .commands = {
+                    {"Stretch_CmtSheet", Large, "CMT Sheet"},
+                    {"Tensile_WindCalculator", Large, "Wind / Snow"},
+                    {"Tensile_ComplianceReport", Large, "Tent Book"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "stretch_sim",
+                .title = "Mesher & FEA/CFD",
+                .commands = {
+                    {"Tensile_Mesher", Large, "Mesher"},
+                    {"Tensile_RunFEA", Large, "NLGEOM FEA"},
+                    {"Tensile_WindCFD", Large, "Wind CFD"},
+                    {"Tensile_CurvatureMap", Large, "Knit / Curv"},
+                },
+            },
+        },
+    });
+
     registerContext(RibbonContextDef {
-        .id = "tensile_context",
-        .matchWorkbench = "TensileWorkbench",
+        .id = "stretch_tent_context",
+        .matchWorkbench = "StretchTentWorkbench",
         .tabIds = {
+            "stretch_tent_design",
             "part_features",
             "sketch_tools",
             "reference_geometry",
@@ -772,6 +820,23 @@ void CommandRibbonRegistry::registerDefaultContexts()
             "fem_analysis",
             "drawing_entry",
             "tensile_design",
+            "evaluate_tools",
+        },
+        .defaultTabId = "stretch_tent_design",
+    });
+
+    registerContext(RibbonContextDef {
+        .id = "tensile_context",
+        .matchWorkbench = "TensileWorkbench",
+        .tabIds = {
+            "tensile_design",
+            "part_features",
+            "sketch_tools",
+            "reference_geometry",
+            "assembly_tools",
+            "fem_analysis",
+            "drawing_entry",
+            "stretch_tent_design",
             "evaluate_tools",
         },
         .defaultTabId = "tensile_design",

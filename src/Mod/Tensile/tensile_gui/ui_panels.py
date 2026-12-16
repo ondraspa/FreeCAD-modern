@@ -27,9 +27,15 @@ from tensile_core.materials import (
     CABLE_MATERIALS,
     MEMBRANE_MATERIALS,
     POLE_MATERIALS,
-    get_membrane_material,
 )
 from tensile_core.presets import PRESET_CATALOG, generate_from_custom_boundary, generate_preset
+from tensile_core.formfinder_studio import (
+    FORMFINDER_TEMPLATES,
+    build_formfinder_scene,
+    create_formfinder_template,
+    solve_formfinder_membrane,
+)
+from tensile_core.cmt_sheet import K3_MACRO_CATALOG, build_k3_tent_macro
 from tensile_core.stretch_tent import (
     STRETCH_PRESETS,
     STRETCH_PRESET_CATEGORIES,
@@ -437,10 +443,10 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
     """Docked Tent & Tensile Membrane Engineering Inspector."""
 
     def __init__(self, parent=None):
-        super().__init__("Tensile Membrane Inspector", parent or FreeCADGui.getMainWindow())
+        super().__init__("Membrane Studio (Formfinder && K3-Tent)", parent or FreeCADGui.getMainWindow())
         self.setObjectName("TensileInspectorDock")
         self.setAllowedAreas(QtCore.Qt.LeftDockWidgetArea | QtCore.Qt.RightDockWidgetArea)
-        self.setMinimumWidth(305)
+        self.setMinimumWidth(385)
         self._last_ff: Optional[FormFindingResult] = None
         self._last_fea: Any = None
         self._last_patterns: Any = None
@@ -468,6 +474,7 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         )
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
 
         container = QtWidgets.QWidget()
@@ -475,21 +482,128 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(8)
 
+        def _compact_combo(cb: QtWidgets.QComboBox) -> QtWidgets.QComboBox:
+            cb.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cb.setMinimumContentsLength(10)
+            return cb
+
+        # Header + 1-click Switch to Stretch Tent Workbench
+        wb_hdr = QtWidgets.QHBoxLayout()
+        lbl_hdr = QtWidgets.QLabel("<b>Formfinder &amp; K3-Tent Studio</b>")
+        lbl_hdr.setStyleSheet("color:#38bdf8;font-size:12px;")
+        wb_hdr.addWidget(lbl_hdr, 1)
+        self.switch_stretch_btn = QtWidgets.QPushButton("Stretch Tent WB →")
+        self.switch_stretch_btn.setToolTip(
+            "Switch cleanly to the Freeform && RHI Stretch Tent Workbench (Drag-and-Drop Rigging, Custom Fit, CMT Sheets)."
+        )
+        self.switch_stretch_btn.setMaximumHeight(24)
+        self.switch_stretch_btn.clicked.connect(self._switch_to_stretch_wb)
+        wb_hdr.addWidget(self.switch_stretch_btn)
+        layout.addLayout(wb_hdr)
+
+        # 0. Native Docked Formfinder & K3-Tent Macro Builder (zero popup required!)
+        studio_box = QtWidgets.QGroupBox("0. Formfinder Velarias && K3-Tent Macros")
+        sf = QtWidgets.QVBoxLayout(studio_box)
+        sf.setSpacing(5)
+
+        ff_row = QtWidgets.QHBoxLayout()
+        self.ff_template_combo = _compact_combo(QtWidgets.QComboBox())
+        self.ff_template_combo.setToolTip("Austrian Formfinder parametric membrane canopy template (Hypar, Star Sail, Conic, Twin-Peak, Arch Vault).")
+        for tid, tinfo in FORMFINDER_TEMPLATES.items():
+            self.ff_template_combo.addItem(str(tinfo.get("name", tid)), tid)
+        ff_row.addWidget(self.ff_template_combo, 1)
+        self.ff_build_btn = QtWidgets.QPushButton("Build Velaria")
+        self.ff_build_btn.setToolTip("Solve Formfinder membrane equilibrium and build smooth NURBS canopy + steel masts.")
+        self.ff_build_btn.clicked.connect(self._build_formfinder_quick)
+        ff_row.addWidget(self.ff_build_btn)
+        sf.addLayout(ff_row)
+
+        ff_row2 = QtWidgets.QHBoxLayout()
+        self.ff_drag_btn = QtWidgets.QPushButton("Live 3D Drag")
+        self.ff_drag_btn.setToolTip("Drag membrane mast tops and corner tie-offs directly in the 3D viewport with live equilibrium update.")
+        self.ff_drag_btn.clicked.connect(self._start_formfinder_drag)
+        self.ff_sculpt_btn = QtWidgets.QPushButton("2D/3D Sculptor...")
+        self.ff_sculpt_btn.setToolTip("Open expanded Formfinder edge-split, conic ring & interior point sculptor window.")
+        self.ff_sculpt_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_FormfinderStudio"))
+        ff_row2.addWidget(self.ff_drag_btn)
+        ff_row2.addWidget(self.ff_sculpt_btn)
+        sf.addLayout(ff_row2)
+
+        k3_form = QtWidgets.QFormLayout()
+        k3_form.setSpacing(4)
+        self.k3_macro_combo = _compact_combo(QtWidgets.QComboBox())
+        self.k3_macro_combo.setToolTip("European K3-Tent parametric architectural structures (Clear-Span Keder Hall, Pagoda, Arcum, Geodesic Dome).")
+        for mid, minfo in K3_MACRO_CATALOG.items():
+            self.k3_macro_combo.addItem(str(minfo.get("name", mid)), mid)
+        self.k3_macro_combo.currentIndexChanged.connect(self._on_k3_macro_changed)
+        k3_form.addRow("K3 Model:", self.k3_macro_combo)
+
+        k3_grid = QtWidgets.QGridLayout()
+        k3_grid.setSpacing(4)
+        self.k3_w_spin = QtWidgets.QDoubleSpinBox()
+        self.k3_w_spin.setRange(3.0, 60.0)
+        self.k3_w_spin.setValue(15.0)
+        self.k3_w_spin.setSuffix(" m")
+        self.k3_w_spin.setToolTip("Clear span width of the K3-Tent structure (m).")
+        self.k3_l_spin = QtWidgets.QDoubleSpinBox()
+        self.k3_l_spin.setRange(3.0, 100.0)
+        self.k3_l_spin.setValue(20.0)
+        self.k3_l_spin.setSuffix(" m")
+        self.k3_l_spin.setToolTip("Total hall / pavilion length along keder bays (m).")
+        self.k3_bays_spin = QtWidgets.QSpinBox()
+        self.k3_bays_spin.setRange(1, 24)
+        self.k3_bays_spin.setValue(4)
+        self.k3_bays_spin.setToolTip("Number of structural portal bays / geodesic sectors.")
+        self.k3_eave_spin = QtWidgets.QDoubleSpinBox()
+        self.k3_eave_spin.setRange(0.0, 12.0)
+        self.k3_eave_spin.setValue(3.2)
+        self.k3_eave_spin.setSuffix(" m")
+        self.k3_eave_spin.setToolTip("Side eave column / keder track elevation above grade (m).")
+        self.k3_peak_spin = QtWidgets.QDoubleSpinBox()
+        self.k3_peak_spin.setRange(2.0, 20.0)
+        self.k3_peak_spin.setValue(6.0)
+        self.k3_peak_spin.setSuffix(" m")
+        self.k3_peak_spin.setToolTip("Apex / ridge peak height above ground (m).")
+
+        k3_grid.addWidget(QtWidgets.QLabel("Width:"), 0, 0)
+        k3_grid.addWidget(self.k3_w_spin, 0, 1)
+        k3_grid.addWidget(QtWidgets.QLabel("Length:"), 0, 2)
+        k3_grid.addWidget(self.k3_l_spin, 0, 3)
+        k3_grid.addWidget(QtWidgets.QLabel("Eave:"), 1, 0)
+        k3_grid.addWidget(self.k3_eave_spin, 1, 1)
+        k3_grid.addWidget(QtWidgets.QLabel("Peak:"), 1, 2)
+        k3_grid.addWidget(self.k3_peak_spin, 1, 3)
+        k3_grid.addWidget(QtWidgets.QLabel("Bays:"), 2, 0)
+        k3_grid.addWidget(self.k3_bays_spin, 2, 1)
+        self.k3_build_btn = QtWidgets.QPushButton("Build K3 Structure")
+        self.k3_build_btn.setToolTip("Generate pure parametric NURBS canopy && 3D aluminum/steel structural frame ready for Mesher.")
+        self.k3_build_btn.setStyleSheet("QPushButton{background:#0284c7;color:white;font-weight:bold;padding:4px 6px;border-radius:4px;}")
+        self.k3_build_btn.clicked.connect(self._build_k3_macro_quick)
+        k3_grid.addWidget(self.k3_build_btn, 2, 2, 1, 2)
+        sf.addLayout(k3_form)
+        sf.addLayout(k3_grid)
+
+        self.mesher_quick_btn = QtWidgets.QPushButton("On-Demand Mesher → FEA / CFD")
+        self.mesher_quick_btn.setToolTip("Discretize the smooth parametric NURBS surface into finite elements (Tri3/Quad4/3D Air) for FEA && CFD.")
+        self.mesher_quick_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_Mesher"))
+        sf.addWidget(self.mesher_quick_btn)
+        layout.addWidget(studio_box)
+
         # 1. Quick Preset & Study Header
         preset_box = QtWidgets.QGroupBox("1. Tent Structure && Fabric")
         pf = QtWidgets.QFormLayout(preset_box)
         pf.setSpacing(6)
 
-        self.preset_combo = QtWidgets.QComboBox()
-        self.preset_combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.preset_combo.setMinimumContentsLength(14)
+        self.preset_combo = _compact_combo(QtWidgets.QComboBox())
+        self.preset_combo.setToolTip("Select an architectural tensile membrane family or classic tent preset.")
         for key, title, _ in PRESET_CATALOG:
             self.preset_combo.addItem(title, key)
         for pid, pinfo in STRETCH_PRESETS.items():
             self.preset_combo.addItem(f"[Stretch] {pinfo['name']}", f"stretch:{pid}")
         pf.addRow("Preset:", self.preset_combo)
 
-        self.mat_combo = QtWidgets.QComboBox()
+        self.mat_combo = _compact_combo(QtWidgets.QComboBox())
+        self.mat_combo.setToolTip("Choose architectural membrane fabric spec (Serge Ferrari Precontraint, Mehler, PTFE Sheerfill, ETFE).")
         for m in MEMBRANE_MATERIALS:
             self.mat_combo.addItem(f"{m.category}: {m.id}", m.id)
         self.mat_combo.setCurrentIndex(2)
@@ -499,15 +613,18 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
         self.prestress_spin.setRange(0.1, 20.0)
         self.prestress_spin.setValue(3.0)
         self.prestress_spin.setSuffix(" kN/m")
+        self.prestress_spin.setToolTip("Biaxial membrane prestress force intensity (kN/m) in warp and weft directions.")
         pf.addRow("Prestress:", self.prestress_spin)
 
         btn_row1 = QtWidgets.QHBoxLayout()
-        self.create_btn = QtWidgets.QPushButton("Create Preset")
+        self.create_btn = QtWidgets.QPushButton("Create")
+        self.create_btn.setToolTip("Generate selected membrane or stretch preset with solved form-finding geometry.")
         self.create_btn.clicked.connect(self.create_quick_preset)
         self.wizard_btn = QtWidgets.QPushButton("Wizard...")
+        self.wizard_btn.setToolTip("Open guided New Tent && Membrane parametric creation wizard.")
         self.wizard_btn.clicked.connect(self.open_wizard)
-        self.gallery_btn = QtWidgets.QPushButton("Gallery (30)...")
-        self.gallery_btn.setToolTip("Browse all 30 categorized Freeform Stretch Tent & Architectural Membrane presets")
+        self.gallery_btn = QtWidgets.QPushButton("Gallery...")
+        self.gallery_btn.setToolTip("Browse all categorized Architectural Membrane && Freeform Stretch presets.")
         self.gallery_btn.clicked.connect(lambda: FreeCADGui.runCommand("Tensile_PresetGallery"))
         btn_row1.addWidget(self.create_btn)
         btn_row1.addWidget(self.wizard_btn)
@@ -1234,6 +1351,87 @@ class TensileInspectorDock(QtWidgets.QDockWidget):
             self.pat_status.setText("Phase 21 CNC Export module is not loaded yet.")
         except Exception as exc:
             self.pat_status.setText(f"Export error: {exc}")
+
+    def _on_k3_macro_changed(self):
+        mid = str(self.k3_macro_combo.currentData() or "k3_keder_hall")
+        cat = K3_MACRO_CATALOG.get(mid, {})
+        if not cat:
+            return
+        self.k3_w_spin.setValue(float(cat.get("width_m", 15.0)))
+        self.k3_l_spin.setValue(float(cat.get("length_m", 20.0)))
+        self.k3_bays_spin.setValue(int(cat.get("bays", 4)))
+        self.k3_eave_spin.setValue(float(cat.get("eave_h_m", 3.2)))
+        self.k3_peak_spin.setValue(float(cat.get("peak_h_m", 6.0)))
+
+    def _build_formfinder_quick(self):
+        doc = _ensure_doc()
+        tid = str(self.ff_template_combo.currentData() or "hypar_4pt")
+        spec = create_formfinder_template(tid)
+
+        def _work(cb=None):
+            res = solve_formfinder_membrane(spec, progress_cb=cb)
+            build_formfinder_scene(doc, spec, res=res, study_name="TensileStudy", pure_parametric=True)
+            return res
+
+        res = run_with_tensile_progress(
+            f"Formfinder Canopy — {spec.title}",
+            _work,
+            parent=self,
+            auto_close=False,
+            summary_fn=lambda r: f"Area={r.ff_result.surface_area_m2:.1f} m², Residual={r.ff_result.residual_ratio:.1e}",
+        )
+        if res is not None:
+            self._last_ff = res.ff_result
+        self.refresh()
+        _fit_view()
+
+    def _start_formfinder_drag(self):
+        try:
+            from .formfinder_live_dragger import start_formfinder_live_session
+
+            start_formfinder_live_session()
+        except Exception as exc:
+            QtWidgets.QMessageBox.information(self, "Formfinder 3D Drag", f"Build a Formfinder canopy first: {exc}")
+
+    def _build_k3_macro_quick(self):
+        doc = _ensure_doc()
+        mid = str(self.k3_macro_combo.currentData() or "k3_keder_hall")
+        params = {
+            "width_m": float(self.k3_w_spin.value()),
+            "length_m": float(self.k3_l_spin.value()),
+            "bays": int(self.k3_bays_spin.value()),
+            "eave_height_m": float(self.k3_eave_spin.value()),
+            "peak_height_m": float(self.k3_peak_spin.value()),
+            "prestress_kn_m": float(self.prestress_spin.value()),
+            "material_id": str(self.mat_combo.currentData() or "pvc_type3_1002"),
+        }
+
+        def _work(cb=None):
+            if cb:
+                cb(15, f"Generating parametric K3-Tent {mid} CAD & NURBS canopy...")
+            _st, ff_res, _fr = build_k3_tent_macro(doc, macro_id=mid, params=params, pure_parametric=True)
+            if cb:
+                cb(100, f"Ready: Area={ff_res.surface_area_m2:.1f} m²")
+            return ff_res
+
+        ff = run_with_tensile_progress(
+            f"Build K3-Tent Structure ({mid})",
+            _work,
+            parent=self,
+            auto_close=False,
+            summary_fn=lambda r: f"Area={r.surface_area_m2:.1f} m², Pure NURBS ready for Mesher",
+        )
+        if ff is not None:
+            self._last_ff = ff
+        self.refresh()
+        _fit_view()
+
+    def _switch_to_stretch_wb(self):
+        try:
+            FreeCADGui.activateWorkbench("StretchTentWorkbench")
+        except Exception:
+            pass
+
 
 
 class RollNestingPreviewWidget(QtWidgets.QWidget):

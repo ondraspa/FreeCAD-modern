@@ -61,6 +61,7 @@ from .freeform_rigging_catalog import (
     build_halfpipe_joining_gutter_v3,
     build_human_scale_figure_shape,
     build_internal_border_inset_rope_shapes,
+    build_keder_rail_shapes,
     build_mushroom_grip_cover_shape,
     build_protruding_outer_pole_apex_shape,
     build_side_wall_j_peg_shape,
@@ -75,6 +76,7 @@ from .freeform_rigging_catalog import (
 
 STRETCH_PRESET_CATEGORIES: Dict[str, str] = {
     "modular": "Modular & EN 13782 Benchmark",
+    "custom_fit": "Custom Fit, Žižkov & SketchUp",
     "border_tech": "Border Insets & 720 g/m² V-Bridles",
     "festival": "Manta, Octa & F-Series Festival",
     "multipole": "Coupled Twin & Custom Multi-Pole",
@@ -84,13 +86,48 @@ STRETCH_PRESET_CATEGORIES: Dict[str, str] = {
 STRETCH_FABRIC_COLORS: Dict[str, Tuple[str, Tuple[float, float, float]]] = {
     "chino_sand": ("Chino Sand", (0.87, 0.81, 0.70)),
     "white": ("Architectural White", (0.96, 0.96, 0.95)),
-    "white_translucent": ("White Translucent", (0.98, 0.98, 0.96)),
+    "white_translucent": ("White Translucent (TR)", (0.98, 0.98, 0.96)),
     "platinum": ("Platinum Grey", (0.80, 0.81, 0.82)),
     "taupe": ("Warm Taupe", (0.64, 0.58, 0.52)),
+    "grey": ("Slate Grey", (0.58, 0.60, 0.62)),
     "black": ("Charcoal Black", (0.18, 0.19, 0.21)),
+    "red": ("Signal Red", (0.76, 0.18, 0.19)),
+    "yellow": ("Saffron Yellow", (0.91, 0.75, 0.20)),
+    "orange": ("Burnt Orange", (0.88, 0.45, 0.16)),
+    "pink": ("Magenta Pink", (0.85, 0.36, 0.58)),
     "racing_green": ("British Racing Green", (0.13, 0.29, 0.22)),
     "terracotta": ("Desert Terracotta", (0.72, 0.36, 0.24)),
 }
+
+STRETCH_LUG_COLORS: Dict[str, str] = {
+    "black": "Black (LB115580)",
+    "grey": "Grey (LB115610)",
+    "chino": "Chino",
+    "taupe": "Taupe",
+    "white": "White",
+}
+
+STRETCH_FABRIC_GRADES: Dict[str, Tuple[str, str, float]] = {
+    "v3_720": ("FreeformFlex® V3 Original (720 g/m² FR: M2/B1/BS7837)", "stretch_v3_720", 720.0),
+    "m2pro_730": ("FreeformFlex® M2Pro Premium (730 g/m² FR)", "stretch_m2pro_730", 730.0),
+    "natural_720": ("FreeformFlex® Natural (720 g/m² Non-FR)", "stretch_v3_720", 720.0),
+    "rhi_sf50_710": ("RHI All-Weather SF50 (710 g/m² B1 FR)", "stretch_v3_720", 710.0),
+    "light_560": ("FreeformFlex® Light / Drifter (560 g/m²)", "stretch_light_560", 560.0),
+}
+
+
+def resolve_stretch_fabric_color(color_id: str) -> Tuple[str, Tuple[float, float, float]]:
+    """Resolve colour ID or Freeform email alias (e.g. 'chino' -> 'chino_sand', 'white tr' -> 'white_translucent')."""
+    key = str(color_id or "chino_sand").strip().lower().replace(" ", "_")
+    aliases = {
+        "chino": "chino_sand",
+        "sand": "chino_sand",
+        "white_tr": "white_translucent",
+        "tr_white": "white_translucent",
+    }
+    key = aliases.get(key, key)
+    return STRETCH_FABRIC_COLORS.get(key, STRETCH_FABRIC_COLORS["chino_sand"])
+
 
 STRETCH_RIGGING_STYLES: Dict[str, Tuple[str, Dict[str, str]]] = {
     "flying_canopy": (
@@ -604,6 +641,274 @@ STRETCH_PRESETS: Dict[str, Dict[str, Any]] = {
         "default_rigging_style": "corners_down",
         "description": "Big custom venue stretch tent starting with 12 center poles (4 ridge Kings + 8 flanking Queens) — expand to any count via grid or click.",
     },
+    # Authentic Freeform & RHI Gmail CMT / SketchUp / Quote Engineering Presets
+    "zizkov_27x30_8_custom": {
+        "name": "Žižkov 27 × 30.8 m Custom Fit Trapezoid (V3 Platinum, 8 Alu Domes)",
+        "category": "custom_fit",
+        "shape": "rect",
+        "width_m": 27.0,
+        "length_m": 30.803,
+        "eave_h_m": 2.8,
+        "king_h_m": 5.5,
+        "queen_h_m": 4.2,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": False,
+        "joined_units": 1,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_color": "platinum",
+        "fabric_grade": "v3_720",
+        "fabric_weight_g_m2": 720.0,
+        "lug_color": "grey",
+        "pole_top_type": "alu_mushroom_250",
+        "include_storm_belts": True,
+        "storm_belt_count": 4,
+        "keder_edges": ["south", "east", "north", "west"],
+        "custom_polygon_pts_m": [
+            [-13.5, -13.326],
+            [13.5, -13.326],
+            [13.5, 17.477],
+            [-13.5, 9.175],
+        ],
+        "description": "4-point trapezoid CMT custom fit (27000 × 22501 × 28248 × 30803 mm, 719.6 m² actual / 758.3 m² used), 218 Grey lugs & 8× 250 mm Alu Domes.",
+    },
+    "zizkov_37x30_8_5pt_custom": {
+        "name": "Žižkov 37 × 30.8 m 5-Point Custom Pentagon (CMT V1, 1028 m²)",
+        "category": "custom_fit",
+        "shape": "polygon",
+        "width_m": 37.0,
+        "length_m": 30.803,
+        "eave_h_m": 2.8,
+        "king_h_m": 5.5,
+        "queen_h_m": 4.2,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": False,
+        "joined_units": 1,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_color": "platinum",
+        "fabric_grade": "v3_720",
+        "fabric_weight_g_m2": 720.0,
+        "lug_color": "grey",
+        "pole_top_type": "alu_mushroom_250",
+        "include_storm_belts": True,
+        "storm_belt_count": 4,
+        "custom_polygon_pts_m": [
+            [-18.5, -13.326],
+            [18.5, -13.326],
+            [18.5, 17.477],
+            [8.5, 17.477],
+            [-18.5, 9.175],
+        ],
+        "description": "5-point pentagon CMT custom fit (37000 × 22501 × 28248 × 10000 × 30803 mm, 1028 m² actual / 1056 m² used), 255× LB115580 lugs & 5 corners.",
+    },
+    "skp_30x16_catenaries": {
+        "name": "SketchUp 30 × 16 m Scalloped Catenaries (22 Bays, White TR)",
+        "category": "custom_fit",
+        "shape": "rect",
+        "width_m": 30.0,
+        "length_m": 16.0,
+        "eave_h_m": 2.7,
+        "king_h_m": 5.2,
+        "queen_h_m": 4.0,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": True,
+        "joined_units": 1,
+        "border_inset_pct": 8.0,
+        "outer_pole_spacing_m": 4.29,
+        "use_window_v_bridles": False,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_color": "white_translucent",
+        "fabric_grade": "v3_720",
+        "pole_top_type": "alu_mushroom_250",
+        "description": "Freeform SketchUp CMT (467.73 m² actual / 514.55 m² used): 7×4286 mm × 4×4000 mm scalloped bays, 22× rigger lugs + M12 bow shackles & 8 mm border rope.",
+    },
+    "skp_18_5x13_5_custom": {
+        "name": "SketchUp 18.5 × 13.5 m Custom Fit Catenary (14 Bays)",
+        "category": "custom_fit",
+        "shape": "rect",
+        "width_m": 18.5,
+        "length_m": 13.5,
+        "eave_h_m": 2.6,
+        "king_h_m": 4.8,
+        "queen_h_m": 3.7,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": True,
+        "joined_units": 1,
+        "border_inset_pct": 8.0,
+        "outer_pole_spacing_m": 4.6,
+        "use_window_v_bridles": False,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_color": "white_translucent",
+        "fabric_grade": "v3_720",
+        "pole_top_type": "alu_mushroom_250",
+        "description": "Freeform SketchUp custom fit (240.11 m² actual / 270.27 m² used): 4×4625 mm × 3×4500 mm bays with 14× M12 bow shackles & 64.4 m rope sleeve.",
+    },
+    "custom_12x17_82_insets": {
+        "name": "Freeform 12 × 17.82 m Custom Insets (Chino, 5 Alu Domes)",
+        "category": "custom_fit",
+        "shape": "rect",
+        "width_m": 17.82,
+        "length_m": 12.0,
+        "eave_h_m": 2.55,
+        "king_h_m": 4.6,
+        "queen_h_m": 3.8,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": True,
+        "joined_units": 1,
+        "border_inset_pct": 8.5,
+        "outer_pole_spacing_m": 4.45,
+        "use_window_v_bridles": False,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_color": "chino_sand",
+        "fabric_grade": "v3_720",
+        "pole_top_type": "alu_mushroom_250",
+        "description": "STR008 Finished Size CMT (213.84 m² actual / 216 m² across 12 strips): 14× M12 bow shackles & 5× 250 mm Aluminium Domes.",
+    },
+    "custom_9_2x3_3_keder_wall": {
+        "name": "Keder Wall Terrace Canopy 9.2 × 3.3 m (LC116000 + 3 Scallops)",
+        "category": "custom_fit",
+        "shape": "rect",
+        "width_m": 9.2,
+        "length_m": 3.3,
+        "eave_h_m": 2.3,
+        "king_h_m": 2.95,
+        "queen_h_m": 2.55,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": True,
+        "joined_units": 1,
+        "border_inset_pct": 6.5,
+        "use_window_v_bridles": False,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_color": "taupe",
+        "fabric_grade": "v3_720",
+        "pole_top_type": "rubber_cap_76",
+        "keder_edges": ["north"],
+        "description": "SUN020 Keder Wall Patio Canopy (28.2 m² actual / 42.19 m² used): 9.2 m extruded 30×6 mm Black Keder north wall + 2800/3600/2800 mm south scallops.",
+    },
+    "custom_10x36_tribune": {
+        "name": "Tribune 10 × 36 m Grandstand Canopy (6-Peak, 375 m²)",
+        "category": "custom_fit",
+        "shape": "rect",
+        "width_m": 36.0,
+        "length_m": 10.0,
+        "eave_h_m": 2.7,
+        "king_h_m": 4.8,
+        "queen_h_m": 3.6,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": True,
+        "joined_units": 1,
+        "border_inset_pct": 7.5,
+        "outer_pole_spacing_m": 4.5,
+        "use_window_v_bridles": False,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_color": "platinum",
+        "fabric_grade": "v3_720",
+        "pole_top_type": "alu_mushroom_250",
+        "description": "STR008 Tribuna 005 grandstand canopy: 6 synchronized center peaks, 16× M12 bow shackles & 375 m² welded roll area.",
+    },
+    "f200_series175": {
+        "name": "Freeform F-200 Series 175 (21.184 × 12.0 m, 3-Peak 5296 mm Pitch)",
+        "category": "festival",
+        "shape": "rect",
+        "width_m": 21.184,
+        "length_m": 12.0,
+        "eave_h_m": 2.6,
+        "king_h_m": 4.4,
+        "queen_h_m": 3.6,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": False,
+        "outer_pole_spacing_m": 4.59,
+        "joined_units": 1,
+        "include_storm_belts": True,
+        "storm_belt_count": 2,
+        "default_rigging_style": "corners_down",
+        "default_fabric_color": "chino_sand",
+        "fabric_grade": "v3_720",
+        "pole_top_type": "alu_mushroom_250",
+        "description": "Freeform F-200 Series 175 m² (238 m² used across 8 strips): 3 center Kings at exact 5296 mm pitch + 4592 mm scalloped bays.",
+    },
+    "f450_open3sides": {
+        "name": "Freeform F-450 Open 3 Sides (26.658 × 18.85 m, 11 Internal Poles)",
+        "category": "festival",
+        "shape": "f_series",
+        "width_m": 26.658,
+        "length_m": 18.85,
+        "eave_h_m": 3.0,
+        "king_h_m": 5.5,
+        "queen_h_m": 4.0,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": False,
+        "joined_units": 1,
+        "include_storm_belts": True,
+        "storm_belt_count": 4,
+        "default_rigging_style": "one_side_down",
+        "default_fabric_color": "white",
+        "fabric_grade": "v3_720",
+        "pole_top_type": "alu_mushroom_250",
+        "description": "Official F-450 V1 festival tent: 5.5 m center + 2×5.0 m + 8×4.0 m internal poles & 12 outer 3.0 m poles on 4 storm belts.",
+    },
+    "f1000_open": {
+        "name": "Freeform F-1000 Big-Top Festival (53.137 × 20.0 m, 7.0 m Trussed)",
+        "category": "festival",
+        "shape": "f_series",
+        "width_m": 53.137,
+        "length_m": 20.0,
+        "eave_h_m": 2.5,
+        "king_h_m": 7.0,
+        "queen_h_m": 5.5,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": False,
+        "joined_units": 1,
+        "include_storm_belts": True,
+        "storm_belt_count": 6,
+        "default_rigging_style": "corners_down",
+        "default_fabric_color": "white",
+        "fabric_grade": "m2pro_730",
+        "fabric_weight_g_m2": 730.0,
+        "pole_top_type": "alu_mushroom_250",
+        "description": "Official F-1000 Visual flagship: 7 spine Kings peaking at Ø150×5 mm 7.0 m Trussed + 12 side poles + 6 × 10000 kg storm belts.",
+    },
+    "drifter_42": {
+        "name": "Freeform Drifter 42 Glamping Flysheet (7.6 × 6.35 m)",
+        "category": "festival",
+        "shape": "rect",
+        "width_m": 7.6,
+        "length_m": 6.35,
+        "eave_h_m": 2.15,
+        "king_h_m": 3.15,
+        "queen_h_m": 2.55,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": True,
+        "joined_units": 1,
+        "border_inset_pct": 6.5,
+        "use_window_v_bridles": False,
+        "default_rigging_style": "flying_canopy",
+        "default_fabric_id": "stretch_light_560",
+        "default_fabric_color": "chino_sand",
+        "fabric_grade": "light_560",
+        "fabric_weight_g_m2": 560.0,
+        "pole_top_type": "rubber_cap_76",
+        "description": "Freeform Drifter 42 safari/glamping cabin stretch roof canopy with inset bays and 76 mm cap hardware.",
+    },
+    "rhi_sf50_21x10_5": {
+        "name": "RHI SF50 B1 Complete Kit (21 × 10.5 m, 63 m Double Velcro)",
+        "category": "modular",
+        "shape": "rect",
+        "width_m": 21.0,
+        "length_m": 10.5,
+        "eave_h_m": 2.6,
+        "king_h_m": 4.8,
+        "queen_h_m": 3.7,
+        "lug_spacing_m": 0.5,
+        "catenary_rope": False,
+        "joined_units": 1,
+        "default_rigging_style": "corners_down",
+        "default_fabric_color": "white",
+        "fabric_grade": "rhi_sf50_710",
+        "fabric_weight_g_m2": 710.0,
+        "pole_top_type": "alu_mushroom_250",
+        "keder_edges": ["north", "south", "east", "west"],
+        "description": "RHI 11629 SF50 710 g/m² B1 kit with 63 m full-perimeter double Velcro flaps & 6061-T6 50.8/76.2 mm pole rigging.",
+    },
 }
 
 
@@ -773,6 +1078,14 @@ class StretchTentConfig:
     outer_pole_spacing_m: float = 0.0  # 0.0 = Freeform auto (~5.0 m within 3.5-6.0 m); or explicit 3.5..6.0 m bay spacing
     pegs_per_guy: str = "auto"  # "auto" (load/V-strap), "one_peg" (1 peg per guy), "two_pegs" (2 pegs per guy)
     corner_guy_mode: str = "auto"  # "auto" (45° down / dual 90° up), "single_rope_1peg", "single_rope_2peg", "dual_ortho"
+    # Custom-fit polygon, CMT grade/lug finish, pole cap variant, keder rails & multi-tent coupling
+    custom_polygon_pts_m: List[Tuple[float, float]] = field(default_factory=list)
+    fabric_grade: str = "v3_720"  # "v3_720", "m2pro_730", "natural_720", "rhi_sf50_710", "light_560"
+    lug_color: str = "black"  # "black", "grey", "chino", "taupe", "white"
+    pole_top_type: str = "auto"  # "auto", "alu_mushroom_250", "rubber_cap_76"
+    storm_belt_count: int = 0  # 0 = auto, >0 = explicit count of 33m/40m over-canopy storm belts
+    keder_edges: List[str] = field(default_factory=list)  # e.g. ["north"] for LC116000 30x6 mm black Keder rail
+    coupled_tents: List[Dict[str, Any]] = field(default_factory=list)  # [{"preset_id": ..., "side": "east"}]
     # Interactive 3D & 2D rigging drag overrides (station heights, patch relocation, custom ground anchors)
     perimeter_overrides: Dict[str, Dict[str, float]] = field(default_factory=dict)
     ground_anchor_overrides: Dict[str, Any] = field(default_factory=dict)
@@ -830,6 +1143,13 @@ class StretchTentConfig:
             "outer_pole_spacing_m": round(float(self.outer_pole_spacing_m), 2),
             "pegs_per_guy": str(self.pegs_per_guy),
             "corner_guy_mode": str(self.corner_guy_mode),
+            "custom_polygon_pts_m": [[round(float(pt[0]), 4), round(float(pt[1]), 4)] for pt in (self.custom_polygon_pts_m or []) if len(pt) >= 2],
+            "fabric_grade": str(self.fabric_grade),
+            "lug_color": str(self.lug_color),
+            "pole_top_type": str(self.pole_top_type),
+            "storm_belt_count": int(self.storm_belt_count),
+            "keder_edges": [str(e) for e in (self.keder_edges or [])],
+            "coupled_tents": [dict(c) for c in (self.coupled_tents or [])],
             "perimeter_overrides": {
                 str(k): {str(pk): round(float(pv), 5) for pk, pv in v.items()}
                 for k, v in (self.perimeter_overrides or {}).items()
@@ -875,6 +1195,12 @@ class StretchTentConfig:
             for i, pt in enumerate(raw_sap)
             if isinstance(pt, dict)
         ]
+        raw_poly = d.get("custom_polygon_pts_m", []) or []
+        poly_list = [
+            (float(pt[0]), float(pt[1]))
+            for pt in raw_poly
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2
+        ]
         return cls(
             preset_id=str(d.get("preset_id", "modular_medium_10_5x15")),
             shape=str(d.get("shape", "rect")),
@@ -916,6 +1242,13 @@ class StretchTentConfig:
             outer_pole_spacing_m=float(d.get("outer_pole_spacing_m", 0.0)),
             pegs_per_guy=str(d.get("pegs_per_guy", "auto")),
             corner_guy_mode=str(d.get("corner_guy_mode", "auto")),
+            custom_polygon_pts_m=poly_list,
+            fabric_grade=str(d.get("fabric_grade", "v3_720")),
+            lug_color=str(d.get("lug_color", "black")),
+            pole_top_type=str(d.get("pole_top_type", "auto")),
+            storm_belt_count=int(d.get("storm_belt_count", 0)),
+            keder_edges=[str(e) for e in (d.get("keder_edges", []) or [])],
+            coupled_tents=[dict(c) for c in (d.get("coupled_tents", []) or []) if isinstance(c, dict)],
             perimeter_overrides=perim_ov,
             ground_anchor_overrides=ga_ov,
             soldier_overrides=sol_ov,
@@ -1218,7 +1551,7 @@ def create_stretch_preset_config(
                     "rubber_foot",
                 )
             )
-    elif shape == "f_series":
+    elif shape == "f_series" and preset_id in ("f_600", "f_1000"):
         if preset_id == "f_1000" or w >= 32.0:
             # Freeform F-1000: 6 ridge Kings + 10 flanking Queens (16 internal poles!)
             for idx_k, kx in enumerate(np.linspace(-12.5, 12.5, 6), start=1):
@@ -1268,6 +1601,73 @@ def create_stretch_preset_config(
                 poles.append(
                     StretchPoleSpec(f"K{side_idx}B", "king", sx, 2.6, king_h, "alu_mushroom_250", "universal_slider")
                 )
+    elif preset_id == "zizkov_27x30_8_custom":
+        # Exact 8× FB110590 250 mm Alu Domes inside 27×30.8 m Žižkov trapezoid (>= 5.5 m border clearance)
+        k_pts_z8 = [
+            (-7.5, -5.5, queen_h), (0.0, -5.5, king_h), (7.5, -5.5, queen_h),
+            (-6.5, 0.5, king_h), (6.5, 0.5, king_h),
+            (-7.5, 5.2, queen_h), (0.0, 7.0, king_h), (7.5, 9.0, queen_h),
+        ]
+        for z_i, (zx, zy, zh) in enumerate(k_pts_z8, start=1):
+            poles.append(
+                StretchPoleSpec(f"K{z_i}", "king", zx, zy, zh, "alu_mushroom_250", "universal_slider")
+            )
+    elif preset_id == "zizkov_37x30_8_5pt_custom":
+        # 5-pt Žižkov pentagon: 4 ridge Kings + 6 flanking Queens cleanly inside pentagon boundary
+        k_pts_z5 = [(-9.5, -4.0), (-2.5, -1.5), (4.5, 1.0), (11.5, 2.0)]
+        q_pts_z5 = [(-11.0, 3.8), (-4.0, 6.2), (4.0, 8.2), (12.0, 9.8), (12.0, -5.8), (-4.5, -6.5)]
+        for k_i, (kx, ky) in enumerate(k_pts_z5, start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", kx, ky, king_h, "alu_mushroom_250", "universal_slider"))
+        for q_i, (qx, qy) in enumerate(q_pts_z5, start=1):
+            poles.append(StretchPoleSpec(f"Q{q_i}", "queen", qx, qy, queen_h, "rubber_dome_150", "rubber_foot"))
+    elif preset_id == "custom_10x36_tribune":
+        # 6-peak grandstand canopy along 36 m width
+        for k_i, kx in enumerate(np.linspace(-13.5, 13.5, 6), start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", round(float(kx), 2), 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+    elif preset_id == "custom_9_2x3_3_keder_wall":
+        for k_i, kx in enumerate((-2.2, 2.2), start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", kx, 0.0, king_h, "rubber_cap_76", "rubber_foot"))
+    elif preset_id == "f200_series175":
+        # Freeform F-200 Series 175: 3 centerline Kings at exact 5296 mm pitch
+        for k_i, kx in enumerate((-5.296, 0.0, 5.296), start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", round(kx, 3), 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+    elif preset_id == "f450_open3sides":
+        # Freeform F-450 V1.pdf: 5.5m center + 2x5.0m ridge Kings + 8x4.0m flanking Queens (11 internal poles)
+        poles.append(StretchPoleSpec("K1", "king", 0.0, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+        poles.append(StretchPoleSpec("K2", "king", -6.0, 0.0, 5.0, "alu_mushroom_250", "universal_slider"))
+        poles.append(StretchPoleSpec("K3", "king", 6.0, 0.0, 5.0, "alu_mushroom_250", "universal_slider"))
+        q_i = 0
+        for qy in (-4.8, 4.8):
+            for qx in (-7.2, -2.4, 2.4, 7.2):
+                q_i += 1
+                poles.append(StretchPoleSpec(f"Q{q_i}", "queen", qx, qy, queen_h, "rubber_dome_150", "rubber_foot"))
+    elif preset_id == "f1000_open":
+        # Freeform F-1000 Visual.pdf: 7 spine poles (peaking 7.0 m Trussed) + 12 side poles (19 total)
+        spine_h = (4.5, 5.5, 6.0, king_h, 6.0, 5.5, 4.5)
+        for k_i, (kx, kh) in enumerate(zip(np.linspace(-19.5, 19.5, 7), spine_h), start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", round(float(kx), 2), 0.0, kh, "alu_mushroom_250", "universal_slider"))
+        q_i = 0
+        side_h = (4.5, 5.5, 5.5, 5.5, 5.5, 4.5)
+        for qy in (-5.3, 5.3):
+            for qx, qh in zip(np.linspace(-16.25, 16.25, 6), side_h):
+                q_i += 1
+                poles.append(StretchPoleSpec(f"Q{q_i}", "queen", round(float(qx), 2), qy, qh, "rubber_dome_150", "rubber_foot"))
+    elif preset_id == "drifter_42":
+        poles.append(StretchPoleSpec("K1", "king", 0.0, 0.0, king_h, "rubber_cap_76", "rubber_foot"))
+    elif preset_id == "skp_30x16_catenaries":
+        for k_i, kx in enumerate((-9.0, -3.0, 3.0, 9.0), start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", kx, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+    elif preset_id == "skp_18_5x13_5_custom":
+        for k_i, kx in enumerate((-4.5, 0.0, 4.5), start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", kx, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+    elif preset_id == "custom_12x17_82_insets":
+        # QU032758 STR008: 5× 250 mm Alu Domes
+        poles.append(StretchPoleSpec("K1", "king", 0.0, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
+        for k_i, (kx, ky) in enumerate([(-4.2, -2.2), (4.2, -2.2), (-4.2, 2.2), (4.2, 2.2)], start=2):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", kx, ky, queen_h, "alu_mushroom_250", "universal_slider"))
+    elif preset_id == "rhi_sf50_21x10_5":
+        for k_i, kx in enumerate((-5.25, 0.0, 5.25), start=1):
+            poles.append(StretchPoleSpec(f"K{k_i}", "king", kx, 0.0, king_h, "alu_mushroom_250", "universal_slider"))
     elif preset_id == "zizkov_custom_venue_28x20":
         poles = generate_center_pole_grid(
             w, l, cols=4, rows=2, pattern="ridge_plus_queens", king_height_m=king_h, queen_height_m=queen_h, border_margin_m=4.9
@@ -1371,9 +1771,17 @@ def create_stretch_preset_config(
         fabric_weight_g_m2=float(spec.get("fabric_weight_g_m2", 0.0)),
         border_inset_pct=float(spec.get("border_inset_pct", 7.5)),
         border_rope_tension_kn=float(spec.get("border_rope_tension_kn", 2.4)),
+        outer_pole_spacing_m=float(spec.get("outer_pole_spacing_m", 0.0)),
         perimeter_overrides=perim_ov,
         ground_anchor_overrides=ga_ov,
         site_anchor_points=sap_list,
+        custom_polygon_pts_m=[tuple(float(c) for c in pt[:2]) for pt in (spec.get("custom_polygon_pts_m") or [])],
+        fabric_grade=str(spec.get("fabric_grade", "v3_720")),
+        lug_color=str(spec.get("lug_color", "black")),
+        pole_top_type=str(spec.get("pole_top_type", "auto")),
+        storm_belt_count=int(spec.get("storm_belt_count", 0)),
+        keder_edges=list(spec.get("keder_edges") or []),
+        coupled_tents=list(spec.get("coupled_tents") or []),
     )
 
 
@@ -1390,19 +1798,31 @@ def _edge_outward_normal_xy(
 ) -> Tuple[float, float]:
     """Compute exact perpendicular outward unit normal in XY for an edge or corner station."""
     if shape in ("rect", "joined_twin"):
-        inv_sqrt2 = 1.0 / math.sqrt(2.0)
-        fixed_normals: Dict[str, Tuple[float, float]] = {
-            "south": (0.0, -1.0),
-            "north": (0.0, 1.0),
-            "east": (1.0, 0.0),
-            "west": (-1.0, 0.0),
-            "south_west": (-inv_sqrt2, -inv_sqrt2),
-            "south_east": (inv_sqrt2, -inv_sqrt2),
-            "north_east": (inv_sqrt2, inv_sqrt2),
-            "north_west": (-inv_sqrt2, inv_sqrt2),
-        }
-        if side_name in fixed_normals:
-            return fixed_normals[side_name]
+        # If boundary edge is diagonal (e.g. Žižkov trapezoid), fall through to tangent-derived normal!
+        is_slanted_edge = False
+        try:
+            pos = boundary_loop.index(node_idx)
+            n_b = len(boundary_loop)
+            p_prev = ref_xy[boundary_loop[(pos - 1) % n_b]]
+            p_next = ref_xy[boundary_loop[(pos + 1) % n_b]]
+            if "_" not in side_name and abs(float(p_next[0] - p_prev[0])) > 0.05 and abs(float(p_next[1] - p_prev[1])) > 0.05:
+                is_slanted_edge = True
+        except ValueError:
+            pass
+        if not is_slanted_edge:
+            inv_sqrt2 = 1.0 / math.sqrt(2.0)
+            fixed_normals: Dict[str, Tuple[float, float]] = {
+                "south": (0.0, -1.0),
+                "north": (0.0, 1.0),
+                "east": (1.0, 0.0),
+                "west": (-1.0, 0.0),
+                "south_west": (-inv_sqrt2, -inv_sqrt2),
+                "south_east": (inv_sqrt2, -inv_sqrt2),
+                "north_east": (inv_sqrt2, inv_sqrt2),
+                "north_west": (-inv_sqrt2, inv_sqrt2),
+            }
+            if side_name in fixed_normals:
+                return fixed_normals[side_name]
 
     # Tangent-derived outward normal along CCW boundary loop (handles sculpted manta & octa arches!)
     try:
@@ -1603,7 +2023,8 @@ def _build_stretch_grid_axes(
 
 def _stretch_grid_dims(config: StretchTentConfig, nx: int = 24, ny: int = 18) -> Tuple[int, int]:
     """Return exact topological (nx, ny) grid dimensions matching _build_stretch_grid_axes."""
-    if config.shape == "octa":
+    poly_pts = getattr(config, "custom_polygon_pts_m", []) or []
+    if config.shape in ("octa", "polygon") or len(poly_pts) >= 5:
         return (0, 0)
     xs, ys, _, _ = _build_stretch_grid_axes(config, nx=nx, ny=ny)
     return (len(xs) - 1, len(ys) - 1)
@@ -1760,7 +2181,121 @@ def _build_flat_stretch_sheet(
                 )
         return ref_xy, triangles, boundary_loop, [], side_poles, boundary_anchors, [], [], station_id_map
 
-    # Rectangular / Manta / Joined Twin / F-Series grid mesh with exact 500 mm flanking vertices at every outer pole
+    poly_pts = [tuple(float(v) for v in pt[:2]) for pt in (getattr(config, "custom_polygon_pts_m", []) or []) if len(pt) >= 2]
+    if shape == "polygon" or len(poly_pts) >= 5:
+        if len(poly_pts) < 3:
+            poly_pts = [
+                (-0.5 * w, -0.45 * l),
+                (0.5 * w, -0.45 * l),
+                (0.5 * w, 0.5 * l),
+                (0.0, 0.5 * l),
+                (-0.5 * w, 0.25 * l),
+            ]
+        n_pts = len(poly_pts)
+        # Ensure CCW vertex winding around polygon centroid
+        cx_p = sum(p[0] for p in poly_pts) / float(n_pts)
+        cy_p = sum(p[1] for p in poly_pts) / float(n_pts)
+        signed_a = 0.0
+        for kp in range(n_pts):
+            ax, ay = poly_pts[kp]
+            bx, by = poly_pts[(kp + 1) % n_pts]
+            signed_a += ax * by - bx * ay
+        if signed_a < 0.0:
+            poly_pts = list(reversed(poly_pts))
+
+        sub_per_edge = 4
+        n_circ = n_pts * sub_per_edge
+        n_rings = 7
+        pts_poly: List[List[float]] = [[cx_p, cy_p]]
+        for ring in range(1, n_rings + 1):
+            frac = ring / float(n_rings)
+            for kp in range(n_pts):
+                ax, ay = poly_pts[kp]
+                bx, by = poly_pts[(kp + 1) % n_pts]
+                for s in range(sub_per_edge):
+                    t = s / float(sub_per_edge)
+                    ex = (1.0 - t) * ax + t * bx
+                    ey = (1.0 - t) * ay + t * by
+                    pts_poly.append([cx_p + frac * (ex - cx_p), cy_p + frac * (ey - cy_p)])
+        ref_xy = np.asarray(pts_poly, dtype=np.float64)
+
+        tris_poly: List[List[int]] = []
+        for k in range(n_circ):
+            tris_poly.append([0, 1 + k, 1 + ((k + 1) % n_circ)])
+        for ring in range(1, n_rings):
+            b0 = 1 + (ring - 1) * n_circ
+            b1 = 1 + ring * n_circ
+            for k in range(n_circ):
+                kn = (k + 1) % n_circ
+                tris_poly.append([b0 + k, b0 + kn, b1 + kn])
+                tris_poly.append([b0 + k, b1 + kn, b1 + k])
+        triangles = np.asarray(tris_poly, dtype=np.int32)
+        outer_base = 1 + (n_rings - 1) * n_circ
+        boundary_loop = [outer_base + k for k in range(n_circ)]
+
+        side_poles = []
+        boundary_anchors = []
+        station_id_map = {}
+        all_up = config.rigging_style in ("flying_canopy", "enclosed_sidewalls")
+        use_swivel_base = bool(config.use_outer_swivel_bases or config.pole_system == "square_pine")
+        z_c_def = eave_h * 0.88 if all_up else 0.40
+        for kp in range(n_pts):
+            idx_c = outer_base + kp * sub_per_edge
+            st_c = f"poly_c{kp+1}"
+            ov_c = perim_ov.get(st_c, {})
+            z_c = max(0.12, min(6.5, float(ov_c["height_m"]))) if "height_m" in ov_c else z_c_def
+            tilt_c = float(ov_c.get("tilt_out_deg", 11.0))
+            boundary_anchors.append((idx_c, f"corner_{kp+1}", z_c, True))
+            station_id_map[idx_c] = st_c
+            if z_c > 0.65:
+                px, py = ref_xy[idx_c]
+                nrm_c = _edge_outward_normal_xy(f"corner_{kp+1}", idx_c, ref_xy, boundary_loop, "polygon")
+                side_poles.append(
+                    StretchPoleSpec(
+                        f"C{kp+1}",
+                        "side",
+                        float(px),
+                        float(py),
+                        z_c,
+                        "pvc_cap_apex_pin",
+                        "swivel_cup" if use_swivel_base else "rubber_foot",
+                        tilt_out_deg=tilt_c,
+                        edge_side=f"edge_{kp+1}",
+                        normal_xy=nrm_c,
+                        erection_order=n_pts + kp + 1,
+                        station_id=st_c,
+                    )
+                )
+
+            idx_mid = outer_base + kp * sub_per_edge + sub_per_edge // 2
+            st_m = f"poly_e{kp+1}"
+            ov_m = perim_ov.get(st_m, {})
+            z_m = max(0.12, min(6.5, float(ov_m["height_m"]))) if "height_m" in ov_m else eave_h
+            tilt_m = float(ov_m.get("tilt_out_deg", 11.0))
+            boundary_anchors.append((idx_mid, f"edge_{kp+1}", z_m, False))
+            station_id_map[idx_mid] = st_m
+            if z_m > 0.65:
+                mx, my = ref_xy[idx_mid]
+                nrm_m = _edge_outward_normal_xy(f"edge_{kp+1}", idx_mid, ref_xy, boundary_loop, "polygon")
+                side_poles.append(
+                    StretchPoleSpec(
+                        f"S{kp+1}",
+                        "side",
+                        float(mx),
+                        float(my),
+                        z_m,
+                        "pvc_cap_apex_pin",
+                        "swivel_cup" if use_swivel_base else "rubber_foot",
+                        tilt_out_deg=tilt_m,
+                        edge_side=f"edge_{kp+1}",
+                        normal_xy=nrm_m,
+                        erection_order=kp + 1,
+                        station_id=st_m,
+                    )
+                )
+        return ref_xy, triangles, boundary_loop, [], side_poles, boundary_anchors, [], [], station_id_map
+
+    # Rectangular / Trapezoid / Manta / Joined Twin / F-Series grid mesh with exact 500 mm flanking vertices at every outer pole
     xs, ys, ix_stations, iy_stations = _build_stretch_grid_axes(config, nx=nx, ny=ny)
     nx = len(xs) - 1
     ny = len(ys) - 1
@@ -1769,6 +2304,9 @@ def _build_flat_stretch_sheet(
     pts_list: List[List[float]] = []
     half_w = max(0.5 * w, 1.0e-6)
     half_l = max(0.5 * l, 1.0e-6)
+    is_quad_poly = len(poly_pts) == 4
+    if is_quad_poly:
+        p0q, p1q, p2q, p3q = poly_pts[0], poly_pts[1], poly_pts[2], poly_pts[3]
     for iy in range(ny + 1):
         d_edge_y = min(iy, ny - iy)
         wx = 1.0 if d_edge_y == 0 else (0.45 if d_edge_y == 1 else 0.0)
@@ -1781,7 +2319,12 @@ def _build_flat_stretch_sheet(
             v = y0 / half_l
             x = x0
             y = y0
-            if shape == "manta":
+            if is_quad_poly:
+                uu = 0.5 * (u + 1.0)
+                vv = 0.5 * (v + 1.0)
+                x = (1.0 - uu) * (1.0 - vv) * p0q[0] + uu * (1.0 - vv) * p1q[0] + uu * vv * p2q[0] + (1.0 - uu) * vv * p3q[0]
+                y = (1.0 - uu) * (1.0 - vv) * p0q[1] + uu * (1.0 - vv) * p1q[1] + uu * vv * p2q[1] + (1.0 - uu) * vv * p3q[1]
+            elif shape == "manta":
                 wing_scale = 1.0 + 0.14 * math.exp(-((v - 0.15) ** 2) / 0.35) - 0.16 * max(0.0, -v - 0.25)
                 x = x * wing_scale
                 y = y * (1.0 - 0.09 * (1.0 - u * u) * (v * v))
@@ -3082,14 +3625,19 @@ def _build_storm_belts(
     obstacles: List[SiteObstacleSpec],
 ) -> List[StretchStormBeltSpec]:
     """Build transverse over-canopy 6000 daN PES safety storm belt paths riding 30 mm above canopy."""
-    if not (config.include_storm_belts or config.shape == "joined_twin") or len(nodes) == 0:
+    n_sb = int(getattr(config, "storm_belt_count", 0) or 0)
+    if not (n_sb > 0 or config.include_storm_belts or config.shape == "joined_twin") or len(nodes) == 0:
         return []
     w = float(config.width_m)
     l = float(config.length_m)
     g_out = max(1.5, float(config.guy_offset_m))
 
     # Choose belt X paths aligned with bays / outer pole bays without crossing over king pole domes directly
-    if config.shape == "joined_twin":
+    if n_sb == 1:
+        x_paths = [(0.0, 0.0)]
+    elif n_sb > 1:
+        x_paths = [(round(float(xv), 2), round(float(xv), 2)) for xv in np.linspace(-0.34 * w, 0.34 * w, n_sb)]
+    elif config.shape == "joined_twin":
         if w >= 26.0:
             x_paths = [(-0.24 * w, -0.24 * w), (0.0, 0.0), (0.24 * w, 0.24 * w)]
         else:
@@ -3101,8 +3649,13 @@ def _build_storm_belts(
     n_z = nodes[:, 2]
     belts: List[StretchStormBeltSpec] = []
     for idx_b, (x0, x1) in enumerate(x_paths, start=1):
+        # Match actual canopy Y span at x0..x1 (cleanly handles sloped Žižkov trapezoids & polygons!)
+        near_mask0 = np.abs(n_xy[:, 0] - x0) <= max(1.8, 0.14 * w)
+        near_mask1 = np.abs(n_xy[:, 0] - x1) <= max(1.8, 0.14 * w)
+        y_start = float(np.min(n_xy[near_mask0, 1])) if np.any(near_mask0) else -0.50 * l
+        y_end = float(np.max(n_xy[near_mask1, 1])) if np.any(near_mask1) else 0.50 * l
         xs_line = np.linspace(x0, x1, 15)
-        ys_line = np.linspace(-0.50 * l, 0.50 * l, 15)
+        ys_line = np.linspace(y_start, y_end, 15)
         arch_pts: List[Tuple[float, float, float]] = []
         for xk, yk in zip(xs_line, ys_line):
             d2 = np.sum((n_xy - np.array([xk, yk])) ** 2, axis=1) + 0.08
@@ -3111,13 +3664,13 @@ def _build_storm_belts(
             z_surf = float(np.sum(weights * n_z[near]) / np.sum(weights))
             arch_pts.append((float(xk), float(yk), z_surf + 0.032))
 
-        z_g0 = eval_terrain_z(float(x0), -0.50 * l - g_out, terrain, obstacles)
-        z_g1 = eval_terrain_z(float(x1), 0.50 * l + g_out, terrain, obstacles)
+        z_g0 = eval_terrain_z(float(x0), y_start - g_out, terrain, obstacles)
+        z_g1 = eval_terrain_z(float(x1), y_end + g_out, terrain, obstacles)
         belts.append(
             StretchStormBeltSpec(
                 belt_id=f"SB{idx_b}",
-                start_anchor_xyz_m=(float(x0), -0.50 * l - g_out, z_g0),
-                end_anchor_xyz_m=(float(x1), 0.50 * l + g_out, z_g1),
+                start_anchor_xyz_m=(float(x0), y_start - g_out, z_g0),
+                end_anchor_xyz_m=(float(x1), y_end + g_out, z_g1),
                 arch_points_xyz_m=arch_pts,
                 is_coupled_seam=(config.shape == "joined_twin" and abs(x0) < 0.05 and abs(x1) < 0.05),
                 tension_kn=3.2,
@@ -4044,11 +4597,21 @@ def solve_stretch_form_finding(
     perimeter_patches = _build_500mm_perimeter_patches(nodes, boundary_loop, anchor_checks, side_poles, config)
     storm_belts = _build_storm_belts(config, nodes, terrain, obstacles) if stage > 1 else []
 
+    poly_pts_cfg = list(getattr(config, "custom_polygon_pts_m", []) or [])
     if config.shape == "octa":
         surface_grid: Dict[str, Any] = {
             "kind": "polar_disc",
             "rings": 7,
             "sectors": 32,
+            "center_idx": 0,
+            "first_ring_idx": 1,
+        }
+    elif config.shape == "polygon" or len(poly_pts_cfg) >= 5:
+        n_sec_poly = len(poly_pts_cfg) * 4 if len(poly_pts_cfg) >= 3 else len(boundary_loop)
+        surface_grid = {
+            "kind": "polar_disc",
+            "rings": 7,
+            "sectors": n_sec_poly,
             "center_idx": 0,
             "first_ring_idx": 1,
         }
@@ -4578,7 +5141,7 @@ def _apply_stretch_viewport_colors(
     use_smooth = bool(getattr(study, "SmoothNurbsSurface", True)) and surf_obj is not None and surf_obj.ViewObject is not None
 
     if color_mode == "fabric" and use_smooth and not show_mesh:
-        _, rgb = STRETCH_FABRIC_COLORS.get(stretch_res.config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
+        _, rgb = resolve_stretch_fabric_color(stretch_res.config.fabric_color)
         transp = 12 if stretch_res.config.fabric_color == "white_translucent" else 0
         surf_obj.ViewObject.ShapeColor = rgb
         surf_obj.ViewObject.Transparency = transp
@@ -4620,7 +5183,7 @@ def _apply_stretch_viewport_colors(
         shell_obj.ViewObject.DiffuseColor = face_colors
         shell_obj.ViewObject.Transparency = 0
     elif color_mode == "rain_ponding" and stretch_res.ponding is not None and len(stretch_res.ponding.tri_pond_depth_mm) == len(shell_obj.Shape.Faces):
-        _, base_rgb = STRETCH_FABRIC_COLORS.get(stretch_res.config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
+        _, base_rgb = resolve_stretch_fabric_color(stretch_res.config.fabric_color)
         face_colors = []
         for d_mm in stretch_res.ponding.tri_pond_depth_mm:
             if float(d_mm) < 2.0:
@@ -4656,7 +5219,7 @@ def _apply_stretch_viewport_colors(
             shell_obj.ViewObject.DiffuseColor = face_colors
             shell_obj.ViewObject.Transparency = 0
     else:
-        _, rgb = STRETCH_FABRIC_COLORS.get(stretch_res.config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
+        _, rgb = resolve_stretch_fabric_color(stretch_res.config.fabric_color)
         transp = 12 if stretch_res.config.fabric_color == "white_translucent" else 0
         if use_smooth and not show_mesh:
             surf_obj.ViewObject.ShapeColor = rgb
@@ -4770,7 +5333,7 @@ def build_stretch_tent_scene(
     psys = STRETCH_POLE_SYSTEMS.get(config.pole_system, STRETCH_POLE_SYSTEMS["alu_6005_t6"])
     asys = STRETCH_ANCHOR_SYSTEMS.get(config.anchor_system, STRETCH_ANCHOR_SYSTEMS["rebar_pegs_y25"])
     gsys = STRETCH_GUY_SYSTEMS.get(config.guy_system, STRETCH_GUY_SYSTEMS["webbing_ratchet_4t"])
-    _, fab_rgb = STRETCH_FABRIC_COLORS.get(config.fabric_color, STRETCH_FABRIC_COLORS["chino_sand"])
+    _, fab_rgb = resolve_stretch_fabric_color(config.fabric_color)
     sock_entry = FREEFORM_POLE_SOCK_COLORS.get(getattr(config, "pole_sock_color", "none"), ("Bare", None))
     pole_rgb = sock_entry[1] if sock_entry[1] is not None else psys["color_rgb"]
     is_sq = bool(psys["is_square"])
@@ -4866,11 +5429,15 @@ def build_stretch_tent_scene(
                             connector_shapes.append(csh)
 
             top_tup = (float(p1[0]), float(p1[1]), float(p1[2]))
+            ptop_cfg = str(getattr(config, "pole_top_type", "auto") or "auto")
             if p.role == "king":
                 king_count += 1
-                alu_mush_shapes.append(_build_mushroom_top_shape(top_tup, diam_mm=250.0))
-                if use_covers:
-                    mush_cover_shapes.append(build_mushroom_grip_cover_shape(top_tup, diam_mm=258.0))
+                if ptop_cfg == "rubber_cap_76" or (ptop_cfg == "auto" and p.top_cap == "rubber_cap_76"):
+                    rub_dome_shapes.append(_build_mushroom_top_shape(top_tup, diam_mm=76.0))
+                else:
+                    alu_mush_shapes.append(_build_mushroom_top_shape(top_tup, diam_mm=250.0))
+                    if use_covers:
+                        mush_cover_shapes.append(build_mushroom_grip_cover_shape(top_tup, diam_mm=258.0))
                 base_plate_shapes.append(
                     build_slider_pole_base_assembly((p.x_m, p.y_m, zg), is_swivel=False, is_square_pine=is_sq)
                 )
@@ -5070,7 +5637,7 @@ def build_stretch_tent_scene(
                     anchor_shapes.extend(stakes)
                     peg_cover_shapes.extend(p_covs)
 
-    # 4. Curved Half-Pipe Waterproof Joining Gutter V3 & Framed Clear PVC / Solid Drop-Down Side V3 Panels
+    # 4. Curved Half-Pipe Waterproof Joining Gutter V3, Keder Wall Rails (LC116000), Coupled Units & Framed Clear PVC / V3 Side Panels
     gutter_nodes = stretch_res.mesh.params.get("gutter_nodes", [])
     if gutter_nodes and len(gutter_nodes) >= 2 and stage > 1:
         gut_pts = [
@@ -5079,13 +5646,72 @@ def build_stretch_tent_scene(
         ]
         extra_shapes.extend(build_halfpipe_joining_gutter_v3(gut_pts))
 
+    b_loop = stretch_res.mesh.edge_cables[0].node_indices if stretch_res.mesh.edge_cables else []
+    keder_edges_cfg = list(getattr(config, "keder_edges", []) or [])
+    keder_rail_shapes: List[Any] = []
+    if keder_edges_cfg and b_loop and stage > 1:
+        keder_rail_shapes = build_keder_rail_shapes(stretch_res.mesh.nodes, b_loop, keder_edges_cfg)
+
+    coupled_canopy_shapes: List[Any] = []
+    coupled_pole_shapes: List[Any] = []
+    for c_spec in (getattr(config, "coupled_tents", []) or []):
+        try:
+            c_pid = str(c_spec.get("preset_id", config.preset_id))
+            c_side = str(c_spec.get("side", "east")).lower()
+            c_cfg = create_stretch_preset_config(
+                c_pid,
+                rigging_style=config.rigging_style,
+                pole_system=config.pole_system,
+                anchor_system=config.anchor_system,
+                fabric_color=config.fabric_color,
+            )
+            c_res = solve_stretch_form_finding(c_cfg, live_preview=True)
+            dx_off, dy_off = 0.0, 0.0
+            if c_side == "east":
+                dx_off = 0.5 * (float(config.width_m) + float(c_cfg.width_m)) + 0.35
+            elif c_side == "west":
+                dx_off = -(0.5 * (float(config.width_m) + float(c_cfg.width_m)) + 0.35)
+            elif c_side == "north":
+                dy_off = 0.5 * (float(config.length_m) + float(c_cfg.length_m)) + 0.35
+            else:
+                dy_off = -(0.5 * (float(config.length_m) + float(c_cfg.length_m)) + 0.35)
+            c_nodes = c_res.mesh.nodes.copy()
+            c_nodes[:, 0] += dx_off
+            c_nodes[:, 1] += dy_off
+            for tri in c_res.mesh.triangles:
+                p0 = FreeCAD.Vector(*(c_nodes[int(tri[0])] * 1000.0))
+                p1 = FreeCAD.Vector(*(c_nodes[int(tri[1])] * 1000.0))
+                p2 = FreeCAD.Vector(*(c_nodes[int(tri[2])] * 1000.0))
+                if (p1 - p0).cross(p2 - p0).Length > 1.0:
+                    coupled_canopy_shapes.append(Part.Face(Part.makePolygon([p0, p1, p2, p0])))
+            for cp in c_cfg.poles:
+                zgc = eval_terrain_z(cp.x_m + dx_off, cp.y_m + dy_off, terrain, obstacles)
+                p0c = np.array([cp.x_m + dx_off, cp.y_m + dy_off, zgc])
+                p1c = np.array([cp.x_m + dx_off, cp.y_m + dy_off, zgc + max(0.5, cp.height_m - 0.1)])
+                sh_cp = _make_aligned_cylinder(p0c, p1c, radius_mm=42.0)
+                if sh_cp is not None:
+                    coupled_pole_shapes.append(sh_cp)
+            # Half-pipe Waterproof Joining Gutter V3 along the joining seam
+            if c_side in ("east", "west"):
+                gx = 0.5 * float(config.width_m) + 0.175 if c_side == "east" else -0.5 * float(config.width_m) - 0.175
+                g_span = min(float(config.length_m), float(c_cfg.length_m))
+                gz = float(config.eave_height_m) - 0.08
+                gut_pts_c = [(gx, float(gy), gz) for gy in np.linspace(-0.48 * g_span, 0.48 * g_span, 11)]
+            else:
+                gy = 0.5 * float(config.length_m) + 0.175 if c_side == "north" else -0.5 * float(config.length_m) - 0.175
+                g_span = min(float(config.width_m), float(c_cfg.width_m))
+                gz = float(config.eave_height_m) - 0.08
+                gut_pts_c = [(float(gx), gy, gz) for gx in np.linspace(-0.48 * g_span, 0.48 * g_span, 11)]
+            extra_shapes.extend(build_halfpipe_joining_gutter_v3(gut_pts_c))
+        except Exception:
+            pass
+
     sidewall_sides = {k for k, m in config.side_modes.items() if m == "sidewall"}
     if stage > 1 and sidewall_sides:
-        b_loop = stretch_res.mesh.edge_cables[0].node_indices if stretch_res.mesh.edge_cables else []
         sp_xy = [(float(sp.x_m), float(sp.y_m)) for sp in side_poles]
         terrain_fn = lambda x, y: eval_terrain_z(x, y, terrain, obstacles)
         sw_style = str(getattr(config, "sidewall_style", "clear_pvc") or "clear_pvc")
-        allow = None if (config.shape == "octa" or len(sidewall_sides) >= 4) else sidewall_sides
+        allow = None if (config.shape in ("octa", "polygon") or len(sidewall_sides) >= 4) else sidewall_sides
         sidewall_frame_shapes, sidewall_glass_shapes, sidewall_jpeg_shapes = build_framed_clear_sidewall_shapes(
             nodes=stretch_res.mesh.nodes,
             boundary_loop=b_loop,
@@ -5153,11 +5779,11 @@ def build_stretch_tent_scene(
     if slip_arrow_shapes:
         created += _add_comp("Stretch_PoleSlipVectors", "Pole Cap Slip Direction Vectors", slip_arrow_shapes, (0.98, 0.16, 0.16))
     created += _add_comp("Stretch_Connectors", f"Pole O-Ring Connectors [4AP40004] ({len(connector_shapes)}x)", connector_shapes, (0.35, 0.38, 0.42))
-    created += _add_comp("Stretch_AluMushroomTops", f"250mm Aluminum Mushroom Tops [4AR00065] ({len(alu_mush_shapes)}x)", alu_mush_shapes, (0.86, 0.88, 0.90))
+    created += _add_comp("Stretch_AluMushroomTops", f"250mm Aluminum Mushroom Tops [FB110590] ({len(alu_mush_shapes)}x)", alu_mush_shapes, (0.86, 0.88, 0.90))
     if mush_cover_shapes:
         created += _add_comp("Stretch_MushroomCovers", f"Mushroom Anti-Slip Grip Covers [GL114800] ({len(mush_cover_shapes)}x)", mush_cover_shapes, fab_rgb)
-    created += _add_comp("Stretch_RubberDomeTops", f"150mm/50mm Rubber Pole Tops [4AR00045] ({len(rub_dome_shapes)}x)", rub_dome_shapes, (0.94, 0.94, 0.92))
-    created += _add_comp("Stretch_OuterCapsApex", f"Protruding Outer Caps, Apex Pins & Shackles [4AR00015/4FS00007] ({len(pvc_cap_shapes)}x)", pvc_cap_shapes, (0.14, 0.15, 0.17))
+    created += _add_comp("Stretch_RubberDomeTops", f"150mm/76mm Rubber Pole Tops [FB110580] ({len(rub_dome_shapes)}x)", rub_dome_shapes, (0.94, 0.94, 0.92))
+    created += _add_comp("Stretch_OuterCapsApex", f"Protruding Outer Caps, Apex Pins & Shackles [4AR00015/FB110850] ({len(pvc_cap_shapes)}x)", pvc_cap_shapes, (0.14, 0.15, 0.17))
     created += _add_comp("Stretch_BasePlatesCups", f"Universal Base Plates, Slider & Swivel Cups [4FS00242/250/265] ({len(base_plate_shapes)}x)", base_plate_shapes, (0.50, 0.54, 0.58))
     if anchor_base_plate_shapes:
         created += _add_comp("Stretch_AnchorBasePlates", f"4-Peg Corner Anchor Base Plates [4FS00260] ({len(anchor_base_plate_shapes)}x)", anchor_base_plate_shapes, (0.42, 0.46, 0.50))
@@ -5165,32 +5791,46 @@ def build_stretch_tent_scene(
     if border_inset_rope_shapes:
         created += _add_comp(
             "Stretch_BorderInsetRope",
-            f"Internal Border Tension Rope [BORDER_ROPE_12MM] ({stretch_res.border_rope_length_m:.1f} m @ {stretch_res.border_rope_tension_kn:.1f} kN)",
+            f"Internal Border Tension Rope [LB115900] ({stretch_res.border_rope_length_m:.1f} m @ {stretch_res.border_rope_tension_kn:.1f} kN)",
             border_inset_rope_shapes,
             (0.95, 0.76, 0.22),
         )
+    if keder_rail_shapes:
+        created += _add_comp(
+            "Stretch_KederRails",
+            f"30×6 mm Keder Wall Track Rails [LC116000] ({', '.join(keder_edges_cfg)})",
+            keder_rail_shapes,
+            (0.14, 0.16, 0.18),
+        )
     if patch_std_shapes or patch_act_shapes:
-        created += _add_comp("Stretch_PerimeterPatches", f"500 mm Perimeter Webbing Patches ({len(patch_std_shapes) + len(patch_act_shapes)}x)", patch_act_shapes + patch_std_shapes, (0.18, 0.52, 0.88))
+        created += _add_comp("Stretch_PerimeterPatches", f"500 mm Perimeter Webbing Patches [LB115580] ({len(patch_std_shapes) + len(patch_act_shapes)}x)", patch_act_shapes + patch_std_shapes, (0.18, 0.52, 0.88))
     if bridle_shapes:
         created += _add_comp("Stretch_WindowBridles", f"3-Leg Window V-Bridles & O-Rings [4FS00020] ({vbridle_count}x)", bridle_shapes, (0.85, 0.65, 0.18))
     created += _add_comp("Stretch_GuyWebbing", f"Perpendicular & Corner Guy Straps [4FS00052] ({len(guy_shapes)}x)", guy_shapes, (0.16, 0.18, 0.22))
     if v_peg_strap_shapes:
         created += _add_comp("Stretch_VPegStraps", f"V-Shaped Twin-Peg Webbing Straps [4FS00043] ({len(v_peg_strap_shapes)}x)", v_peg_strap_shapes, (0.15, 0.17, 0.20))
     if ratchet_shapes:
-        created += _add_comp("Stretch_RatchetCovers", f"Guy Ratchets & Protective Sleeves [4FS00074] ({max(1, len(ratchet_shapes) // 2)}x)", ratchet_shapes, fab_rgb)
+        created += _add_comp("Stretch_RatchetCovers", f"Guy Ratchets & Protective Sleeves [FB110840/FD110290] ({max(1, len(ratchet_shapes) // 2)}x)", ratchet_shapes, fab_rgb)
     anc_rgb = (0.58, 0.60, 0.62) if config.anchor_system == "ballast_concrete" else ((0.22, 0.24, 0.28) if config.anchor_system == "sandbag_holders" else (0.78, 0.45, 0.15))
     created += _add_comp("Stretch_GroundAnchors", f"Ground Anchors / Y25 Pegs / Ballast [4FS00207] ({len(anchor_shapes)}x)", anchor_shapes, anc_rgb)
     if peg_cover_shapes:
         created += _add_comp("Stretch_PegCovers", f"Protective Fabric Peg Covers [PEGC0001] ({len(peg_cover_shapes)}x)", peg_cover_shapes, fab_rgb)
     if storm_belt_shapes:
-        created += _add_comp("Stretch_StormBelts", f"Over-Canopy 6000 daN Storm Belts [FR101055] ({len(storm_belts)}x)", storm_belt_shapes, (0.94, 0.34, 0.12))
+        created += _add_comp("Stretch_StormBelts", f"Over-Canopy 6000 daN Storm Belts [FC110160] ({len(storm_belts)}x)", storm_belt_shapes, (0.94, 0.34, 0.12))
     if extra_shapes:
         created += _add_comp("Stretch_JoiningGutter", "Waterproof Half-Pipe Joining Gutter V3 [GUTTER_V3]", extra_shapes, (0.20, 0.55, 0.80))
+    if coupled_canopy_shapes:
+        created += _add_comp("Stretch_CoupledCanopy", f"Coupled Companion Stretch Unit ({len(config.coupled_tents)}x)", coupled_canopy_shapes, fab_rgb)
+        obj_cc = doc.getObject("Stretch_CoupledCanopy")
+        if FreeCAD.GuiUp and obj_cc is not None and obj_cc.ViewObject is not None:
+            obj_cc.ViewObject.DisplayMode = "Shaded"
+    if coupled_pole_shapes:
+        created += _add_comp("Stretch_CoupledPoles", f"Coupled Unit Centre Poles ({len(coupled_pole_shapes)}x)", coupled_pole_shapes, pole_rgb)
     if sidewall_frame_shapes and sidewall_glass_shapes:
         created += _add_comp("Stretch_SidewallFrames", "Drop-Down Side V3 Fabric Valance, Skirt & Mullions", sidewall_frame_shapes, fab_rgb)
         created += _add_comp("Stretch_Sidewalls", "Drop-Down Side V3 Clear PVC Window Panels [SIDEWALL_V3_CLEAR]", sidewall_glass_shapes, (0.78, 0.90, 0.96), transp=72)
     elif sidewall_frame_shapes:
-        created += _add_comp("Stretch_Sidewalls", "Drop-Down Side V3 Solid Fabric Panels", sidewall_frame_shapes, fab_rgb, transp=0)
+        created += _add_comp("Stretch_Sidewalls", "Drop-Down Side V3 Solid Fabric Panels / Doors", sidewall_frame_shapes, fab_rgb, transp=0)
     if sidewall_jpeg_shapes:
         created += _add_comp("Stretch_SidewallJPegs", f"40 cm Side Wall 'J' Pegs [4FS00225] ({len(sidewall_jpeg_shapes)}x)", sidewall_jpeg_shapes, (0.72, 0.74, 0.78))
     if groundsheet_shapes:

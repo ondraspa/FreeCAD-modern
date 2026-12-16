@@ -41,6 +41,7 @@
 #include <App/Application.h>
 #include <App/Document.h>
 #include <App/DocumentObject.h>
+#include <App/PropertyStandard.h>
 #include <Base/Parameter.h>
 #include <Base/Type.h>
 #include <Gui/Application.h>
@@ -427,31 +428,52 @@ void CommandRibbonBar::refreshContext(
     // even while working in Features/Assembly/FEM, while keeping default CAD documents clean.
     if (!isDrawingView && !m_isStartView) {
         const App::Document* activeDoc = App::GetApplication().getActiveDocument();
-        bool hasTensileStudy = false;
+        bool hasStretchStudy = false;
+        bool hasMembraneStudy = false;
         if (activeDoc) {
             for (const App::DocumentObject* obj : activeDoc->getObjects()) {
-                if (obj && obj->getPropertyByName("TensileStudyType")) {
-                    hasTensileStudy = true;
-                    break;
+                if (!obj) {
+                    continue;
+                }
+                if (const auto* studyProp = dynamic_cast<const App::PropertyString*>(
+                        obj->getPropertyByName("TensileStudyType"))) {
+                    const std::string stype = studyProp->getValue();
+                    if (stype.rfind("stretch_", 0) == 0) {
+                        hasStretchStudy = true;
+                        continue;
+                    }
+                    if (!stype.empty()) {
+                        hasMembraneStudy = true;
+                        continue;
+                    }
+                }
+                if (obj->getPropertyByName("StretchConfigJSON")) {
+                    hasStretchStudy = true;
                 }
             }
         }
-        if (hasTensileStudy) {
+        auto ensureContextualTab = [&](const char* tabId) {
             const bool alreadyShown = std::any_of(
                 m_visibleTabs.begin(),
                 m_visibleTabs.end(),
-                [](const RibbonTabDef& t) { return t.id == "tensile_design"; }
+                [tabId](const RibbonTabDef& t) { return t.id == tabId; }
             );
             if (!alreadyShown) {
-                if (const auto* tensileTab = registry.findTab("tensile_design")) {
+                if (const auto* tabDef = registry.findTab(tabId)) {
                     auto evalIt = std::find_if(
                         m_visibleTabs.begin(),
                         m_visibleTabs.end(),
                         [](const RibbonTabDef& t) { return t.id == "evaluate_tools"; }
                     );
-                    m_visibleTabs.insert(evalIt, *tensileTab);
+                    m_visibleTabs.insert(evalIt, *tabDef);
                 }
             }
+        };
+        if (hasStretchStudy) {
+            ensureContextualTab("stretch_tent_design");
+        }
+        if (hasMembraneStudy) {
+            ensureContextualTab("tensile_design");
         }
     }
 

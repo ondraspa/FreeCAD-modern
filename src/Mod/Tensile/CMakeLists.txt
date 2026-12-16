@@ -29,6 +29,7 @@ SET(Tensile_Core_SRCS
     tensile_core/terrain_scan.py
     tensile_core/formfinder_studio.py
     tensile_core/tensile_mesher.py
+    tensile_core/cmt_sheet.py
 )
 
 SET(Tensile_Gui_SRCS
@@ -42,6 +43,7 @@ SET(Tensile_Gui_SRCS
     tensile_gui/formfinder_live_dragger.py
     tensile_gui/formfinder_studio_ui.py
     tensile_gui/tensile_mesher_ui.py
+    tensile_gui/stretch_designer_dock.py
     tensile_gui/commands.py
 )
 
@@ -58,12 +60,14 @@ SET(Tensile_Test_SRCS
     tensile_test/test_parametric_surface.py
     tensile_test/test_freeform_rigging_and_multipole.py
     tensile_test/test_formfinder_and_mesher.py
+    tensile_test/test_two_workbenches_and_gmail_specs.py
 )
 
 SET(Tensile_Icon_SRCS
     Resources/icons/Tensile_Workbench.svg
     Resources/icons/Tensile_NewTent.svg
     Resources/icons/Tensile_FormfinderStudio.svg
+    Resources/icons/Tensile_K3TentMacro.svg
     Resources/icons/Tensile_Mesher.svg
     Resources/icons/Tensile_StretchTent.svg
     Resources/icons/Tensile_FormFind.svg
@@ -77,6 +81,11 @@ SET(Tensile_Icon_SRCS
     Resources/icons/Tensile_ExportCNC.svg
     Resources/icons/Tensile_NormReport.svg
     Resources/icons/Tensile_Inspector.svg
+    Resources/icons/StretchTent_Workbench.svg
+    Resources/icons/Stretch_DesignerDock.svg
+    Resources/icons/Stretch_CustomFit.svg
+    Resources/icons/Stretch_ConnectTent.svg
+    Resources/icons/Stretch_CmtSheet.svg
 )
 
 SET(Tensile_ALL_SRCS
