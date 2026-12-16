@@ -562,7 +562,7 @@ For manual CMake builds without Pixi, see the upstream [Developers Handbook – 
 `FreeCAD-modern` is built on top of open-source [FreeCAD](https://www.freecad.org), a cross-platform parametric 3D modeler powered by **OpenCASCADE**, **Coin3D**, **Python**, and **Qt**:
 
 [Website](https://www.freecad.org) •
-[Documentation](https://wiki.freecad.org) •
+[Documentation](https://freecad.org/docs/) •
 [Forum](https://forum.freecad.org/) •
 [Upstream Git repository](https://github.com/FreeCAD/FreeCAD) •
 [Developers Handbook](https://www.freecad.org/dev) •
