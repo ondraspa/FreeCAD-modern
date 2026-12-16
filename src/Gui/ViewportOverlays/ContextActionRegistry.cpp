@@ -353,6 +353,24 @@ void ContextActionRegistry::registerDefaultRules()
     });
 
     registerShortcutBar(ShortcutBarContext {
+        .contextId = "GeodesicDome",
+        .commands = {
+            "GeoDome_StudioDock",
+            "GeoDome_NewPreset",
+            "GeoDome_ToggleCutaway",
+            "GeoDome_PartDrawings",
+            "GeoDome_TechDrawSheet",
+            "GeoDome_ExportPack",
+            "Tensile_WindCalculator",
+            "Tensile_Mesher",
+            "Tensile_RunFEA",
+            "Tensile_WindCFD",
+            "Std_Measure",
+            "Std_ViewFitAll",
+        },
+    });
+
+    registerShortcutBar(ShortcutBarContext {
         .contextId = "Tensile",
         .commands = {
             "Tensile_FormfinderStudio",
@@ -494,6 +512,9 @@ std::string ContextActionRegistry::shortcutContextForState(
     }
     if (activeWorkbench == "StretchTentWorkbench") {
         return "StretchTent";
+    }
+    if (activeWorkbench == "GeodesicDomeWorkbench") {
+        return "GeodesicDome";
     }
     if (activeWorkbench == "TensileWorkbench") {
         return "Tensile";

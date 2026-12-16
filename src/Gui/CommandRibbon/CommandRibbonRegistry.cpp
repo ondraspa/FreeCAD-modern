@@ -808,6 +808,61 @@ void CommandRibbonRegistry::registerDefaultContexts()
         },
     });
 
+    registerTab(RibbonTabDef {
+        .id = "geodesic_dome_design",
+        .title = "Geodesic Dome",
+        .workbenchName = "GeodesicDomeWorkbench",
+        .groups = {
+            RibbonGroupDef {
+                .id = "geodome_design",
+                .title = "Dome Studio & Presets",
+                .commands = {
+                    {"GeoDome_StudioDock", Large, "Studio Dock"},
+                    {"GeoDome_NewPreset", Large, "Build Dome"},
+                    {"GeoDome_ToggleCutaway", Large, "Cutaway"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "geodome_drawings",
+                .title = "Part Drawings & CNC",
+                .commands = {
+                    {"GeoDome_PartDrawings", Large, "Part Drawings"},
+                    {"GeoDome_TechDrawSheet", Large, "TechDraw"},
+                    {"GeoDome_ExportPack", Large, "Export DXF/CSV"},
+                },
+            },
+            RibbonGroupDef {
+                .id = "geodome_analysis",
+                .title = "Wind, FEA & CFD",
+                .commands = {
+                    {"Tensile_WindCalculator", Large, "Wind / Snow"},
+                    {"Tensile_Mesher", Large, "Mesher"},
+                    {"Tensile_RunFEA", Large, "NLGEOM FEA"},
+                    {"Tensile_WindCFD", Large, "Wind CFD"},
+                    {"Tensile_ComplianceReport", Large, "Norm Report"},
+                },
+            },
+        },
+    });
+
+    registerContext(RibbonContextDef {
+        .id = "geodesic_dome_context",
+        .matchWorkbench = "GeodesicDomeWorkbench",
+        .tabIds = {
+            "geodesic_dome_design",
+            "part_features",
+            "sketch_tools",
+            "reference_geometry",
+            "assembly_tools",
+            "fem_analysis",
+            "drawing_entry",
+            "stretch_tent_design",
+            "tensile_design",
+            "evaluate_tools",
+        },
+        .defaultTabId = "geodesic_dome_design",
+    });
+
     registerContext(RibbonContextDef {
         .id = "stretch_tent_context",
         .matchWorkbench = "StretchTentWorkbench",
@@ -820,6 +875,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
             "fem_analysis",
             "drawing_entry",
             "tensile_design",
+            "geodesic_dome_design",
             "evaluate_tools",
         },
         .defaultTabId = "stretch_tent_design",
@@ -837,6 +893,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
             "fem_analysis",
             "drawing_entry",
             "stretch_tent_design",
+            "geodesic_dome_design",
             "evaluate_tools",
         },
         .defaultTabId = "tensile_design",

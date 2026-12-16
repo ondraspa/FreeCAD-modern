@@ -108,6 +108,9 @@ QString displayNameForShortcutContext(const std::string& contextId)
     if (contextId == "StretchTent") {
         return QCoreApplication::translate("ShortcutBar", "Stretch Tent (Freeform & RHI)");
     }
+    if (contextId == "GeodesicDome") {
+        return QCoreApplication::translate("ShortcutBar", "Geodesic Dome (Event & House)");
+    }
     if (contextId == "Tensile") {
         return QCoreApplication::translate("ShortcutBar", "Membrane (Formfinder & K3-Tent)");
     }

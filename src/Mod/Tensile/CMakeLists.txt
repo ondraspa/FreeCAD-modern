@@ -30,6 +30,8 @@ SET(Tensile_Core_SRCS
     tensile_core/formfinder_studio.py
     tensile_core/tensile_mesher.py
     tensile_core/cmt_sheet.py
+    tensile_core/geodesic_dome.py
+    tensile_core/geodesic_drawings.py
 )
 
 SET(Tensile_Gui_SRCS
@@ -44,6 +46,7 @@ SET(Tensile_Gui_SRCS
     tensile_gui/formfinder_studio_ui.py
     tensile_gui/tensile_mesher_ui.py
     tensile_gui/stretch_designer_dock.py
+    tensile_gui/geodesic_designer_dock.py
     tensile_gui/commands.py
 )
 
@@ -61,6 +64,7 @@ SET(Tensile_Test_SRCS
     tensile_test/test_freeform_rigging_and_multipole.py
     tensile_test/test_formfinder_and_mesher.py
     tensile_test/test_two_workbenches_and_gmail_specs.py
+    tensile_test/test_geodesic_dome.py
 )
 
 SET(Tensile_Icon_SRCS
@@ -86,6 +90,12 @@ SET(Tensile_Icon_SRCS
     Resources/icons/Stretch_CustomFit.svg
     Resources/icons/Stretch_ConnectTent.svg
     Resources/icons/Stretch_CmtSheet.svg
+    Resources/icons/GeodesicDome_Workbench.svg
+    Resources/icons/GeodesicDome_StudioDock.svg
+    Resources/icons/GeodesicDome_Drawings.svg
+    Resources/icons/GeodesicDome_Cutaway.svg
+    Resources/icons/GeodesicDome_TechDraw.svg
+    Resources/icons/GeodesicDome_ExportPack.svg
 )
 
 SET(Tensile_ALL_SRCS

@@ -140,6 +140,11 @@ const std::unordered_map<std::string, std::vector<QString>>& commandAliasMap()
         {"Tensile_NewTent", {QStringLiteral("tensile membrane"), QStringLiteral("hypar"), QStringLiteral("canopy"), QStringLiteral("shade sail")}},
         {"Tensile_WindCalculator", {QStringLiteral("wind load"), QStringLiteral("eurocode"), QStringLiteral("snow load")}},
         {"Tensile_RiggingBuilder", {QStringLiteral("truss stage"), QStringLiteral("rigging"), QStringLiteral("baseplate")}},
+        {"GeoDome_StudioDock", {QStringLiteral("geodesic dome"), QStringLiteral("dome house"), QStringLiteral("double layer dome"), QStringLiteral("goodkarma"), QStringLiteral("kruschke"), QStringLiteral("event dome"), QStringLiteral("icosahedron")}},
+        {"GeoDome_PartDrawings", {QStringLiteral("strut lengths"), QStringLiteral("dome drawings"), QStringLiteral("cut list"), QStringLiteral("bevel angles"), QStringLiteral("wall insulation")}},
+        {"GeoDome_ToggleCutaway", {QStringLiteral("dome cutaway"), QStringLiteral("double layer cutaway"), QStringLiteral("insulation section")}},
+        {"GeoDome_TechDrawSheet", {QStringLiteral("dome techdraw"), QStringLiteral("dome blueprint"), QStringLiteral("dome sheets")}},
+        {"GeoDome_ExportPack", {QStringLiteral("dome dxf"), QStringLiteral("dome bom"), QStringLiteral("export dome")}},
     };
     return aliases;
 }

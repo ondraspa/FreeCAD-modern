@@ -862,6 +862,34 @@ class ParametricTensileStudyProxy:
                 )
             return
 
+        if ptype.startswith("geodesic_dome_") and hasattr(obj, "GeodesicDomeConfigJSON") and obj.GeodesicDomeConfigJSON:
+            from .geodesic_dome import (
+                GeodesicDomeConfig,
+                build_geodesic_dome_scene,
+                solve_geodesic_dome,
+            )
+
+            g_cfg = GeodesicDomeConfig.from_dict(json.loads(obj.GeodesicDomeConfigJSON))
+            sx_m = max(2.5, float(obj.SpanX.Value) / 1000.0)
+            lz_m = max(0.0, float(obj.LowPointZ.Value) / 1000.0)
+            freq_v = max(1, min(6, int(obj.PointOrBayCount)))
+            if abs(sx_m - g_cfg.diameter_m) > 0.05:
+                g_cfg.diameter_m = round(sx_m, 3)
+            if abs(lz_m - g_cfg.stem_wall_height_m) > 0.02:
+                g_cfg.stem_wall_height_m = round(lz_m, 3)
+            if freq_v != g_cfg.frequency:
+                g_cfg.frequency = freq_v
+            gres = solve_geodesic_dome(g_cfg)
+            with _study_sync_guard(key):
+                build_geodesic_dome_scene(
+                    obj.Document,
+                    g_cfg,
+                    dome_res=gres,
+                    study_name=obj.Name,
+                    recompute_doc=False,
+                )
+            return
+
         mesh = _regenerate_mesh_from_study_properties(obj)
         if mesh is None:
             return

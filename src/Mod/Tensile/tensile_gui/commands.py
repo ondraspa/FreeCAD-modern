@@ -497,8 +497,120 @@ class _CmdStretchCmtSheet:
         return True
 
 
+class _CmdGeoDomeStudioDock:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("GeodesicDome_StudioDock"),
+            "MenuText": "Dome Studio Dock",
+            "ToolTip": "Show or focus the docked Geodesic Dome Studio (Event Domes, Double-Layered Insulated Houses, Strut Maps & Thermal U-Value)",
+        }
+
+    def Activated(self):
+        from .geodesic_designer_dock import show_geodesic_designer_dock
+
+        show_geodesic_designer_dock(True)
+
+    def IsActive(self):
+        return True
+
+
+class _CmdGeoDomeNewPreset:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("GeodesicDome_Workbench"),
+            "MenuText": "Build Dome",
+            "ToolTip": "Solve & build the active Event or Double-Layered Residential Geodesic Dome in 3D with color-coded strut types",
+        }
+
+    def Activated(self):
+        from .geodesic_designer_dock import show_geodesic_designer_dock
+
+        dock = show_geodesic_designer_dock(True)
+        if dock is not None:
+            dock.build_active_dome()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdGeoDomePartDrawings:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("GeodesicDome_Drawings"),
+            "MenuText": "Part Drawings (4 Sheets)",
+            "ToolTip": "Open the 4-Sheet Geodesic Dome Workshop Drawings (Assembly Map, Strut Lengths & Angles, Panel Patterns & Wall/Hub Section)",
+        }
+
+    def Activated(self):
+        from .geodesic_designer_dock import show_geodesic_designer_dock
+
+        dock = show_geodesic_designer_dock(True)
+        if dock is not None:
+            dock.open_drawings_dialog(1)
+
+    def IsActive(self):
+        return True
+
+
+class _CmdGeoDomeToggleCutaway:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("GeodesicDome_Cutaway"),
+            "MenuText": "Toggle Cutaway",
+            "ToolTip": "Toggle 90° 3D Section Cutaway to inspect double-layer inner/outer geodesic frames, insulation batts & mezzanine loft",
+        }
+
+    def Activated(self):
+        from .geodesic_designer_dock import show_geodesic_designer_dock
+
+        dock = show_geodesic_designer_dock(True)
+        if dock is not None:
+            dock.toggle_cutaway()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdGeoDomeTechDrawSheet:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("GeodesicDome_TechDraw"),
+            "MenuText": "TechDraw Sheets",
+            "ToolTip": "Create 4 native FreeCAD TechDraw::DrawPage sheets containing all geodesic strut, panel, wall & hub output drawings",
+        }
+
+    def Activated(self):
+        from .geodesic_designer_dock import show_geodesic_designer_dock
+
+        dock = show_geodesic_designer_dock(True)
+        if dock is not None:
+            dock.create_techdraw_sheets()
+
+    def IsActive(self):
+        return True
+
+
+class _CmdGeoDomeExportPack:
+    def GetResources(self):
+        return {
+            "Pixmap": _icon("GeodesicDome_ExportPack"),
+            "MenuText": "Export Drawings & DXF",
+            "ToolTip": "Export complete Geodesic Dome workshop package: 4 Blueprint SVGs, Printable HTML Book, 1:1 CNC DXF & CSV Cut-List BOM",
+        }
+
+    def Activated(self):
+        from .geodesic_designer_dock import show_geodesic_designer_dock
+
+        dock = show_geodesic_designer_dock(True)
+        if dock is not None:
+            dock.export_drawings_package()
+
+    def IsActive(self):
+        return True
+
+
 def register_tensile_commands() -> None:
-    """Register all Stretch Tent & Tensile Membrane workbench GUI commands idempotently."""
+    """Register all Stretch Tent, Tensile Membrane & Geodesic Dome workbench GUI commands idempotently."""
     cmds = [
         ("Tensile_NewTent", _CmdTensileNewTent()),
         ("Tensile_FormfinderStudio", _CmdTensileFormfinderStudio()),
@@ -523,6 +635,12 @@ def register_tensile_commands() -> None:
         ("Stretch_CustomFitPolygon", _CmdStretchCustomFitPolygon()),
         ("Stretch_ConnectTent", _CmdStretchConnectTent()),
         ("Stretch_CmtSheet", _CmdStretchCmtSheet()),
+        ("GeoDome_StudioDock", _CmdGeoDomeStudioDock()),
+        ("GeoDome_NewPreset", _CmdGeoDomeNewPreset()),
+        ("GeoDome_PartDrawings", _CmdGeoDomePartDrawings()),
+        ("GeoDome_ToggleCutaway", _CmdGeoDomeToggleCutaway()),
+        ("GeoDome_TechDrawSheet", _CmdGeoDomeTechDrawSheet()),
+        ("GeoDome_ExportPack", _CmdGeoDomeExportPack()),
     ]
     for name, instance in cmds:
         if name not in FreeCADGui.listCommands():

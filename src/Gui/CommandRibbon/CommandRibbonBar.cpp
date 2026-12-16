@@ -430,14 +430,23 @@ void CommandRibbonBar::refreshContext(
         const App::Document* activeDoc = App::GetApplication().getActiveDocument();
         bool hasStretchStudy = false;
         bool hasMembraneStudy = false;
+        bool hasGeodesicStudy = false;
         if (activeDoc) {
             for (const App::DocumentObject* obj : activeDoc->getObjects()) {
                 if (!obj) {
                     continue;
                 }
+                if (obj->getPropertyByName("GeodesicDomeConfigJSON")) {
+                    hasGeodesicStudy = true;
+                    continue;
+                }
                 if (const auto* studyProp = dynamic_cast<const App::PropertyString*>(
                         obj->getPropertyByName("TensileStudyType"))) {
                     const std::string stype = studyProp->getValue();
+                    if (stype.rfind("geodesic_dome_", 0) == 0) {
+                        hasGeodesicStudy = true;
+                        continue;
+                    }
                     if (stype.rfind("stretch_", 0) == 0) {
                         hasStretchStudy = true;
                         continue;
@@ -469,6 +478,9 @@ void CommandRibbonBar::refreshContext(
                 }
             }
         };
+        if (hasGeodesicStudy) {
+            ensureContextualTab("geodesic_dome_design");
+        }
         if (hasStretchStudy) {
             ensureContextualTab("stretch_tent_design");
         }

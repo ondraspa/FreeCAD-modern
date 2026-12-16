@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect x="8" y="8" width="48" height="48" rx="5" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.6"/>
+  <rect x="8" y="8" width="48" height="10" rx="3" fill="#1e3a8a"/>
+  <!-- Dimensioned strut & triangle blueprint -->
+  <polygon points="15,48 31,48 23,27" fill="#ccfbf1" stroke="#0f766e" stroke-width="2"/>
+  <rect x="35" y="28" width="16" height="6" fill="#fef3c7" stroke="#dc2626" stroke-width="1.8"/>
+  <line x1="35" y1="24" x2="51" y2="24" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="35" y="40" width="16" height="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <line x1="38" y1="44" x2="48" y2="44" stroke="#1e3a8a" stroke-width="1.5"/>
+</svg>
