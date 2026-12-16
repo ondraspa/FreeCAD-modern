@@ -9,7 +9,7 @@ import os
 import re
 import subprocess
 import tempfile
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from femmodern.solver_discovery import (
     detect_openfoam_env,

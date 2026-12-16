@@ -167,7 +167,7 @@ class SolverHealthDialog(QtWidgets.QDialog):
         layout.addWidget(self.table)
 
         btn_row = QtWidgets.QHBoxLayout()
-        detect_btn = QtWidgets.QPushButton("Auto-Detect & Configure All")
+        detect_btn = QtWidgets.QPushButton("Auto-Detect && Configure All")
         detect_btn.clicked.connect(self._auto_configure)
         close_btn = QtWidgets.QPushButton("Close")
         close_btn.clicked.connect(self.accept)

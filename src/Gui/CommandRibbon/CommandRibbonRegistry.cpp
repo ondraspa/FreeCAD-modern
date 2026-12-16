@@ -233,7 +233,7 @@ void CommandRibbonRegistry::registerDefaultContexts()
                     {"Sketcher_Symmetry", Compact, "Mirror"},
                     {"Sketcher_LinearPattern", Compact, "Linear"},
                     {"Sketcher_CircularPattern", Compact, "Circular"},
-                    {"Sketcher_External", Compact, "External"},
+                    {"Sketcher_Projection", Compact, "External"},
                 },
             },
             RibbonGroupDef {

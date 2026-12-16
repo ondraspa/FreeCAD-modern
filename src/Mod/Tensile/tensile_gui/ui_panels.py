@@ -1381,6 +1381,17 @@ def show_tensile_inspector(force_show: bool = True) -> TensileInspectorDock:
     return _INSPECTOR_DOCK
 
 
+def hide_tensile_inspector() -> None:
+    """Hide the docked Tensile Membrane Inspector when leaving the Tensile workbench."""
+    if _INSPECTOR_DOCK is None:
+        return
+    try:
+        if _INSPECTOR_DOCK.parent() is not None:
+            _INSPECTOR_DOCK.hide()
+    except RuntimeError:
+        pass
+
+
 def refresh_tensile_inspector_if_open() -> None:
     """Sync the docked Tensile Inspector spinboxes & KPIs if it has already been instantiated."""
     if _INSPECTOR_DOCK is None:

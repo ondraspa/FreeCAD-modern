@@ -60,7 +60,12 @@ class TensileWorkbench(FreeCADGui.Workbench):
             FreeCAD.Console.PrintWarning(f"Tensile inspector open failed: {exc}\n")
 
     def Deactivated(self):
-        pass
+        try:
+            from tensile_gui.ui_panels import hide_tensile_inspector
+
+            hide_tensile_inspector()
+        except Exception:
+            pass
 
     def GetClassName(self):
         return "Gui::PythonWorkbench"

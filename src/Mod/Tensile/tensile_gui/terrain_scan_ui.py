@@ -830,7 +830,7 @@ class ScannedTerrainDialog(QtWidgets.QDialog):
         row_strat.addWidget(self.fit_strategy_combo, 1)
         vl_pos.addLayout(row_strat)
 
-        self.chk_best_spot = QtWidgets.QCheckBox("Auto-find flattest tent spot & orientation on large scan")
+        self.chk_best_spot = QtWidgets.QCheckBox("Auto-find flattest tent spot && orientation on large scan")
         self.chk_best_spot.setChecked(False)
         vl_pos.addWidget(self.chk_best_spot)
         right_col.addWidget(b_pos)
