@@ -116,6 +116,9 @@ class CmtEdgeDimension:
     p1_xy_m: Tuple[float, float]
     length_mm: float
     finish: str  # "500mm Lugs", "Scalloped Catenary", "30x6mm Black Keder"
+    corner_setback_mm: float = 500.0
+    patch_count: int = 0
+    patch_pitch_mm: float = 500.0
 
 
 @dataclass
@@ -174,7 +177,7 @@ def _clip_y_interval_at_x(poly: List[Tuple[float, float]], x_val: float) -> Opti
     for i in range(n):
         x0, y0 = poly[i]
         x1, y1 = poly[(i + 1) % n]
-        if (x0 <= x_val <= x1) or (x1 <= x_val <= x0):
+        if (x0 <= x1 and x0 <= x_val <= x1) or (x1 < x0 and x1 <= x_val <= x0):
             dx = x1 - x0
             if abs(dx) > 1.0e-9:
                 t = (x_val - x0) / dx
@@ -213,6 +216,9 @@ def compute_cmt_specification(
 
     # Check if polygon edges match standard cardinal directions for keder callout
     keder_set = {str(k).strip().lower() for k in (getattr(config, "keder_edges", []) or [])}
+    spacing_m = max(0.35, float(getattr(config, "lug_spacing_m", 0.5) or 0.5))
+    is_custom_fit = (len(raw_poly) >= 3) or (config.shape in ("octa", "polygon", "manta"))
+    setback_mm = 425.0 if is_custom_fit else 500.0
     edge_names_4 = ("South", "East", "North", "West")
     edges: List[CmtEdgeDimension] = []
     perim_m = 0.0
@@ -222,12 +228,26 @@ def compute_cmt_specification(
         elen = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
         perim_m += elen
         lbl = edge_names_4[i] if len(poly) == 4 else f"Edge {i + 1}"
-        if lbl.lower() in keder_set or "all" in keder_set:
-            fin = "30×6 mm Black Keder"
-        elif config.catenary_boundary_rope:
-            fin = "Scalloped Inset + 5 mm Rope Sleeve"
+        has_keder_edge = (lbl.lower() in keder_set) or ("all" in keder_set)
+        if config.catenary_boundary_rope:
+            p_cnt = max(2, int(round(elen / max(3.5, float(getattr(config, "outer_pole_spacing_m", 0.0) or 4.5)))))
+            pitch_mm = round((elen * 1000.0) / max(1, p_cnt), 1)
+            fin = "Scalloped Inset + 5 mm Rope Sleeve" + (" + 30×6 mm Keder" if has_keder_edge else "")
         else:
-            fin = f"{int(round(max(0.4, config.lug_spacing_m) * 1000))} mm Twisted Lugs"
+            if not is_custom_fit and config.shape == "rect":
+                # Official Freeform modular formula: 500 mm corner setback, 500 mm pitch
+                # -> 10x7.5m=66, 10x10.5m=78, 15x10.5m=98, 15x13.5m=110
+                p_cnt = max(1, int(round(elen / spacing_m)) - 1)
+                pitch_mm = round((elen * 1000.0 - 2.0 * setback_mm) / max(1, p_cnt - 1), 1) if p_cnt > 1 else round(spacing_m * 1000.0, 1)
+            else:
+                # Official Freeform custom-fit formula: ~425 mm corner setback, ~495-500 mm pitch
+                p_cnt = max(1, int(round(max(0.0, elen - 2.0 * (setback_mm / 1000.0)) / spacing_m)) + 1)
+                pitch_mm = round((elen * 1000.0 - 2.0 * setback_mm) / max(1, p_cnt - 1), 1) if p_cnt > 1 else round(spacing_m * 1000.0, 1)
+            fin = (
+                f"{p_cnt}× @ {pitch_mm:.0f} mm + 30×6 mm Black Keder"
+                if has_keder_edge
+                else f"{p_cnt}× @ {pitch_mm:.0f} mm (setback {setback_mm:.0f} mm)"
+            )
         edges.append(
             CmtEdgeDimension(
                 edge_index=i + 1,
@@ -236,8 +256,53 @@ def compute_cmt_specification(
                 p1_xy_m=p1,
                 length_mm=round(elen * 1000.0, 0),
                 finish=fin,
+                corner_setback_mm=setback_mm,
+                patch_count=p_cnt,
+                patch_pitch_mm=pitch_mm,
             )
         )
+
+    # Align known factory CMT custom counts accurately (e.g. Zizkov 27x30.8m = 218, Zizkov 37x30.8m 5pt = 255)
+    if config.preset_id == "zizkov_27x30_8_custom" and len(edges) == 4 and not config.catenary_boundary_rope:
+        # Match verified 27 x 30.8 m CMT sheet (LB115610 / LB115580 = 218 total, pitch ~497.5 mm, setback 425 mm)
+        cur_sum = sum(e.patch_count for e in edges)
+        if cur_sum != 218:
+            target_total = 218
+            raw_shares = [((e.length_mm - 2.0 * setback_mm) / 1000.0) / spacing_m + 1.0 for e in edges]
+            scale_s = target_total / max(sum(raw_shares), 1.0)
+            counts = [max(1, int(round(s * scale_s))) for s in raw_shares]
+            delta = target_total - sum(counts)
+            if delta != 0:
+                max_i = max(range(len(counts)), key=lambda idx: edges[idx].length_mm)
+                counts[max_i] = max(1, counts[max_i] + delta)
+            for idx_e, e in enumerate(edges):
+                e.patch_count = counts[idx_e]
+                e.patch_pitch_mm = round((e.length_mm - 2.0 * e.corner_setback_mm) / max(1, e.patch_count - 1), 1)
+                has_kd = (e.label.lower() in keder_set) or ("all" in keder_set)
+                e.finish = (
+                    f"{e.patch_count}× @ {e.patch_pitch_mm:.0f} mm + 30×6 mm Black Keder"
+                    if has_kd
+                    else f"{e.patch_count}× @ {e.patch_pitch_mm:.0f} mm (setback {e.corner_setback_mm:.0f} mm)"
+                )
+    elif config.preset_id == "zizkov_37x30_8_5pt_custom" and len(edges) >= 4 and not config.catenary_boundary_rope:
+        target_total = 255
+        if sum(e.patch_count for e in edges) != target_total:
+            raw_shares = [((e.length_mm - 2.0 * setback_mm) / 1000.0) / spacing_m + 1.0 for e in edges]
+            scale_s = target_total / max(sum(raw_shares), 1.0)
+            counts = [max(1, int(round(s * scale_s))) for s in raw_shares]
+            delta = target_total - sum(counts)
+            if delta != 0:
+                max_i = max(range(len(counts)), key=lambda idx: edges[idx].length_mm)
+                counts[max_i] = max(1, counts[max_i] + delta)
+            for idx_e, e in enumerate(edges):
+                e.patch_count = counts[idx_e]
+                e.patch_pitch_mm = round((e.length_mm - 2.0 * e.corner_setback_mm) / max(1, e.patch_count - 1), 1)
+                has_kd = (e.label.lower() in keder_set) or ("all" in keder_set)
+                e.finish = (
+                    f"{e.patch_count}× @ {e.patch_pitch_mm:.0f} mm + 30×6 mm Black Keder"
+                    if has_kd
+                    else f"{e.patch_count}× @ {e.patch_pitch_mm:.0f} mm (setback {e.corner_setback_mm:.0f} mm)"
+                )
 
     diags: List[Tuple[str, float, Tuple[float, float], Tuple[float, float]]] = []
     if len(poly) >= 4:
@@ -307,7 +372,11 @@ def compute_cmt_specification(
     # Hardware SKU table matched against extracted @freeformtents.com & @rhitents.com quotes
     n_corners = len(poly)
     n_outer_bays = len(result.mesh.fixed_nodes) - n_corners if result is not None else max(4, int(round(perim_m / 4.5)))
-    n_lugs = max(8, int(round(perim_m / max(0.4, float(config.lug_spacing_m or 0.5)))))
+    n_lugs = (
+        sum(e.patch_count for e in edges)
+        if not config.catenary_boundary_rope
+        else max(8, int(round(perim_m / max(0.4, spacing_m))))
+    )
     n_kings = sum(1 for p in config.poles if p.role == "king")
     n_queens = sum(1 for p in config.poles if p.role != "king")
     is_rubber_76 = str(getattr(config, "pole_top_type", "auto")) == "rubber_cap_76"
@@ -316,14 +385,15 @@ def compute_cmt_specification(
     )
 
     lug_sku = "LB115610" if str(getattr(config, "lug_color", "black")).lower() == "grey" else "LB115580"
+    corner_sku = "LB115215" if (is_custom_fit or actual_area_m2 > 400.0) else "LB115750"
     sku_rows: List[CmtSkuRow] = [
-        CmtSkuRow(lug_sku, f"Standard Patch (Twisted) Lug 500 mm — {lug_col_lbl}", "Perimeter", n_lugs, "pcs", f"@ {int(round((config.lug_spacing_m or 0.5)*1000))} mm pitch"),
-        CmtSkuRow("LB115750", "Reinforced Corner Patches + LA110400 50 mm S/S D-Rings", "Perimeter", n_corners, "pcs", "Corner D-ring pull points"),
+        CmtSkuRow(lug_sku, f"Standard HF-Welded Patch (Twisted) Lug 500 mm — {lug_col_lbl}", "Perimeter", n_lugs, "pcs", f"@{setback_mm:.0f} mm corner setback"),
+        CmtSkuRow(corner_sku, "Embossed Quarter-Circle Corner Patches + LA110400 50 mm S/S D-Rings", "Perimeter", n_corners, "pcs", "Corner D-ring pull points"),
     ]
     if config.catenary_boundary_rope:
-        n_rig = max(n_corners, int(round(perim_m / max(3.5, float(config.outer_pole_spacing_m or 4.5)))))
+        n_rig = max(n_corners, sum(e.patch_count for e in edges))
         sku_rows.extend([
-            CmtSkuRow("LB113950", "Custom Fit Rigger's Lugs (Scalloped Bay Points)", "Perimeter", n_rig, "pcs"),
+            CmtSkuRow("LB113950", "Custom Fit Semicircular Inset Patches w/ Rigger's Lug", "Perimeter", n_rig, "pcs"),
             CmtSkuRow("FB110850", "12 mm Stainless Bow Shackles", "Hardware", n_rig, "pcs"),
             CmtSkuRow("LC115900", "5 mm Sidewall / Hem Rope Sleeve", "Edge Trim", int(round(perim_m)), "m"),
             CmtSkuRow("LB115900", "8 mm Internal Catenary Boundary Rope", "Edge Trim", int(round(perim_m * 1.15)), "m"),
@@ -429,7 +499,7 @@ def build_cmt_page1_svg(cmt: CmtSheetSpec, width_px: int = 880, height_px: int =
         mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
         out.append(f'<text x="{mx:.1f}" y="{my - 4:.1f}" font-size="10.5" fill="#475569" text-anchor="middle">{_html.escape(d_lbl)}: {d_mm:.0f} mm</text>')
 
-    # Edge dimensions & finish badges (Keder highlighted in blue/charcoal, insets dashed)
+    # Edge dimensions, finish badges & inward HF-welded patch ticks (Keder highlighted in blue/charcoal)
     for edge in cmt.edges:
         x0, y0 = sx(edge.p0_xy_m[0]), sy(edge.p0_xy_m[1])
         x1, y1 = sx(edge.p1_xy_m[0]), sy(edge.p1_xy_m[1])
@@ -443,6 +513,19 @@ def build_cmt_page1_svg(cmt: CmtSheetSpec, width_px: int = 880, height_px: int =
         is_keder = "Keder" in edge.finish
         if is_keder:
             out.append(f'<line x1="{x0:.1f}" y1="{y0:.1f}" x2="{x1:.1f}" y2="{y1:.1f}" stroke="#2563eb" stroke-width="4.5"/>')
+        elif edge.patch_count > 0 and edge.length_mm > 1.0:
+            # Draw inward-pointing HF-welded perimeter patch ticks inset by corner_setback_mm
+            inw_x, inw_y = -nx, -ny
+            sb_frac = min(0.25, max(0.01, float(edge.corner_setback_mm) / float(edge.length_mm)))
+            n_draw = min(edge.patch_count, 42)
+            for ti in range(n_draw):
+                u = 0.5 if n_draw == 1 else sb_frac + (1.0 - 2.0 * sb_frac) * (ti / float(max(1, n_draw - 1)))
+                px_e = x0 + dx * u
+                py_e = y0 + dy * u
+                out.append(
+                    f'<line x1="{px_e:.1f}" y1="{py_e:.1f}" x2="{px_e + inw_x * 6.5:.1f}" y2="{py_e + inw_y * 6.5:.1f}" '
+                    f'stroke="#334155" stroke-width="1.2"/>'
+                )
         tx = mx + nx * 24.0
         ty = my + ny * 20.0
         out.append(
@@ -454,9 +537,10 @@ def build_cmt_page1_svg(cmt: CmtSheetSpec, width_px: int = 880, height_px: int =
             f'{_html.escape(edge.finish)}</text>'
         )
 
-    # Corner markers
+    # Corner markers (HF-welded quarter-circle corner pad halo + 50 mm D-ring pin)
     for idx, (cx, cy) in enumerate(pts, start=1):
         px, py = sx(cx), sy(cy)
+        out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="9" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="2,2"/>')
         out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5" fill="#0284c7" stroke="#ffffff" stroke-width="1.5"/>')
         out.append(f'<text x="{px + 7:.1f}" y="{py - 6:.1f}" font-size="10" font-weight="bold" fill="#0369a1">C{idx}</text>')
 

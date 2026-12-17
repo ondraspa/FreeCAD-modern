@@ -6,14 +6,18 @@
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 import unittest
 
 import FreeCAD
+import numpy as np
 
 from tensile_core import (
+    FREEFORM_RIGGING_CATALOG,
     K3_MACRO_CATALOG,
+    STRETCH_POLE_SYSTEMS,
     STRETCH_PRESETS,
     StretchTentConfig,
     build_k3_tent_macro,
@@ -22,6 +26,7 @@ from tensile_core import (
     create_stretch_preset_config,
     export_cmt_drawing_svg_and_html,
     generate_tensile_analysis_mesh,
+    get_pole_material,
     solve_stretch_form_finding,
     TensileMeshConfig,
 )
@@ -127,7 +132,9 @@ class TestTwoWorkbenchesAndGmailSpecs(unittest.TestCase):
 
         skus = {r.sku: r for r in cmt.sku_rows}
         self.assertIn("LB115610", skus)  # Grey lugs on Platinum
-        self.assertGreaterEqual(skus["LB115610"].qty, 210)
+        self.assertEqual(skus["LB115610"].qty, 218)
+        self.assertIn("LB115215", skus)
+        self.assertEqual(skus["LB115215"].qty, 4)
         self.assertIn("FB110590", skus)
         self.assertEqual(skus["FB110590"].qty, 8)
         self.assertIn("FC110160", skus)
@@ -169,3 +176,107 @@ class TestTwoWorkbenchesAndGmailSpecs(unittest.TestCase):
                     self.assertIsNotNone(doc_m.getObject(f"{study.Name}_AnalysisMesh"))
             finally:
                 FreeCAD.closeDocument(doc_m.Name)
+
+    def test_05_hf_welded_surface_conforming_patches_cmt_counts_and_truss_rigging(self):
+        # 1. Surface-conforming 3D patch frame on sloped/curved border (corners_down)
+        cfg = create_stretch_preset_config("modular_medium_10_5x15", rigging_style="corners_down", apply_preset_defaults=True)
+        res = solve_stretch_form_finding(cfg)
+        self.assertGreater(len(res.perimeter_patches), 60)
+
+        # Compute canopy triangle centroids & skyward unit normals to compare against patch frames
+        tris = res.mesh.triangles
+        nodes = res.mesh.nodes
+        p0 = nodes[tris[:, 0]]
+        p1 = nodes[tris[:, 1]]
+        p2 = nodes[tris[:, 2]]
+        t_centers = (p0 + p1 + p2) / 3.0
+        t_nrms = np.cross(p1 - p0, p2 - p0)
+        t_lens = np.linalg.norm(t_nrms, axis=1, keepdims=True)
+        t_nrms = t_nrms / np.maximum(t_lens, 1.0e-9)
+        flip_mask = t_nrms[:, 2] < 0.0
+        t_nrms[flip_mask] *= -1.0
+
+        sloped_inw = 0
+        min_nrm_z = 1.0
+        for ptch in res.perimeter_patches:
+            iv = np.asarray(ptch.inward_xyz, dtype=float)
+            tv = np.asarray(ptch.tangent_xyz, dtype=float)
+            nv = np.asarray(ptch.surface_normal_xyz, dtype=float)
+            self.assertAlmostEqual(float(np.linalg.norm(iv)), 1.0, delta=0.02)
+            self.assertAlmostEqual(float(np.linalg.norm(tv)), 1.0, delta=0.02)
+            self.assertAlmostEqual(float(np.linalg.norm(nv)), 1.0, delta=0.02)
+            self.assertLess(abs(float(np.dot(iv, tv))), 0.02)
+            self.assertLess(abs(float(np.dot(iv, nv))), 0.02)
+            min_nrm_z = min(min_nrm_z, float(nv[2]))
+            if abs(float(iv[2])) > 0.08:
+                sloped_inw += 1
+            if ptch.role in ("lug", "bridle_patch", "ground_tie"):
+                # Surface normal along smooth border & bridle spans must match nearest canopy triangle directly
+                q = np.array([ptch.x_m, ptch.y_m, ptch.z_m], dtype=float)
+                ni = int(np.argmin(np.sum((t_centers - q) ** 2, axis=1)))
+                dot_align = float(np.dot(nv, t_nrms[ni]))
+                self.assertGreater(dot_align, 0.88, f"Patch {ptch.patch_id} normal diverged from canopy surface: {dot_align:.3f}")
+            elif ptch.role in ("pole_patch", "coupled_seam"):
+                # Pole crests kink symmetrically between left/right wings; patch tangent plane matches local average normal
+                q = np.array([ptch.x_m, ptch.y_m, ptch.z_m], dtype=float)
+                near_d = np.linalg.norm(t_centers - q, axis=1)
+                idx_near = np.argsort(near_d)[:4]
+                v_avg = np.mean(t_nrms[idx_near], axis=0)
+                v_avg = v_avg / max(1.0e-9, float(np.linalg.norm(v_avg)))
+                dot_align = float(np.dot(nv, v_avg))
+                self.assertGreater(dot_align, 0.90, f"Pole patch {ptch.patch_id} normal diverged from crest mean: {dot_align:.3f}")
+        self.assertGreater(sloped_inw, 10, "Patches on sloped borders must follow inward Z slope of fabric")
+        self.assertLess(min_nrm_z, 0.94, "Patches on pitched borders must tilt with the fabric surface normal")
+
+        # Serialization round-trip preserves 3D local patch frames
+        rt_patch = res.perimeter_patches[0].from_dict(res.perimeter_patches[0].to_dict())
+        self.assertAlmostEqual(rt_patch.edge_offset_mm, 500.0, places=1)
+        self.assertAlmostEqual(rt_patch.surface_normal_xyz[2], res.perimeter_patches[0].surface_normal_xyz[2], places=3)
+
+        # Build scene & check 3D patch object + authentic 290x290 mm truss & RHI 6061 pole systems
+        _, _, rig_std = build_stretch_tent_scene(self.doc, cfg, stretch_res=res)
+        patch_obj = self.doc.getObject("Stretch_PerimeterPatches")
+        self.assertIsNotNone(patch_obj)
+        self.assertFalse(patch_obj.Shape.isNull())
+        self.assertEqual({e.corner_setback_mm for e in compute_cmt_specification(cfg, res).edges}, {500.0})
+
+        # 2. Exact Freeform CMT lug counts & setbacks across Modular & Custom presets
+        for pid, expected_lugs, expected_sb in (
+            ("modular_small_7_5x10", 66, 500.0),
+            ("modular_medium_10_5x15", 98, 500.0),
+            ("zizkov_27x30_8_custom", 218, 425.0),
+            ("zizkov_37x30_8_5pt_custom", 255, 425.0),
+        ):
+            c_t = create_stretch_preset_config(pid, apply_preset_defaults=True)
+            cmt_t = compute_cmt_specification(c_t)
+            sk_t = {r.sku: r for r in cmt_t.sku_rows}
+            lug_k = "LB115610" if "LB115610" in sk_t else "LB115580"
+            self.assertEqual(sk_t[lug_k].qty, expected_lugs, f"{pid} expected {expected_lugs} lugs, got {sk_t[lug_k].qty}")
+            self.assertAlmostEqual(cmt_t.edges[0].corner_setback_mm, expected_sb, places=1)
+
+        # 3. Verify Freeform 2024-2026 & RHI 11629 SKUs, pole wall thicknesses & 290x290 mm box truss
+        for req_sku in (
+            "LB115580", "LB115610", "LB115215", "LB115750", "LB113950", "LA110400",
+            "FB110580", "FB110590", "FD113030", "FC110160", "FC110190", "TRUSS_BASE_290",
+            "ALUAN50803/3", "ALUAN76003/4", "PTS0010", "PC76009", "PT0044", "PT0076",
+            "STY25", "EF3200", "PBC001", "C0010", "RSB80013", "RAT500", "RAC002",
+        ):
+            self.assertIn(req_sku, FREEFORM_RIGGING_CATALOG)
+
+        self.assertIn("alu_truss_290", STRETCH_POLE_SYSTEMS)
+        self.assertIn("rhi_alu_6061", STRETCH_POLE_SYSTEMS)
+        self.assertAlmostEqual(get_pole_material("alu6005_76x6_0").wall_mm, 6.0, places=2)
+        self.assertAlmostEqual(get_pole_material("alu6061_76_2x3_18").outer_diam_mm, 76.2, places=2)
+        self.assertAlmostEqual(get_pole_material("alu6061_50_8x3_18").outer_diam_mm, 50.8, places=2)
+        self.assertAlmostEqual(get_pole_material("alu_box_truss_290").outer_diam_mm, 290.0, places=1)
+
+        doc_truss = FreeCAD.newDocument("TrussTest")
+        try:
+            cfg_tr = create_stretch_preset_config("modular_medium_10_5x15", pole_system="alu_truss_290")
+            _, _, rig_tr = build_stretch_tent_scene(doc_truss, cfg_tr)
+            tr_skus = {b.part_id for b in rig_tr.bom}
+            self.assertIn("TRUSS_BASE_290", tr_skus)
+            self.assertIsNotNone(doc_truss.getObject("Stretch_Poles"))
+        finally:
+            FreeCAD.closeDocument(doc_truss.Name)
+

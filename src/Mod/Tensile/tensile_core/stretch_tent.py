@@ -164,14 +164,34 @@ STRETCH_POLE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "color_rgb": (0.76, 0.79, 0.83),
         "section_lengths_m": (3.0, 2.0, 1.5),
         "is_square": False,
+        "is_truss": False,
+    },
+    "alu_f_series_hd": {
+        "name": "Freeform HD Aluminum 6005-T6 (Ø76×6.0 King / Ø76×3.18 Side)",
+        "king_pole_id": "alu6005_76x6_0",
+        "side_pole_id": "alu6005_76",
+        "color_rgb": (0.72, 0.76, 0.80),
+        "section_lengths_m": (3.0, 2.0, 1.5),
+        "is_square": False,
+        "is_truss": False,
+    },
+    "rhi_alu_6061": {
+        "name": "RHI Anodised Aluminum 6061-T6 (Ø76.2×3.18 King / Ø50.8×3.18 Side)",
+        "king_pole_id": "alu6061_76_2x3_18",
+        "side_pole_id": "alu6061_50_8x3_18",
+        "color_rgb": (0.78, 0.81, 0.85),
+        "section_lengths_m": (4.0, 3.0, 2.0),
+        "is_square": False,
+        "is_truss": False,
     },
     "eucalyptus": {
-        "name": "Eucalyptus Natural Hardwood Poles (Ø85 mm)",
-        "king_pole_id": "timber_eucalyptus_85",
-        "side_pole_id": "timber_eucalyptus_85",
+        "name": "Eucalyptus Natural Hardwood Poles (Ø50–100 mm)",
+        "king_pole_id": "timber_eucalyptus_90",
+        "side_pole_id": "timber_eucalyptus_65",
         "color_rgb": (0.56, 0.41, 0.27),
         "section_lengths_m": (),
         "is_square": False,
+        "is_truss": False,
     },
     "square_pine": {
         "name": "Square Laminated Pine Timber Poles (100×100 mm)",
@@ -180,6 +200,16 @@ STRETCH_POLE_SYSTEMS: Dict[str, Dict[str, Any]] = {
         "color_rgb": (0.76, 0.60, 0.39),
         "section_lengths_m": (),
         "is_square": True,
+        "is_truss": False,
+    },
+    "alu_truss_290": {
+        "name": "Aluminum Quad Box Truss Masts (290×290 mm King / Ø76×3.18 Side)",
+        "king_pole_id": "alu_box_truss_290",
+        "side_pole_id": "alu6005_76",
+        "color_rgb": (0.74, 0.77, 0.81),
+        "section_lengths_m": (3.0, 2.0, 1.0),
+        "is_square": False,
+        "is_truss": True,
     },
 }
 
@@ -918,7 +948,7 @@ STRETCH_PRESETS: Dict[str, Dict[str, Any]] = {
 
 @dataclass
 class StretchPerimeterPatch:
-    """Reinforced 500 mm 3-layer perimeter webbing patch (lug/stirrup) around tent border."""
+    """Reinforced 500 mm 3-layer HF-welded perimeter webbing patch (lug/corner/inset) hugging canopy slope."""
 
     patch_id: str
     side: str
@@ -928,6 +958,10 @@ class StretchPerimeterPatch:
     z_m: float
     normal_xy: Tuple[float, float] = (0.0, 1.0)
     role: str = "lug"  # "lug", "pole_patch", "bridle_patch", "corner_patch", "ground_tie", "coupled_seam"
+    tangent_xyz: Tuple[float, float, float] = (1.0, 0.0, 0.0)
+    inward_xyz: Tuple[float, float, float] = (0.0, -1.0, 0.0)
+    surface_normal_xyz: Tuple[float, float, float] = (0.0, 0.0, 1.0)
+    edge_offset_mm: float = 500.0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -939,11 +973,25 @@ class StretchPerimeterPatch:
             "z_m": round(float(self.z_m), 3),
             "normal_xy": [round(float(self.normal_xy[0]), 4), round(float(self.normal_xy[1]), 4)],
             "role": self.role,
+            "tangent_xyz": [round(float(v), 5) for v in self.tangent_xyz],
+            "inward_xyz": [round(float(v), 5) for v in self.inward_xyz],
+            "surface_normal_xyz": [round(float(v), 5) for v in self.surface_normal_xyz],
+            "edge_offset_mm": round(float(self.edge_offset_mm), 1),
         }
 
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "StretchPerimeterPatch":
         nxy = d.get("normal_xy", [0.0, 1.0])
+        txyz = d.get("tangent_xyz")
+        ixyz = d.get("inward_xyz")
+        snxyz = d.get("surface_normal_xyz")
+        if not txyz or not ixyz or not snxyz:
+            nx, ny = float(nxy[0]), float(nxy[1])
+            mag = math.hypot(nx, ny)
+            ux, uy = (nx / mag, ny / mag) if mag > 1e-6 else (0.0, 1.0)
+            ixyz = (-ux, -uy, 0.0)
+            txyz = (-uy, ux, 0.0)
+            snxyz = (0.0, 0.0, 1.0)
         return cls(
             patch_id=str(d.get("patch_id", "P0")),
             side=str(d.get("side", "south")),
@@ -953,6 +1001,10 @@ class StretchPerimeterPatch:
             z_m=float(d.get("z_m", 0.0)),
             normal_xy=(float(nxy[0]), float(nxy[1])),
             role=str(d.get("role", "lug")),
+            tangent_xyz=(float(txyz[0]), float(txyz[1]), float(txyz[2])),
+            inward_xyz=(float(ixyz[0]), float(ixyz[1]), float(ixyz[2])),
+            surface_normal_xyz=(float(snxyz[0]), float(snxyz[1]), float(snxyz[2])),
+            edge_offset_mm=float(d.get("edge_offset_mm", 500.0)),
         )
 
 
@@ -3448,13 +3500,15 @@ def _build_500mm_perimeter_patches(
     anchor_checks: List[StretchAnchorLoadCheck],
     side_poles: List[StretchPoleSpec],
     config: StretchTentConfig,
+    triangles: Optional[np.ndarray] = None,
 ) -> List[StretchPerimeterPatch]:
-    """Generate physical 500 mm 3-layer reinforced perimeter webbing patches around the canopy hem.
+    """Generate physical 500 mm 3-layer HF-welded perimeter webbing patches around the canopy hem.
 
     Guarantees:
       - Every outer pole and corner sits directly ON a rim patch (0.0 mm offset).
       - Every 3-leg V-bridle flanking leg clips onto the exact patch immediately adjacent to the pole (±500 mm).
-      - All intermediate open-bay rim patches are spaced cleanly at 500 mm intervals along the deformed rim.
+      - All intermediate open-bay rim patches are spaced cleanly at ~500 mm intervals along the deformed rim.
+      - Each patch captures the exact 3D surface tangent, inward canopy slope, and surface normal from adjacent triangles.
     """
     if len(boundary_loop) < 4:
         return []
@@ -3469,9 +3523,121 @@ def _build_500mm_perimeter_patches(
     if total_len < 1.0:
         return []
 
-    def _eval_at_s(s_val: float) -> Tuple[np.ndarray, Tuple[float, float], str]:
+    n_seg = len(seg_lens)
+    is_custom_shape = bool(getattr(config, "custom_polygon_pts_m", []) or []) or config.shape in ("octa", "polygon", "manta")
+    edge_off_mm = 425.0 if is_custom_shape else 500.0
+
+    # Build exact 3D local canopy surface frame (inward_u, tangent_u, surface_normal_u) for each boundary segment
+    tri_edge_opp: Dict[Tuple[int, int], List[int]] = {}
+    if triangles is not None and len(triangles) > 0:
+        tri_arr = np.asarray(triangles, dtype=np.int64)
+        for tri in tri_arr:
+            a, b, c = int(tri[0]), int(tri[1]), int(tri[2])
+            for u, v, opp in ((a, b, c), (b, c, a), (c, a, b)):
+                key = (u, v) if u < v else (v, u)
+                tri_edge_opp.setdefault(key, []).append(opp)
+
+    b_set = set(int(idx) for idx in boundary_loop)
+    int_indices = np.asarray([idx for idx in range(len(nodes)) if idx not in b_set], dtype=np.int64)
+    centroid_3d = np.mean(nodes, axis=0)
+
+    def _orthonormal_frame(inw_v: np.ndarray, tang_v: np.ndarray, surf_n_hint: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        t_u = np.asarray(tang_v, dtype=np.float64)
+        t_m = float(np.linalg.norm(t_u))
+        t_u = t_u / t_m if t_m > 1.0e-8 else np.array([1.0, 0.0, 0.0])
+        inw = np.asarray(inw_v, dtype=np.float64)
+        inw = inw - float(np.dot(inw, t_u)) * t_u
+        inw_m = float(np.linalg.norm(inw))
+        if inw_m < 1.0e-7:
+            inw = np.array([-t_u[1], t_u[0], 0.0], dtype=np.float64)
+            inw_m = max(1.0e-7, float(np.linalg.norm(inw)))
+        inw_u = inw / inw_m
+        n_surf = np.cross(inw_u, t_u)
+        n_m = float(np.linalg.norm(n_surf))
+        n_u = n_surf / n_m if n_m > 1.0e-8 else np.array([0.0, 0.0, 1.0])
+        if surf_n_hint is not None:
+            if float(np.dot(n_u, surf_n_hint)) < 0.0:
+                n_u = -n_u
+        elif n_u[2] < 0.0:
+            n_u = -n_u
+        t_u = np.cross(n_u, inw_u)
+        t_u = t_u / max(1.0e-8, float(np.linalg.norm(t_u)))
+        return inw_u, t_u, n_u
+
+    seg_frames: List[Tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    for seg_i in range(n_seg):
+        na = int(boundary_loop[seg_i])
+        nb = int(boundary_loop[(seg_i + 1) % n_seg])
+        mid_seg = 0.5 * (b_pts[seg_i] + b_pts[seg_i + 1])
+        t_raw = b_pts[seg_i + 1] - b_pts[seg_i]
+        opp_list = tri_edge_opp.get((na, nb) if na < nb else (nb, na), [])
+        if opp_list:
+            p_int = np.mean(nodes[np.asarray(opp_list, dtype=np.int64)], axis=0)
+        elif len(int_indices) > 0:
+            pts_int = nodes[int_indices]
+            dists2 = np.sum((pts_int - mid_seg) ** 2, axis=1)
+            p_int = pts_int[int(np.argmin(dists2))]
+        else:
+            p_int = centroid_3d
+        v_int = p_int - mid_seg
+        seg_frames.append(_orthonormal_frame(v_int, t_raw))
+
+    def _frame_at(seg_i: int, t_loc: float, role_hint: str = "lug") -> Tuple[Tuple[float, float, float], Tuple[float, float, float], Tuple[float, float, float]]:
+        inw0, tan0, nrm0 = seg_frames[seg_i]
+        if role_hint == "corner_patch":
+            # Blend incoming & outgoing edge frames at the corner vertex along the 3D sloped corner bisector
+            if t_loc <= 0.5:
+                other_i = (seg_i - 1) % n_seg
+            else:
+                other_i = (seg_i + 1) % n_seg
+            inw1, tan1, nrm1 = seg_frames[other_i]
+            inw_mix = inw0 + inw1
+            nrm_mix = nrm0 + nrm1
+            if float(np.linalg.norm(inw_mix)) > 1.0e-5 and float(np.linalg.norm(nrm_mix)) > 1.0e-5:
+                nrm_c = nrm_mix / float(np.linalg.norm(nrm_mix))
+                inw_c = inw_mix - float(np.dot(inw_mix, nrm_c)) * nrm_c
+                if float(np.linalg.norm(inw_c)) > 1.0e-5:
+                    inw_c = inw_c / float(np.linalg.norm(inw_c))
+                    tan_c = np.cross(nrm_c, inw_c)
+                    tan_c = tan_c / max(1.0e-8, float(np.linalg.norm(tan_c)))
+                    return (
+                        (float(tan_c[0]), float(tan_c[1]), float(tan_c[2])),
+                        (float(inw_c[0]), float(inw_c[1]), float(inw_c[2])),
+                        (float(nrm_c[0]), float(nrm_c[1]), float(nrm_c[2])),
+                    )
+        else:
+            # Smoothly interpolate adjacent curve segments across smooth arches (not across sharp corners)
+            if t_loc < 0.25:
+                nbr_i = (seg_i - 1) % n_seg
+                w_nbr = (0.25 - t_loc) / 0.5
+            elif t_loc > 0.75:
+                nbr_i = (seg_i + 1) % n_seg
+                w_nbr = (t_loc - 0.75) / 0.5
+            else:
+                nbr_i = seg_i
+                w_nbr = 0.0
+            if nbr_i != seg_i and w_nbr > 0.0:
+                inw1, tan1, nrm1 = seg_frames[nbr_i]
+                if float(np.dot(inw0, inw1)) > 0.85:
+                    nrm_m = (1.0 - w_nbr) * nrm0 + w_nbr * nrm1
+                    nrm_m = nrm_m / max(1.0e-8, float(np.linalg.norm(nrm_m)))
+                    inw_m = (1.0 - w_nbr) * inw0 + w_nbr * inw1
+                    tan_m = (1.0 - w_nbr) * tan0 + w_nbr * tan1
+                    inw_f, tan_f, nrm_f = _orthonormal_frame(inw_m, tan_m, surf_n_hint=nrm_m)
+                    return (
+                        (float(tan_f[0]), float(tan_f[1]), float(tan_f[2])),
+                        (float(inw_f[0]), float(inw_f[1]), float(inw_f[2])),
+                        (float(nrm_f[0]), float(nrm_f[1]), float(nrm_f[2])),
+                    )
+        return (
+            (float(tan0[0]), float(tan0[1]), float(tan0[2])),
+            (float(inw0[0]), float(inw0[1]), float(inw0[2])),
+            (float(nrm0[0]), float(nrm0[1]), float(nrm0[2])),
+        )
+
+    def _eval_at_s(s_val: float) -> Tuple[np.ndarray, Tuple[float, float], str, int, float]:
         s_mod = s_val % total_len
-        seg_i = min(len(seg_lens) - 1, int(np.searchsorted(cum, s_mod, side="right")) - 1)
+        seg_i = min(n_seg - 1, int(np.searchsorted(cum, s_mod, side="right")) - 1)
         seg_i = max(0, seg_i)
         ds_seg = float(seg_lens[seg_i])
         t = (s_mod - float(cum[seg_i])) / ds_seg if ds_seg > 1.0e-6 else 0.0
@@ -3483,14 +3649,15 @@ def _build_500mm_perimeter_patches(
             sname = "east" if nrm[0] > 0 else "west"
         else:
             sname = "north" if nrm[1] > 0 else "south"
-        return pt, nrm, sname
+        return pt, nrm, sname, seg_i, t
 
-    def _project_xyz_to_s(xyz: Tuple[float, float, float]) -> Tuple[float, Tuple[float, float], str]:
+    def _project_xyz_to_s(xyz: Tuple[float, float, float]) -> Tuple[float, Tuple[float, float], str, int, float]:
         q = np.array([float(xyz[0]), float(xyz[1])], dtype=np.float64)
         best_d2 = 1.0e18
         best_s = 0.0
         best_i = 0
-        for i_seg in range(len(seg_lens)):
+        best_t = 0.0
+        for i_seg in range(n_seg):
             p0 = b_pts[i_seg, :2]
             dv = diffs[i_seg, :2]
             l2 = float(dv[0] * dv[0] + dv[1] * dv[1])
@@ -3501,6 +3668,7 @@ def _build_500mm_perimeter_patches(
                 best_d2 = d2
                 best_s = float(cum[i_seg]) + t * float(seg_lens[i_seg])
                 best_i = i_seg
+                best_t = t
         tx, ty = float(diffs[best_i, 0]), float(diffs[best_i, 1])
         tmag = math.hypot(tx, ty)
         nrm = (ty / tmag, -tx / tmag) if tmag > 1.0e-6 else (0.0, 1.0)
@@ -3508,7 +3676,7 @@ def _build_500mm_perimeter_patches(
             sname = "east" if nrm[0] > 0 else "west"
         else:
             sname = "north" if nrm[1] > 0 else "south"
-        return best_s % total_len, nrm, sname
+        return best_s % total_len, nrm, sname, best_i, best_t
 
     role_prio = {
         "corner_patch": 5,
@@ -3518,38 +3686,38 @@ def _build_500mm_perimeter_patches(
         "ground_tie": 1,
         "lug": 0,
     }
-    raw_pins: List[Tuple[float, Tuple[float, float, float], Tuple[float, float], str, str]] = []
+    raw_pins: List[Tuple[float, Tuple[float, float, float], Tuple[float, float], str, str, int, float]] = []
     for ac in anchor_checks:
         top_xyz = (float(ac.top_xyz_m[0]), float(ac.top_xyz_m[1]), float(ac.top_xyz_m[2]))
         if ac.anchor_kind in ("corner_45", "corner_ortho_x", "corner_ortho_y"):
-            s_p, nrm_p, sn_p = _project_xyz_to_s(top_xyz)
-            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "corner_patch"))
+            s_p, nrm_p, sn_p, si_p, tl_p = _project_xyz_to_s(top_xyz)
+            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "corner_patch", si_p, tl_p))
         elif ac.anchor_kind == "coupled_seam":
-            s_p, nrm_p, sn_p = _project_xyz_to_s(top_xyz)
-            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "coupled_seam"))
+            s_p, nrm_p, sn_p, si_p, tl_p = _project_xyz_to_s(top_xyz)
+            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "coupled_seam", si_p, tl_p))
         elif ac.anchor_kind == "ground_tie":
-            s_p, nrm_p, sn_p = _project_xyz_to_s(top_xyz)
-            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "ground_tie"))
+            s_p, nrm_p, sn_p, si_p, tl_p = _project_xyz_to_s(top_xyz)
+            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "ground_tie", si_p, tl_p))
         elif ac.anchor_kind == "side_guy":
-            s_p, nrm_p, sn_p = _project_xyz_to_s(top_xyz)
-            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "pole_patch"))
+            s_p, nrm_p, sn_p, si_p, tl_p = _project_xyz_to_s(top_xyz)
+            raw_pins.append((s_p, top_xyz, nrm_p, sn_p, "pole_patch", si_p, tl_p))
         if ac.bridle_left_xyz_m is not None:
             bl = (float(ac.bridle_left_xyz_m[0]), float(ac.bridle_left_xyz_m[1]), float(ac.bridle_left_xyz_m[2]))
-            s_b, nrm_b, sn_b = _project_xyz_to_s(bl)
-            raw_pins.append((s_b, bl, nrm_b, sn_b, "bridle_patch"))
+            s_b, nrm_b, sn_b, si_b, tl_b = _project_xyz_to_s(bl)
+            raw_pins.append((s_b, bl, nrm_b, sn_b, "bridle_patch", si_b, tl_b))
         if ac.bridle_right_xyz_m is not None:
             br = (float(ac.bridle_right_xyz_m[0]), float(ac.bridle_right_xyz_m[1]), float(ac.bridle_right_xyz_m[2]))
-            s_b, nrm_b, sn_b = _project_xyz_to_s(br)
-            raw_pins.append((s_b, br, nrm_b, sn_b, "bridle_patch"))
+            s_b, nrm_b, sn_b, si_b, tl_b = _project_xyz_to_s(br)
+            raw_pins.append((s_b, br, nrm_b, sn_b, "bridle_patch", si_b, tl_b))
     for sp in side_poles:
         sp_xyz = (float(sp.x_m), float(sp.y_m), float(sp.height_m))
-        s_p, nrm_p, sn_p = _project_xyz_to_s(sp_xyz)
-        pt_rim, _, _ = _eval_at_s(s_p)
-        raw_pins.append((s_p, (float(pt_rim[0]), float(pt_rim[1]), float(pt_rim[2])), nrm_p, sn_p, "pole_patch"))
+        s_p, nrm_p, sn_p, si_p, tl_p = _project_xyz_to_s(sp_xyz)
+        pt_rim, _, _, si_r, tl_r = _eval_at_s(s_p)
+        raw_pins.append((s_p, (float(pt_rim[0]), float(pt_rim[1]), float(pt_rim[2])), nrm_p, sn_p, "pole_patch", si_r, tl_r))
 
     # Deduplicate overlapping pinned stations (e.g. dual 90° corner guys sharing one corner patch), preserving highest priority role
     raw_pins.sort(key=lambda item: item[0])
-    pinned: List[Tuple[float, Tuple[float, float, float], Tuple[float, float], str, str]] = []
+    pinned: List[Tuple[float, Tuple[float, float, float], Tuple[float, float], str, str, int, float]] = []
     for item in raw_pins:
         merged = False
         for idx_p, ex in enumerate(pinned):
@@ -3567,9 +3735,23 @@ def _build_500mm_perimeter_patches(
         n_lugs = max(8, int(round(total_len / spacing)))
         patches_fb: List[StretchPerimeterPatch] = []
         for k in range(n_lugs):
-            pt, nrm, sname = _eval_at_s((k * total_len) / float(n_lugs))
+            pt, nrm, sname, si_k, tl_k = _eval_at_s((k * total_len) / float(n_lugs))
+            tan_f, inw_f, snrm_f = _frame_at(si_k, tl_k, "lug")
             patches_fb.append(
-                StretchPerimeterPatch(f"L{k+1}", sname, k + 1, float(pt[0]), float(pt[1]), float(pt[2]), nrm, "lug")
+                StretchPerimeterPatch(
+                    f"L{k+1}",
+                    sname,
+                    k + 1,
+                    float(pt[0]),
+                    float(pt[1]),
+                    float(pt[2]),
+                    nrm,
+                    "lug",
+                    tangent_xyz=tan_f,
+                    inward_xyz=inw_f,
+                    surface_normal_xyz=snrm_f,
+                    edge_offset_mm=edge_off_mm,
+                )
             )
         return patches_fb
 
@@ -3580,9 +3762,10 @@ def _build_500mm_perimeter_patches(
     lug_num = 0
     n_pins = len(pinned)
     for i_p in range(n_pins):
-        s_a, xyz_a, nrm_a, sn_a, role_a = pinned[i_p]
+        s_a, xyz_a, nrm_a, sn_a, role_a, si_a, tl_a = pinned[i_p]
         s_b = pinned[(i_p + 1) % n_pins][0]
         ds_span = (s_b - s_a) if i_p < n_pins - 1 else (total_len - s_a + s_b)
+        tan_a, inw_a, snrm_a = _frame_at(si_a, tl_a, role_a)
         lug_num += 1
         patches.append(
             StretchPerimeterPatch(
@@ -3594,6 +3777,10 @@ def _build_500mm_perimeter_patches(
                 z_m=float(xyz_a[2]),
                 normal_xy=nrm_a,
                 role=role_a,
+                tangent_xyz=tan_a,
+                inward_xyz=inw_a,
+                surface_normal_xyz=snrm_a,
+                edge_offset_mm=edge_off_mm,
             )
         )
         # Only insert intermediate 500 mm lug patches when span exceeds ~1.45× patch spacing
@@ -3601,7 +3788,8 @@ def _build_500mm_perimeter_patches(
         if ds_span > 1.45 * eff_spacing:
             n_sub = max(2, int(round(ds_span / eff_spacing)))
             for m_i in range(1, n_sub):
-                pt_m, nrm_m, sn_m = _eval_at_s(s_a + (m_i * ds_span) / float(n_sub))
+                pt_m, nrm_m, sn_m, si_m, tl_m = _eval_at_s(s_a + (m_i * ds_span) / float(n_sub))
+                tan_m, inw_m, snrm_m = _frame_at(si_m, tl_m, "lug")
                 lug_num += 1
                 patches.append(
                     StretchPerimeterPatch(
@@ -3613,6 +3801,10 @@ def _build_500mm_perimeter_patches(
                         z_m=float(pt_m[2]),
                         normal_xy=nrm_m,
                         role="lug",
+                        tangent_xyz=tan_m,
+                        inward_xyz=inw_m,
+                        surface_normal_xyz=snrm_m,
+                        edge_offset_mm=edge_off_mm,
                     )
                 )
     return patches
@@ -4594,7 +4786,14 @@ def solve_stretch_form_finding(
     if wind_gust_res is not None:
         wind_gust_res.gust_max_anchor_kgf = round(max_pullout_kgf * 1.45, 0)
 
-    perimeter_patches = _build_500mm_perimeter_patches(nodes, boundary_loop, anchor_checks, side_poles, config)
+    perimeter_patches = _build_500mm_perimeter_patches(
+        nodes,
+        boundary_loop,
+        anchor_checks,
+        side_poles,
+        config,
+        triangles=triangles,
+    )
     storm_belts = _build_storm_belts(config, nodes, terrain, obstacles) if stage > 1 else []
 
     poly_pts_cfg = list(getattr(config, "custom_polygon_pts_m", []) or [])
@@ -4710,8 +4909,9 @@ def solve_stretch_form_finding(
             st_warn = ""
         max_pole_load = max(max_pole_load, axial_kn)
         fos = n_cr_kn / max(axial_kn, 0.1)
-        secs = decompose_modular_pole_sections(p.height_m) if config.pole_system == "alu_6005_t6" else [round(p.height_m, 2)]
-        if config.pole_system == "alu_6005_t6":
+        is_modular_alu = config.pole_system in ("alu_6005_t6", "alu_f_series_hd", "rhi_alu_6061", "alu_truss_290")
+        secs = decompose_modular_pole_sections(p.height_m) if is_modular_alu else [round(p.height_m, 2)]
+        if is_modular_alu:
             for s in secs:
                 key = f"{s:.1f}m"
                 modular_pack[key] = modular_pack.get(key, 0) + 1
@@ -4884,6 +5084,53 @@ def _make_aligned_square_pole(p0_m: np.ndarray, p1_m: np.ndarray, side_mm: float
     return box
 
 
+def _make_aligned_box_truss_290(p0_m: np.ndarray, p1_m: np.ndarray, width_mm: float = 290.0):
+    """Build a 290×290 mm Aluminum Quad Box Truss mast (4× Ø50 mm chords + end plates + bracing rungs)."""
+    import FreeCAD
+    import Part
+
+    v0 = FreeCAD.Vector(float(p0_m[0]) * 1000.0, float(p0_m[1]) * 1000.0, float(p0_m[2]) * 1000.0)
+    v1 = FreeCAD.Vector(float(p1_m[0]) * 1000.0, float(p1_m[1]) * 1000.0, float(p1_m[2]) * 1000.0)
+    d = v1 - v0
+    L = d.Length
+    if L < 20.0:
+        return None
+    c = 0.5 * (width_mm - 50.0)
+    parts: List[Any] = []
+    # 4 corner Ø50 mm main chords
+    for sx in (-c, c):
+        for sy in (-c, c):
+            parts.append(Part.makeCylinder(25.0, L, FreeCAD.Vector(sx, sy, 0.0)))
+    # Top and bottom end plates
+    parts.append(Part.makeBox(width_mm, width_mm, 14.0, FreeCAD.Vector(-0.5 * width_mm, -0.5 * width_mm, 0.0)))
+    parts.append(Part.makeBox(width_mm, width_mm, 14.0, FreeCAD.Vector(-0.5 * width_mm, -0.5 * width_mm, max(0.0, L - 14.0))))
+    # Cross rungs every ~500 mm along truss height
+    n_bays = max(2, int(round(L / 500.0)))
+    dz_bay = L / float(n_bays)
+    for b_i in range(n_bays):
+        z_a = b_i * dz_bay
+        z_b = (b_i + 1) * dz_bay
+        if b_i > 0:
+            for (ax0, ay0), (ax1, ay1) in (((-c, -c), (c, -c)), ((c, -c), (c, c)), ((c, c), (-c, c)), ((-c, c), (-c, -c))):
+                p_a = FreeCAD.Vector(ax0, ay0, z_a)
+                p_b = FreeCAD.Vector(ax1, ay1, z_a)
+                dv = p_b - p_a
+                if dv.Length > 5.0:
+                    parts.append(Part.makeCylinder(10.0, dv.Length, p_a, dv))
+        # Alternating face diagonal braces
+        for (ax0, ay0), (ax1, ay1) in (((-c, -c), (c, -c)), ((c, -c), (c, c)), ((c, c), (-c, c)), ((-c, c), (-c, -c))):
+            if b_i % 2 == 0:
+                p_a, p_b = FreeCAD.Vector(ax0, ay0, z_a), FreeCAD.Vector(ax1, ay1, z_b)
+            else:
+                p_a, p_b = FreeCAD.Vector(ax1, ay1, z_a), FreeCAD.Vector(ax0, ay0, z_b)
+            dv = p_b - p_a
+            if dv.Length > 5.0:
+                parts.append(Part.makeCylinder(9.5, dv.Length, p_a, dv))
+    comp = Part.makeCompound(parts)
+    comp.Placement = FreeCAD.Placement(v0, FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), d))
+    return comp
+
+
 def _build_mushroom_top_shape(center_m: Tuple[float, float, float], diam_mm: float = 250.0):
     """Build 250 mm Aluminum Mushroom Pole Top or 150 mm Rubber Dome Pole Top."""
     import FreeCAD
@@ -4955,28 +5202,170 @@ def _build_outer_cap_apex_pin_shape(top_m: Tuple[float, float, float], axis_dir:
     return Part.makeCompound([cap, pin, shackle1, shackle2])
 
 
-def _build_perimeter_patches_shapes(patches: List[StretchPerimeterPatch]) -> Tuple[List[Any], List[Any]]:
-    """Build 3D 500 mm 3-layer reinforced perimeter webbing patches (standard lugs vs active pole/bridle/corner tabs)."""
+def _resolve_hf_welded_patch_rgb(
+    fab_rgb: Tuple[float, float, float],
+    lug_color: str = "black",
+) -> Tuple[float, float, float]:
+    """Return authentic HF-welded reinforcement patch RGB matching canopy/lug finish (no synthetic blue boxes)."""
+    lug_palette: Dict[str, Tuple[float, float, float]] = {
+        "black": (0.14, 0.15, 0.17),
+        "grey": (0.50, 0.52, 0.55),
+        "chino": (0.80, 0.73, 0.61),
+        "taupe": (0.58, 0.52, 0.46),
+        "white": (0.94, 0.94, 0.93),
+    }
+    lrgb = lug_palette.get(str(lug_color or "black").strip().lower(), lug_palette["black"])
+    # HF-welded patch body blends canopy sheet color with lug reinforcement tonal contrast
+    w_fab, w_lug = 0.58, 0.42
+    r = w_fab * float(fab_rgb[0]) + w_lug * float(lrgb[0])
+    g = w_fab * float(fab_rgb[1]) + w_lug * float(lrgb[1])
+    b = w_fab * float(fab_rgb[2]) + w_lug * float(lrgb[2])
+    # Slightly contrast-shift when lug color equals fabric color so weld seams read clearly in 3D
+    if abs(r - fab_rgb[0]) + abs(g - fab_rgb[1]) + abs(b - fab_rgb[2]) < 0.08:
+        shift = -0.09 if (r + g + b) > 1.2 else 0.09
+        r = max(0.05, min(0.98, r + shift))
+        g = max(0.05, min(0.98, g + shift))
+        b = max(0.05, min(0.98, b + shift))
+    return (round(r, 3), round(g, 3), round(b, 3))
+
+
+def _make_surface_placement(
+    cx_mm: float,
+    cy_mm: float,
+    cz_mm: float,
+    inw_xyz: Tuple[float, float, float],
+    tang_xyz: Tuple[float, float, float],
+    nrm_xyz: Tuple[float, float, float],
+):
+    """Build exact 3D FreeCAD.Placement mapping local (+X=inward, +Y=hem tangent, +Z=canopy normal) onto fabric."""
+    import FreeCAD
+
+    ix = FreeCAD.Vector(float(inw_xyz[0]), float(inw_xyz[1]), float(inw_xyz[2]))
+    if ix.Length < 1.0e-6:
+        ix = FreeCAD.Vector(1.0, 0.0, 0.0)
+    else:
+        ix.normalize()
+
+    ty = FreeCAD.Vector(float(tang_xyz[0]), float(tang_xyz[1]), float(tang_xyz[2]))
+    ty = ty - ix * ty.dot(ix)
+    if ty.Length < 1.0e-6:
+        ty = FreeCAD.Vector(-ix.y, ix.x, 0.0)
+        if ty.Length < 1.0e-6:
+            ty = FreeCAD.Vector(0.0, 1.0, 0.0)
+    ty.normalize()
+
+    nz = ix.cross(ty)
+    if nz.Length < 1.0e-6:
+        nz = FreeCAD.Vector(0.0, 0.0, 1.0)
+    else:
+        nz.normalize()
+
+    n_ref = FreeCAD.Vector(float(nrm_xyz[0]), float(nrm_xyz[1]), float(nrm_xyz[2]))
+    if n_ref.Length > 1.0e-6 and nz.dot(n_ref) < 0.0:
+        nz = -nz
+        ty = nz.cross(ix)
+        ty.normalize()
+
+    mat = FreeCAD.Matrix(
+        ix.x, ty.x, nz.x, cx_mm,
+        ix.y, ty.y, nz.y, cy_mm,
+        ix.z, ty.z, nz.z, cz_mm,
+        0.0, 0.0, 0.0, 1.0,
+    )
+    return FreeCAD.Placement(mat)
+
+
+def _build_perimeter_patches_shapes(
+    patches: List[StretchPerimeterPatch],
+    has_insets: bool = False,
+) -> Tuple[List[Any], List[Any]]:
+    """Build 3D HF-welded surface-conforming perimeter patches copying the exact canopy slope, tangent & normal:
+      - corner_patch: Quarter-circle embossed HF-welded corner fan [LB115215/LB115750] + 50 mm S/S D-Ring [LA110400]
+      - inset cusp pole_patch (has_insets=True): Semicircular HF fan [LB113950] + 12 mm S/S Bow Shackle [FB110850]
+      - side patch (lug / pole_patch / bridle_patch / coupled_seam / ground_tie): Tapered rounded-crown
+        3.4 mm flush HF-welded pad + box-stitched webbing base + twisted 38 mm webbing lug [LB115580/LB115610].
+    """
     import FreeCAD
     import Part
 
     std_shapes: List[Any] = []
     active_shapes: List[Any] = []
     for ptch in patches:
-        nx, ny = float(ptch.normal_xy[0]), float(ptch.normal_xy[1])
-        mag = math.hypot(nx, ny)
-        ux, uy = (nx / mag, ny / mag) if mag > 1e-6 else (0.0, 1.0)
-        vx, vy = -uy, ux  # tangent along perimeter edge
         cx, cy, cz = ptch.x_m * 1000.0, ptch.y_m * 1000.0, ptch.z_m * 1000.0
-        # 220 mm triangular/tabbed patch pad + 110 mm outward webbing lug loop
+        if not ptch.inward_xyz or not ptch.surface_normal_xyz:
+            nx, ny = float(ptch.normal_xy[0]), float(ptch.normal_xy[1])
+            mag = math.hypot(nx, ny)
+            ux, uy = (nx / mag, ny / mag) if mag > 1.0e-6 else (0.0, 1.0)
+            inw_xyz = (-ux, -uy, 0.0)
+            tan_xyz = (-uy, ux, 0.0)
+            nrm_xyz = (0.0, 0.0, 1.0)
+        else:
+            inw_xyz = ptch.inward_xyz
+            tan_xyz = ptch.tangent_xyz
+            nrm_xyz = ptch.surface_normal_xyz
+
+        plc = _make_surface_placement(cx, cy, cz, inw_xyz, tan_xyz, nrm_xyz)
         is_active = ptch.role in ("pole_patch", "bridle_patch", "corner_patch", "coupled_seam", "ground_tie")
-        tab_w = 175.0 if is_active else 130.0
-        tab_len = 220.0 if is_active else 170.0
-        box = Part.makeBox(tab_len, tab_w, 12.0, FreeCAD.Vector(-tab_len * 0.65, -0.5 * tab_w, -6.0))
-        lug_eye = Part.makeTorus(24.0, 6.0, FreeCAD.Vector(tab_len * 0.40, 0.0, 0.0), FreeCAD.Vector(0, 0, 1))
-        ang_deg = math.degrees(math.atan2(uy, ux))
-        plc = FreeCAD.Placement(FreeCAD.Vector(cx, cy, cz), FreeCAD.Rotation(FreeCAD.Vector(0, 0, 1), ang_deg))
-        comp = Part.makeCompound([box, lug_eye])
+        parts: List[Any] = []
+
+        if ptch.role == "corner_patch":
+            # Quarter-circle embossed HF-welded corner patch (LB115215 / LB115750) flush on corner fabric
+            r_fan = 285.0
+            pts_fan = [FreeCAD.Vector(-16.0, 0.0, -1.8)]
+            for ang in np.linspace(-math.radians(42.0), math.radians(42.0), 9):
+                pts_fan.append(FreeCAD.Vector(r_fan * math.cos(float(ang)), r_fan * math.sin(float(ang)), -1.8))
+            pts_fan.append(pts_fan[0])
+            parts.append(Part.Face(Part.makePolygon(pts_fan)).extrude(FreeCAD.Vector(0.0, 0.0, 3.6)))
+            # Concentric embossed RF weld rib arc
+            rib_angs = list(np.linspace(-math.radians(38.0), math.radians(38.0), 9))
+            pts_rib = [FreeCAD.Vector(215.0 * math.cos(float(a)), 215.0 * math.sin(float(a)), -2.3) for a in rib_angs]
+            pts_rib.extend([FreeCAD.Vector(195.0 * math.cos(float(a)), 195.0 * math.sin(float(a)), -2.3) for a in reversed(rib_angs)])
+            pts_rib.append(pts_rib[0])
+            parts.append(Part.Face(Part.makePolygon(pts_rib)).extrude(FreeCAD.Vector(0.0, 0.0, 4.6)))
+            # Box-stitched 44 mm corner webbing strap + 50 mm S/S D-ring (LA110400) in local corner fabric plane
+            parts.append(Part.makeBox(210.0, 44.0, 5.0, FreeCAD.Vector(-22.0, -22.0, -2.5)))
+            parts.append(Part.makeTorus(25.0, 5.5, FreeCAD.Vector(-26.0, 0.0, 0.0), FreeCAD.Vector(0.0, 0.0, 1.0)))
+        elif has_insets and ptch.role == "pole_patch":
+            # Scalloped inset cusp semicircular HF-welded fan (LB113950) + 12 mm S/S Bow Shackle (FB110850)
+            r_semi = 225.0
+            pts_semi = [FreeCAD.Vector(-14.0, 0.0, -1.8)]
+            for ang in np.linspace(-math.radians(82.0), math.radians(82.0), 11):
+                pts_semi.append(FreeCAD.Vector(r_semi * math.cos(float(ang)), r_semi * math.sin(float(ang)), -1.8))
+            pts_semi.append(pts_semi[0])
+            parts.append(Part.Face(Part.makePolygon(pts_semi)).extrude(FreeCAD.Vector(0.0, 0.0, 3.6)))
+            rib_angs = list(np.linspace(-math.radians(76.0), math.radians(76.0), 9))
+            pts_rib = [FreeCAD.Vector(166.0 * math.cos(float(a)), 166.0 * math.sin(float(a)), -2.3) for a in rib_angs]
+            pts_rib.extend([FreeCAD.Vector(148.0 * math.cos(float(a)), 148.0 * math.sin(float(a)), -2.3) for a in reversed(rib_angs)])
+            pts_rib.append(pts_rib[0])
+            parts.append(Part.Face(Part.makePolygon(pts_rib)).extrude(FreeCAD.Vector(0.0, 0.0, 4.6)))
+            parts.append(Part.makeBox(135.0, 46.0, 5.0, FreeCAD.Vector(-18.0, -23.0, -2.5)))
+            parts.append(Part.makeTorus(24.0, 6.0, FreeCAD.Vector(-28.0, 0.0, 0.0), FreeCAD.Vector(0.0, 0.0, 1.0)))
+        else:
+            # Standard HF-welded tapered rounded-crown side patch (LB115580 / LB115610)
+            hem_hw = 88.0 if is_active else 76.0
+            pad_len = 192.0 if is_active else 166.0
+            cr_r = 0.56 * hem_hw
+            cr_cx = pad_len - cr_r
+            pts_pad = [
+                FreeCAD.Vector(0.0, -hem_hw, -1.7),
+                FreeCAD.Vector(52.0, -0.80 * hem_hw, -1.7),
+            ]
+            for ang in np.linspace(-math.radians(74.0), math.radians(74.0), 7):
+                pts_pad.append(FreeCAD.Vector(cr_cx + cr_r * math.cos(float(ang)), cr_r * math.sin(float(ang)), -1.7))
+            pts_pad.extend([
+                FreeCAD.Vector(52.0, 0.80 * hem_hw, -1.7),
+                FreeCAD.Vector(0.0, hem_hw, -1.7),
+                FreeCAD.Vector(0.0, -hem_hw, -1.7),
+            ])
+            parts.append(Part.Face(Part.makePolygon(pts_pad)).extrude(FreeCAD.Vector(0.0, 0.0, 3.4)))
+            # Flush box-stitched webbing pad & Keder hem welt bead
+            parts.append(Part.makeBox(56.0, 48.0, 4.8, FreeCAD.Vector(2.0, -24.0, -2.4)))
+            parts.append(Part.makeBox(10.0, 2.0 * hem_hw, 5.2, FreeCAD.Vector(-5.0, -hem_hw, -2.6)))
+            # Signature Freeform 38 mm Twisted Webbing Lug extending along the canopy slope plane
+            parts.append(Part.makeBox(26.0, 38.0, 5.0, FreeCAD.Vector(-22.0, -19.0, -2.5)))
+            parts.append(Part.makeTorus(17.0, 4.5, FreeCAD.Vector(-26.0, 0.0, 0.0), FreeCAD.Vector(0.0, 1.0, 0.0)))
+
+        comp = Part.makeCompound(parts)
         comp.Placement = plc
         if is_active:
             active_shapes.append(comp)
@@ -5337,7 +5726,8 @@ def build_stretch_tent_scene(
     sock_entry = FREEFORM_POLE_SOCK_COLORS.get(getattr(config, "pole_sock_color", "none"), ("Bare", None))
     pole_rgb = sock_entry[1] if sock_entry[1] is not None else psys["color_rgb"]
     is_sq = bool(psys["is_square"])
-    is_alu = config.pole_system == "alu_6005_t6"
+    is_truss = bool(psys.get("is_truss", False))
+    is_alu = config.pole_system in ("alu_6005_t6", "alu_f_series_hd", "rhi_alu_6061", "alu_truss_290")
     use_v_peg = bool(getattr(config, "use_v_peg_straps", True))
     use_covers = bool(getattr(config, "include_peg_and_ratchet_covers", True))
     use_swivel_cfg = bool(getattr(config, "use_outer_swivel_bases", False))
@@ -5399,7 +5789,9 @@ def build_stretch_tent_scene(
             p1 = np.array([p.x_m + dx_s, p.y_m + dy_s, z_vis_top])
             p1_arrow = np.array([p.x_m + dx_s, p.y_m + dy_s, zg + dz_top + 0.06])
             total_pole_len_m += p.height_m
-            if is_sq:
+            if is_truss and p.role == "king":
+                sh = _make_aligned_box_truss_290(p0, p1, width_mm=290.0)
+            elif is_sq:
                 sh = _make_aligned_square_pole(p0, p1, side_mm=100.0)
             else:
                 r_mm = 38.0 if (p.role == "king" or not is_alu) else 32.0
@@ -5413,7 +5805,7 @@ def build_stretch_tent_scene(
                 else:
                     pole_shapes.append(sh)
 
-            if is_alu:
+            if is_alu and not (is_truss and p.role == "king"):
                 secs = decompose_modular_pole_sections(p.height_m)
                 z_acc = 0.0
                 axis_u = (p1 - p0) / max(float(np.linalg.norm(p1 - p0)), 1e-6)
@@ -5524,10 +5916,13 @@ def build_stretch_tent_scene(
                 outer_rubber_foot_count += 1
                 rub_foot_shapes.append(_build_rubber_pole_foot_shape((float(p0[0]), float(p0[1]), zg_b), diam_mm=95.0))
 
-    # 2b. 500 mm Perimeter Webbing Patches & Stirrups along Tent Border
+    # 2b. 500 mm HF-Welded Perimeter Webbing Patches, Quarter-Circle Corners & Inset Cusps
     patches = list(getattr(stretch_res, "perimeter_patches", []) or [])
     if patches:
-        patch_std_shapes, patch_act_shapes = _build_perimeter_patches_shapes(patches)
+        patch_std_shapes, patch_act_shapes = _build_perimeter_patches_shapes(
+            patches,
+            has_insets=bool(config.catenary_boundary_rope),
+        )
 
     # 3. 3-Leg Window V-Bridles + Main Ratchet Guys + Freeform V-Peg Webbing Straps (4FS00043) + Anchor Plates (4FS00260)
     two_peg_count = 0
@@ -5803,7 +6198,14 @@ def build_stretch_tent_scene(
             (0.14, 0.16, 0.18),
         )
     if patch_std_shapes or patch_act_shapes:
-        created += _add_comp("Stretch_PerimeterPatches", f"500 mm Perimeter Webbing Patches [LB115580] ({len(patch_std_shapes) + len(patch_act_shapes)}x)", patch_act_shapes + patch_std_shapes, (0.18, 0.52, 0.88))
+        patch_rgb = _resolve_hf_welded_patch_rgb(fab_rgb, getattr(config, "lug_color", "black"))
+        lug_sku_lbl = "LB115610" if str(getattr(config, "lug_color", "black")).lower() == "grey" else "LB115580"
+        created += _add_comp(
+            "Stretch_PerimeterPatches",
+            f"500 mm HF-Welded Perimeter Patches [{lug_sku_lbl}] ({len(patch_std_shapes) + len(patch_act_shapes)}x)",
+            patch_act_shapes + patch_std_shapes,
+            patch_rgb,
+        )
     if bridle_shapes:
         created += _add_comp("Stretch_WindowBridles", f"3-Leg Window V-Bridles & O-Rings [4FS00020] ({vbridle_count}x)", bridle_shapes, (0.85, 0.65, 0.18))
     created += _add_comp("Stretch_GuyWebbing", f"Perpendicular & Corner Guy Straps [4FS00052] ({len(guy_shapes)}x)", guy_shapes, (0.16, 0.18, 0.22))
@@ -5914,7 +6316,12 @@ def build_stretch_tent_scene(
         )
     )
     if is_alu and connector_count > 0:
-        c_sku = "4AP40011" if config.shape == "f_series" else "4AP40004"
+        if config.pole_system == "rhi_alu_6061":
+            c_sku = "PC76009"
+        elif config.shape == "f_series" or config.pole_system == "alu_f_series_hd":
+            c_sku = "4AP40011"
+        else:
+            c_sku = "4AP40004"
         c_item = FREEFORM_RIGGING_CATALOG[c_sku]
         bom.append(
             RiggingBOMItem(
@@ -5994,18 +6401,33 @@ def build_stretch_tent_scene(
             )
         )
     if king_count:
-        bom.append(
-            RiggingBOMItem(
-                "4FS00242_250",
-                "[4FS00242 / 4FS00250] Universal Base Plate + Slider Pole Base (4-Pegged)",
-                "bases",
-                "EN 13782",
-                king_count,
-                0.0,
-                king_count * 7.5,
-                40.0,
+        if is_truss:
+            tb = FREEFORM_RIGGING_CATALOG["TRUSS_BASE_290"]
+            bom.append(
+                RiggingBOMItem(
+                    "TRUSS_BASE_290",
+                    f"[TRUSS_BASE_290] {tb.name}",
+                    "bases",
+                    "EN 1999-1-1",
+                    king_count,
+                    0.0,
+                    king_count * tb.unit_mass_kg,
+                    tb.wll_kn,
+                )
             )
-        )
+        else:
+            bom.append(
+                RiggingBOMItem(
+                    "4FS00242_250",
+                    "[4FS00242 / 4FS00250] Universal Base Plate + Slider Pole Base (4-Pegged)",
+                    "bases",
+                    "EN 13782",
+                    king_count,
+                    0.0,
+                    king_count * 7.5,
+                    40.0,
+                )
+            )
     if outer_swivel_count:
         bom.append(
             RiggingBOMItem(
