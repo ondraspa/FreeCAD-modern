@@ -20,6 +20,7 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <cmath>
 #include <limits>
 #include <QApplication>
 #include <QDebug>
@@ -910,8 +911,29 @@ void QuantitySpinBox::stepBy(int steps)
     Q_UNUSED(displayFactor);
 
     const double displayScale = steppingUnit.getScale().getValue();
-    const double displayedValue = base.getValue() / displayScale;
-    const double steppedValue = displayedValue + steps * d->singleStep;
+    double displayedValue = base.getValue() / displayScale;
+    const bool isMultiUnit = (base.getUnit() == Base::Unit::Length
+                              && (d->scheme ? d->scheme->isMultiUnitLength()
+                                            : Base::UnitsApi::isMultiUnitLength()))
+        || (base.getUnit() == Base::Unit::Angle
+            && (d->scheme ? d->scheme->isMultiUnitAngle()
+                          : Base::UnitsApi::isMultiUnitAngle()));
+    const auto format = d->quantity.getFormat();
+    const int precision = format.getPrecision();
+    const bool canSnapFixed = !isMultiUnit && format.format == Base::QuantityFormat::Fixed
+        && precision >= 0 && precision <= 12;
+    const double pow10 = canSnapFixed ? std::pow(10.0, precision) : 1.0;
+    const double scaledStep = d->singleStep * pow10;
+    if (canSnapFixed && std::isfinite(displayedValue) && scaledStep >= 1.0 - 1e-9
+        && std::abs(displayedValue) * pow10 < 1e15) {
+        displayedValue = std::round(displayedValue * pow10) / pow10;
+    }
+    double steppedValue = displayedValue + steps * d->singleStep;
+    if (canSnapFixed && std::isfinite(steppedValue) && scaledStep >= 1.0 - 1e-9
+        && std::abs(scaledStep - std::round(scaledStep)) < 1e-9
+        && std::abs(steppedValue) * pow10 < 1e15) {
+        steppedValue = std::round(steppedValue * pow10) / pow10;
+    }
     Quantity quant(steppedValue * displayScale, steppingUnit.getUnit());
     commitQuantity(quant, TextPolicy::ReformatEditor, true);
     update();

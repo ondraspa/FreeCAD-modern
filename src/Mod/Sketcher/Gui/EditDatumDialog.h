@@ -69,7 +69,9 @@ private:
     Sketcher::SketchObject* sketch;
     Sketcher::Constraint* Constr;
     int ConstrNbr;
-    bool success;
+    bool success {false};
+    bool valueEdited {false};
+    bool acceptedFromName {false};
     std::unique_ptr<Ui_InsertDatum> ui_ins_datum;
     int transactionID;
 

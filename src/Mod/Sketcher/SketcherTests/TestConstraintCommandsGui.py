@@ -346,3 +346,132 @@ class TestConstraintCommandsGui(SketcherGuiTestCase):
                 self.assertEqual(self.sketch.ConstraintCount, 0)
                 self.assertIsNotNone(Gui.activeDocument().getInEdit())
                 self.assertEqual(self.viewport.cursor().shape(), QtCore.Qt.BitmapCursor)
+
+    def test_edit_datum_dialog_resets_hidden_decimals_and_validates(self):
+        from PySide import QtWidgets
+        from PySide6.QtTest import QTest
+
+        saved_locale = QtCore.QLocale()
+        QtCore.QLocale.setDefault(QtCore.QLocale("en_US"))
+        self.params.SetBool("ShowDialogOnDistanceConstraint", True)
+
+        try:
+            # Replace line with non-round length 47.382914 mm
+            self.sketch.delGeometry(0)
+            self.sketch.addGeometry(
+                Part.LineSegment(App.Vector(0, 0, 0), App.Vector(47.382914, 0, 0)), False
+            )
+            self.doc.recompute()
+
+            def run_with_dialog(trigger_fn, drive_fn):
+                observed = {}
+                poll = QtCore.QTimer()
+                poll.setInterval(25)
+                safety = QtCore.QTimer()
+                safety.setSingleShot(True)
+
+                def on_timeout():
+                    poll.stop()
+                    for w in QtWidgets.QApplication.topLevelWidgets():
+                        if w.objectName() == "FloatingDatumDialog" and w.isVisible():
+                            observed["safety_closed"] = True
+                            w.reject()
+
+                def on_poll():
+                    for w in QtWidgets.QApplication.topLevelWidgets():
+                        if w.objectName() == "FloatingDatumDialog" and w.isVisible():
+                            poll.stop()
+                            sb = w.findChild(QtWidgets.QAbstractSpinBox)
+                            le = sb.findChild(QtWidgets.QLineEdit) if sb else None
+                            # Let deferred post-show selectNumber() singleShot(0) complete
+                            QtWidgets.QApplication.processEvents()
+                            observed["text"] = le.text() if le else ""
+                            observed["selected"] = le.selectedText() if le else ""
+                            drive_fn(w, sb, le, observed)
+                            return
+
+                poll.timeout.connect(on_poll)
+                safety.timeout.connect(on_timeout)
+                poll.start()
+                safety.start(3000)
+                trigger_fn()
+                poll.stop()
+                safety.stop()
+                self.flush_gui(50)
+                return observed
+
+            # 1) Brand-new dimension atCursor=True: pressing Enter commits displayed 47.38 mm
+            self.select("Edge1")
+            obs = run_with_dialog(
+                lambda: Gui.runCommand("Sketcher_ConstrainDistanceX"),
+                lambda w, sb, le, out: QTest.keyClick(le, QtCore.Qt.Key_Return),
+            )
+            self.assertEqual(obs.get("text"), "47.38 mm")
+            self.assertEqual(obs.get("selected"), "47.38")
+            self.assertAlmostEqual(self.sketch.Constraints[0].Value, 47.38, places=6)
+
+            tw = Gui.getMainWindow().findChild(QtWidgets.QListWidget, "listWidgetConstraints")
+            self.assertIsNotNone(tw)
+
+            def prepare_and_activate():
+                self.flush_gui(50)
+                self.assertGreater(tw.count(), 0)
+                item = tw.item(0)
+                tw.setCurrentItem(item)
+                self.flush_gui(20)
+                return lambda: tw.itemActivated.emit(item)
+
+            # 2) Existing constraint with long decimals: atCursor=False selects only number and
+            #    stepping Up resets hidden decimals (47.382914 -> 48.38, not 48.382914)
+            self.sketch.setDatum(0, App.Units.Quantity("47.382914 mm"))
+            self.doc.recompute()
+            obs = run_with_dialog(
+                prepare_and_activate(),
+                lambda w, sb, le, out: (
+                    QTest.keyClick(le, QtCore.Qt.Key_Up),
+                    QTest.keyClick(le, QtCore.Qt.Key_Return),
+                ),
+            )
+            self.assertEqual(obs.get("selected"), "47.38")
+            self.assertAlmostEqual(self.sketch.Constraints[0].Value, 48.38, places=6)
+
+            # 3) Explicitly typing more decimals preserves full typed precision (12.3456 mm)
+            obs = run_with_dialog(
+                prepare_and_activate(),
+                lambda w, sb, le, out: (
+                    QTest.keyClicks(le, "12.3456"),
+                    QTest.keyClick(le, QtCore.Qt.Key_Return),
+                ),
+            )
+            self.assertAlmostEqual(self.sketch.Constraints[0].Value, 12.3456, places=6)
+
+            # 4) Renaming from the Name field without touching value preserves 12.3456 mm
+            def rename_only(w, sb, le, out):
+                name_btn = w.findChild(QtWidgets.QToolButton, "datumNameToggleBtn")
+                name_btn.click()
+                name_edit = w.findChild(QtWidgets.QLineEdit, "name")
+                QTest.keyClicks(name_edit, "SlotWidth")
+                QTest.keyClick(name_edit, QtCore.Qt.Key_Return)
+
+            run_with_dialog(prepare_and_activate(), rename_only)
+            self.assertEqual(self.sketch.Constraints[0].Name, "SlotWidth")
+            self.assertAlmostEqual(self.sketch.Constraints[0].Value, 12.3456, places=6)
+
+            # 5) Invalid comma decimal in en_US is rejected rather than silently accepting stale value
+            self.sketch.setDatum(0, App.Units.Quantity("56.987654 mm"))
+            self.doc.recompute()
+
+            def enter_invalid_then_cancel(w, sb, le, out):
+                le.setSelection(2, 3)
+                QTest.keyClicks(le, ",25")
+                QTest.keyClick(le, QtCore.Qt.Key_Return)
+                out["still_visible_after_invalid_return"] = w.isVisible()
+                if w.isVisible():
+                    w.reject()
+
+            obs = run_with_dialog(prepare_and_activate(), enter_invalid_then_cancel)
+            self.assertTrue(obs.get("still_visible_after_invalid_return"))
+            self.assertAlmostEqual(self.sketch.Constraints[0].Value, 56.987654, places=6)
+        finally:
+            QtCore.QLocale.setDefault(saved_locale)
+

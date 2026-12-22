@@ -36,9 +36,11 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QPointer>
 #include <QRadioButton>
 #include <QScreen>
 #include <QSignalBlocker>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -255,7 +257,57 @@ public:
         }
     }
 
+    bool lastFocusedWasName() const
+    {
+        return m_lastFocusedWasName;
+    }
+
+    bool commitValueAndAccept()
+    {
+        if (m_committing) {
+            return false;
+        }
+        Base::StateLocker guard(m_committing);
+        if (m_valueEdit) {
+            // QAbstractSpinBox::interpretText() is a no-op for QuantitySpinBox; send Return so
+            // QuantitySpinBox::keyPressEvent runs validateInput() and normalization.
+            QKeyEvent enterEvent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(m_valueEdit, &enterEvent);
+            if (!m_valueEdit->hasValidInput()) {
+                m_valueEdit->setFocus();
+                return false;
+            }
+        }
+        accept();
+        return true;
+    }
+
 protected:
+    void showEvent(QShowEvent* event) override
+    {
+        QDialog::showEvent(event);
+        if (!m_initialFocusApplied && m_valueEdit) {
+            m_initialFocusApplied = true;
+            const QString initialText = m_valueEdit->text();
+            m_valueEdit->setFocus();
+            if (!m_valueEdit->isReadOnly()) {
+                m_valueEdit->selectNumber();
+            }
+            QPointer<Gui::PrefQuantitySpinBox> editPtr(m_valueEdit);
+            QPointer<FloatingDatumDialog> selfPtr(this);
+            QTimer::singleShot(0, m_valueEdit, [editPtr, selfPtr, initialText]() {
+                if (!editPtr || !selfPtr || !editPtr->isVisible() || editPtr->isReadOnly()) {
+                    return;
+                }
+                if (selfPtr->m_lastFocusedWasName || editPtr->text() != initialText) {
+                    return;
+                }
+                editPtr->setFocus();
+                editPtr->selectNumber();
+            });
+        }
+    }
+
     void paintEvent(QPaintEvent* /*event*/) override
     {
         QPainter painter(this);
@@ -317,10 +369,11 @@ protected:
             return;
         }
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-            if (m_valueEdit) {
-                m_valueEdit->interpretText();
+            if (m_committing) {
+                event->accept();
+                return;
             }
-            accept();
+            commitValueAndAccept();
             event->accept();
             return;
         }
@@ -329,17 +382,26 @@ protected:
 
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        if (event && event->type() == QEvent::KeyPress) {
+        if (event && event->type() == QEvent::FocusIn) {
+            if (watched == m_nameEdit) {
+                m_lastFocusedWasName = true;
+            }
+            else if (watched == m_valueEdit
+                     || (m_valueEdit && watched == m_valueEdit->findChild<QLineEdit*>())) {
+                m_lastFocusedWasName = false;
+            }
+        }
+        else if (event && event->type() == QEvent::KeyPress) {
             auto* ke = static_cast<QKeyEvent*>(event);
             if (ke->key() == Qt::Key_Escape) {
                 reject();
                 return true;
             }
             if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
-                if (m_valueEdit) {
-                    m_valueEdit->interpretText();
+                if (m_committing) {
+                    return false;
                 }
-                accept();
+                commitValueAndAccept();
                 return true;
             }
         }
@@ -349,6 +411,9 @@ protected:
 private:
     bool m_usePerPixelAlpha {false};
     bool m_dragging {false};
+    bool m_committing {false};
+    bool m_initialFocusApplied {false};
+    bool m_lastFocusedWasName {false};
     QPoint m_dragOffset;
     Gui::PrefQuantitySpinBox* m_valueEdit {nullptr};
     QLineEdit* m_nameEdit {nullptr};
@@ -459,8 +524,15 @@ void EditDatumDialog::configureFloatingUi(
     acceptBtn->setAutoRaise(true);
     acceptBtn->setToolTip(tr("Accept (Enter)"));
     QObject::connect(acceptBtn, &QToolButton::clicked, &dlg, [&dlg, &ui]() {
-        ui.labelEdit->interpretText();
-        dlg.accept();
+        if (auto* floating = dynamic_cast<FloatingDatumDialog*>(&dlg)) {
+            floating->commitValueAndAccept();
+            return;
+        }
+        QKeyEvent enterEvent(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(ui.labelEdit, &enterEvent);
+        if (ui.labelEdit->hasValidInput()) {
+            dlg.accept();
+        }
     });
     topRow->addWidget(acceptBtn);
 
@@ -686,6 +758,9 @@ int EditDatumDialog::exec(bool atCursor)
             /*initiallyShowName=*/!Constr->Name.empty()
         );
 
+        valueEdited = false;
+        acceptedFromName = false;
+
         connect(ui_ins_datum->cbDriving, &QCheckBox::toggled, this, &EditDatumDialog::drivingToggled);
         connect(
             ui_ins_datum->labelEdit,
@@ -768,7 +843,29 @@ void EditDatumDialog::accepted()
         Constr->Type = Sketcher::Radius;
     }
 
+    if (auto* floating = dynamic_cast<FloatingDatumDialog*>(sender())) {
+        acceptedFromName = floating->lastFocusedWasName();
+    }
+
+    const std::string pendingName = ui_ins_datum->name->text().trimmed().toStdString();
+    const bool nameOnlyRename = acceptedFromName && !valueEdited && pendingName != Constr->Name;
+
     Base::Quantity newQuant = ui_ins_datum->labelEdit->value();
+    if (!ui_ins_datum->cbDriving->isChecked() && !ui_ins_datum->labelEdit->hasExpression()
+        && !valueEdited && !nameOnlyRename) {
+        const Base::Quantity displayedQuant = ui_ins_datum->labelEdit->valueFromText(
+            ui_ins_datum->labelEdit->text()
+        );
+        const bool isDimensionlessType = Constr->Type == Sketcher::SnellsLaw
+            || Constr->Type == Sketcher::Weight;
+        const bool unitCompatible = isDimensionlessType
+            ? displayedQuant.isDimensionless()
+            : (!displayedQuant.isDimensionless() && displayedQuant.getUnit() == newQuant.getUnit());
+        if (displayedQuant.isValid() && unitCompatible) {
+            newQuant = displayedQuant;
+        }
+    }
+
     if (Constr->Type == Sketcher::SnellsLaw || Constr->Type == Sketcher::Weight
         || !newQuant.isDimensionless()) {
 
@@ -875,6 +972,7 @@ void EditDatumDialog::drivingToggled(bool state)
 
 void EditDatumDialog::datumChanged()
 {
+    valueEdited = true;
     if (ui_ins_datum->labelEdit->text() != std::as_const(ui_ins_datum->labelEdit)->getHistory()[0]) {
         ui_ins_datum->cbDriving->setChecked(false);
     }

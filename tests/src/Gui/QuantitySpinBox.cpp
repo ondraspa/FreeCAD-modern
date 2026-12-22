@@ -1520,6 +1520,49 @@ private Q_SLOTS:
         QCOMPARE(spinBox.value(), Base::Quantity(10.0, "mm"));
     }
 
+    void test_StepByResetsHiddenSubDisplayDecimals()  // NOLINT
+    {
+        tests::ScopedLocaleEnvironment localeState {
+            {.qtLocale = "en_US",
+             .formattingLocale = "en_US",
+             .icuLocale = "en_US",
+             .useQtSeparators = true}
+        };
+
+        Base::UnitsApi::setSchema(standardSchema.toStdString());
+        Gui::QuantitySpinBox spinBox;
+        spinBox.setUnit(Base::Unit::Length);
+        spinBox.setSingleStep(1.0);
+
+        Base::Quantity mmVal(47.382914, Base::Unit::Length);
+        mmVal.setFormat(Base::QuantityFormat(Base::QuantityFormat::Fixed, 2));
+        spinBox.setValue(mmVal);
+        QCOMPARE(spinBox.text(), QStringLiteral("47.38 mm"));
+
+        spinBox.stepBy(1);
+        QCOMPARE(spinBox.rawValue(), 48.38);
+        QCOMPARE(spinBox.text(), QStringLiteral("48.38 mm"));
+
+        // Magnitude-dependent meter display (>= 10000 mm -> m) also resets hidden mm tail on step.
+        Base::Quantity meterVal(12345.6789, Base::Unit::Length);
+        meterVal.setFormat(Base::QuantityFormat(Base::QuantityFormat::Fixed, 2));
+        spinBox.setValue(meterVal);
+        QCOMPARE(spinBox.text(), QStringLiteral("12.35 m"));
+
+        spinBox.stepBy(1);
+        QCOMPARE(spinBox.rawValue(), 13350.0);
+        QCOMPARE(spinBox.text(), QStringLiteral("13.35 m"));
+
+        // Fractional step avoids IEEE-754 decimal drift (e.g. 1.52 + 0.05 == 1.57).
+        Gui::QuantitySpinBox ratioBox;
+        ratioBox.setSingleStep(0.05);
+        Base::Quantity ratioVal(1.5234, Base::Unit::One);
+        ratioVal.setFormat(Base::QuantityFormat(Base::QuantityFormat::Fixed, 2));
+        ratioBox.setValue(ratioVal);
+        ratioBox.stepBy(1);
+        QCOMPARE(ratioBox.rawValue(), 1.57);
+    }
+
 private:
     /// Builds a length spin box holding the given input, entered the way the user types it.
     /// isNormalized() inspects the last input accepted by the validator, so callers have to
